@@ -446,11 +446,12 @@ public final class CharonVpnSessionRepository implements VpnSessionRepository {
             if (p != null && errorCode != TunnelEngine.ErrorCode.CONFIG_INVALID) {
                 selector.recordFailure(p);
             }
-            // 官方代理节点：这一个协议连不上就直接换下一个候选，不在同一个地址上反复重试。
+            // 官方代理节点：当前线路先重试一次，仍失败再切换，最多切换两次。
+            // 次数由 ProxyFallbackChain 管，这里只负责把失败交回去。
             ProxyFallback fallback = proxyFallback;
             if (fallback != null && p == TunnelProtocol.VLESS_REALITY && !userInitiatedDisconnect
                     && fallback.hasNext()) {
-                LogUtil.i(TAG + ": 代理节点连接失败，切换到下一个候选");
+                LogUtil.i(TAG + ": 代理节点连接失败，重试当前线路或切换下一条");
                 mainHandler.post(fallback::connectNext);
                 return;
             }

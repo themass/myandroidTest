@@ -28,42 +28,60 @@ public class ProxyFallbackChainTest {
         return list;
     }
 
+    /** 失败驱动下的完整顺序：每条先试一次、失败后再试一次，最多再换两条。 */
     @Test
-    public void triesCandidatesInOrderAndStopsAtTheEnd() throws Exception {
+    public void retriesOnceThenSwitchesAtMostTwice() throws Exception {
         List<String> tried = new ArrayList<>();
         ProxyFallbackChain chain = new ProxyFallbackChain(threeCandidates(),
                 c -> tried.add(c.protocol));
         chain.connectNext();
+        while (chain.hasNext()) {
+            chain.connectNext();
+        }
         chain.connectNext();
-        chain.connectNext();
-        assertEquals(java.util.Arrays.asList("trojan", "hysteria2", "shadowsocks"), tried);
+        assertEquals(java.util.Arrays.asList(
+                "trojan", "trojan",
+                "hysteria2", "hysteria2",
+                "shadowsocks", "shadowsocks"), tried);
         assertFalse(chain.hasNext());
-        chain.connectNext();
-        assertEquals(3, tried.size());
+        assertEquals("shadowsocks", chain.current().protocol);
     }
 
     @Test
-    public void hasNextReflectsRemainingCandidates() throws Exception {
+    public void stopsAfterTwoSwitchesEvenWhenMoreLinesExist() throws Exception {
+        List<ProxyLinkSelector.Candidate> list = new ArrayList<>(threeCandidates());
+        list.add(candidate("vmess", "vmess://eyJ2IjoiMiIsInBzIjoidiIsImFkZCI6ImQuZXhhbXBsZS5jb20iLCJwb3J0IjoiODg4MCIsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjoiMCIsInNjeSI6ImF1dG8iLCJuZXQiOiJ3cyIsInR5cGUiOiJub25lIiwiaG9zdCI6IiIsInBhdGgiOiIvdGVzdCIsInRscyI6IiJ9"));
+        List<String> tried = new ArrayList<>();
+        ProxyFallbackChain chain = new ProxyFallbackChain(list, c -> tried.add(c.protocol));
+        chain.connectNext();
+        while (chain.hasNext()) {
+            chain.connectNext();
+        }
+        assertFalse(tried.contains("vmess"));
+        assertEquals(6, tried.size());
+        assertEquals("shadowsocks", chain.current().protocol);
+    }
+
+    @Test
+    public void hasNextStaysTrueUntilTheRetryIsUsed() throws Exception {
         ProxyFallbackChain chain = new ProxyFallbackChain(threeCandidates(), c -> { });
         assertTrue(chain.hasNext());
         chain.connectNext();
         assertEquals("trojan", chain.current().protocol);
         assertTrue(chain.hasNext());
         chain.connectNext();
+        assertEquals("trojan", chain.current().protocol);
+        assertTrue(chain.hasNext());
         chain.connectNext();
-        assertFalse(chain.hasNext());
-        assertEquals("shadowsocks", chain.current().protocol);
+        assertEquals("hysteria2", chain.current().protocol);
     }
 
     @Test
-    public void currentIsNullBeforeStartAndAfterExhaustion() throws Exception {
+    public void currentIsNullBeforeStart() throws Exception {
         ProxyFallbackChain chain = new ProxyFallbackChain(threeCandidates(), c -> { });
         assertNull(chain.current());
         chain.connectNext();
-        chain.connectNext();
-        chain.connectNext();
-        chain.connectNext();
-        assertEquals("shadowsocks", chain.current().protocol);
+        assertEquals("trojan", chain.current().protocol);
     }
 
     @Test

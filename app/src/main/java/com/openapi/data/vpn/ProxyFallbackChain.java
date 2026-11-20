@@ -9,7 +9,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 官方代理节点的候选链：按优先级依次尝试，前一个连不上就换下一个。
+ * 官方代理节点的候选链。一条线路失败后先重试 {@link #RETRIES_PER_LINE} 次，
+ * 还不行再切换，最多切换 {@link #MAX_SWITCHES} 次。
  * <p>
  * 只负责顺序和进度，不接触网络或 UI。连接本身由 {@link Connector} 完成，
  * 这样排序和边界行为可以在 JVM 上直接测试。
@@ -21,10 +22,19 @@ public final class ProxyFallbackChain implements CharonVpnSessionRepository.Prox
         void connect(@NonNull ProxyLinkSelector.Candidate candidate);
     }
 
+    /** 同一条线路连上失败后，再试多少次才换下一条。 */
+    static final int RETRIES_PER_LINE = 1;
+    /** 第一条之外，最多再切换多少条线路。 */
+    static final int MAX_SWITCHES = 2;
+
     private final List<ProxyLinkSelector.Candidate> candidates;
     private final Connector connector;
     /** 当前正在尝试的候选下标；-1 表示还没开始。 */
     private int index = -1;
+    /** 当前线路已经失败过几次。成功或换线后清零。 */
+    private int failuresOnCurrent;
+    /** 已经从第一条切走的次数。 */
+    private int switches;
 
     public ProxyFallbackChain(@NonNull List<ProxyLinkSelector.Candidate> candidates,
                               @NonNull Connector connector) {
@@ -32,17 +42,40 @@ public final class ProxyFallbackChain implements CharonVpnSessionRepository.Prox
         this.connector = connector;
     }
 
+    /**
+     * 还能不能继续：当前线路没用完重试次数，或者还能切到下一条且没到切换上限。
+     */
     @Override
     public boolean hasNext() {
-        return index + 1 < candidates.size();
+        if (index < 0) {
+            return !candidates.isEmpty();
+        }
+        if (failuresOnCurrent < RETRIES_PER_LINE) {
+            return true;
+        }
+        return switches < MAX_SWITCHES && index + 1 < candidates.size();
     }
 
+    /**
+     * 记下一次失败，然后重试当前线路，或者切到下一条。
+     * 重试和切换都用完之后不再发起连接。
+     */
     @Override
     public void connectNext() {
-        if (!hasNext()) {
+        if (index < 0) {
+            if (candidates.isEmpty()) {
+                return;
+            }
+            index = 0;
+        } else if (failuresOnCurrent < RETRIES_PER_LINE) {
+            failuresOnCurrent++;
+        } else if (switches < MAX_SWITCHES && index + 1 < candidates.size()) {
+            index++;
+            switches++;
+            failuresOnCurrent = 0;
+        } else {
             return;
         }
-        index++;
         connector.connect(candidates.get(index));
     }
 
