@@ -37,10 +37,35 @@
 
 只做注册表与接口，**不动任何现有 persona 链**，客户端零改动风险：
 
-1. **`ca_her_pack`**（迁移 0005，沿用 0004 的方言分支：PG JSONB/timestamptz、MySQL MEDIUMTEXT/datetime）：`her_id`（unique）、`renderer`、`pack_version`（内容变更才 +1）、`payload`（`model_ref{asset,version,hash}`、`effects[]`、`stickers[]`、`voice_ref`、`thumbnail`、`touch_zones`）、`status`（蓝图包状态机 `draft→…→published→retired/revoked` 的服务端子集）、`source`。
+1. **`ca_her_pack`**（迁移 0005，沿用 0004 的方言分支：PG JSONB/timestamptz、MySQL MEDIUMTEXT/datetime）：`her_id`（unique）、`renderer`、`pack_version`（内容变更才 +1）、`payload`（`model_ref{asset,version,hash}`、`effects[]`、`stickers[]`、`voice_ref`、`thumbnail`、`touch_zones`、`rights`）、`status`（蓝图包状态机 `draft→…→published→retired/revoked` 的服务端子集）、`source`。
+
+   **payload 字段形状（2026-11-30 定稿，证据见 [waifu 桌宠线深读](../research/2026-11-28-waifu-desktop-pet-deepread.md) §10/§10.3；用户裁决「按建议改」）**
+
+   1a. **`her_id` 是不可解析的不透明串**——命名风格可以继续是 `<renderer>-<asset>`，但**服务端与客户端都不得从中解析 renderer / asset / version**。引擎判别只读 `renderer` 列，版本只读 `pack_version` 列。理由：`feature-companion/src/test/java/com/openapi/ks/myapp/dh/HerEngineChoiceTest.kt:62` 与 `:82` 里 `simple-linche-v1` / `live2d-linche-v1` 是**同一个 linche 换引擎**，一旦有人从 id 解析 renderer，换引擎就必须换 `her_id`，`ca_character_her` 的绑定（§3.2）随之断链；id 里的 `-v2`（`HerListChoiceTest.kt:72`）也与 `pack_version` 重复计数。另一条同向证据：Mocari / Mochi2D / ayagami / live2d-py V3 **消费同一份 `.moc3` 字节**，换 renderer 不换资产（深读 §10.3 纪律 2），所以 id 里的 renderer 只能读作「这个 her 用哪个渲染栈验收过」，**绝不能读作「资产不通用」**；资产身份由 `model_ref{asset,version,hash}` 唯一承载，hash 覆盖的字节集合必须与渲染栈无关，否则 cache/去重会碎。字符集与长度校验借 BongoCat 的可移植规则（1–64 字节、`[A-Za-z0-9._-]`、不得首尾点、拒绝 Windows 保留名，`crates/bongocat-model/src/limits.rs:66-104`）。**现存的一处违反（诚实记账）**：`dh/HerEngineChoice.kt:29` 的 `roleKeyFromHerId()` 从 id 里正则取 role（`(.+)-v\d+`），它自己的注释已声明这是「`ca_character_her` 出 API 之前只按命名约定做可证的解析」，并被 `HerListChoice.kt:48,88` 用作列表过滤。**本裁决不推翻这条过渡实现**（它把 `renderer` 当输入、从不从 id 推导 renderer/version，方向正确），但钉死两件事：**不得再扩展它**（不得用它或它的变体去推 renderer、version、asset），并且**绑定 API 一落地就删掉它**，改读显式绑定字段——迁移点见 §3.5。
+   1b. **`touch_zones[]` = 语义 id + 到 moc3 `HitArea` 的映射**，**不是多边形几何列表**。每区 `{id, label, priority, rects[]（归一化 [x0,y0,x1,y1]，半开 [min,max)，贴舞台边那侧含端点；一个区可挂多条 rect）, hit_area_ids[]（可选，指向该模型 model3 `FileReferences` 同级 `HitAreas[].Id`，不是 `Name`）, reactions[]}`。三条硬约束：**(i) `id` 稳定、小集合、可枚举**——它同时是防抖与仲裁的 key（`desktop-pet` 把全部 HitAreas 塌成 `head|greet` 两个语义 kind 才做得到 debounce，`viewer.js:73-101`；我们不用正则塌缩，而是声明时就给定词表）；**(ii) 重叠必须有显式优先序**（`priority` 小的赢，同值按声明序），全场每一家都是「未声明的第一个赢」；**(iii) 区域附着在模型上不附着在动作上**。几何只用于命中，语义 id 用于路由与上报 agent。**这三条已在端侧落地**（见 §3.5 迁移点）。
+   1c. **`stickers[].anchor` 收成封闭二选一**：`{type:"mesh", art_mesh_id, weights:[w1,w2,w3]}` 或 `{type:"screen", x, y}`。`mesh` 型的 `art_mesh_id` **必须在该包的可验证绑定表里**（对齐 wardrobe 契约「换装只能引用该模型已验证的绑定」），否则发布期报错不静默降级。理由：贴到会动的部件上时，画布/视口坐标会随部件运动飘走；VTS 的 `ModelClickedEvent` 给的正是 **ArtMesh 栈序 + 三角形重心坐标**（`vertexID1/2/3` + `vertexWeight1/2/3`），且 `Track custom point on ArtMesh` / `ItemPinRequest` 复用同一个 `hitInfo`（`Events/README.md:554, :560, :681, :692`）。**诚实限制（必须保留）**：VTS 本体闭源，我**只验证了字段名与语义，没有验证数值约定（单位、原点、是否归一化）**，参考图 `Images/coordinate_explanation.png` 未读。**因此 `mesh` anchor 的坐标系约定属于 M 阶段前必须自查的一项**（对照 VTS 文档或自建真机对拍），不得先按猜测实现。现有 `fx_pat_head` / `fx_wave` 用的是固定视口坐标（`2026-11-27-her-pack-camera-effects.md:25-26`）→ 归到 `type:"screen"`，不谎称绑定骨骼。
+   1d. **`rights` 必填**（对象）：`{license_id, provenance_url, commercial_use: bool, scope_note}`。**`hash` 只证明完整性，不证明有权分发**——深读里两条一手证据：NyaDeskPet 随包虹色Mao `models/live2d/mao_pro_zh/ReadMe.txt:22-24` 明文「中/大规模的企业只能用于非公开的内部试用」（README 却只宣称 MIT）；BongoCat 随包三个预置模型无任何 provenance/license 记录，且它自己声明「不得发布包含 Cubism Core/Framework 的安装包」（`docs/cubism/cubism-sdk-source-and-license.md:81-84`）。**T-10 质量门（Hermes 产线设计）必须校验 `rights`**：缺字段 = 不能 publish；`commercial_use=false` 的包不得进入生产 seed。这条与 §6.4 的 Expandable Application 硬约束是同一件事的两端（引擎许可走法务线，资产许可走 payload）。
+   1e. **专有 Cubism Core 不进 pack 载荷**：依赖 Core 的 renderer，其 Core/Framework 版本走**与 pack 分离、SHA-256 钉住**的通道（正例 `desktop-pet src/live2d-host.js:7-8` 哈希钉 + ≤4 MiB；`live2d-py Live2D/.gitignore:3-4` "core is not allowed to be distributed by license"）。同时**不要让 `model_ref.version` 背两层含义**（pack 版本 + runtime 的 Core/Framework 版本）——runtime 版本另立显式字段（可在 `renderer` 侧的引擎注册表里，不进 payload）。
+
 2. **`ca_character_her`**：`role_id ↔ her_id` 绑定 + `is_default`。
 3. **`/v1/hers`** list/detail：镜像 characters 路由的鉴权、分页、裁剪风格。**教训固化：`response_model` 必须显式声明每一个要出去的字段**——同一个缺口已发生两次（`voice_ref`、`renderer`），HTTP 层测试钉死，不能只测内部对象。
 4. **播种脚本**：幂等规则与 `seed_character_packs.py` 一致（内容没变不写、不顶版本）；现有 linche/sudai 的 model_ref 生成对应 her 包，绑定默认一对一。
+
+### 3.5 payload 定稿后的 mapper 迁移点（给后续 worker，本轮不改代码）
+
+触摸刀 C6 已按**收紧前**的现行契约落在 tip（merge `5ae5f334`，提交 `2b3cad66`：`feature-companion/src/main/java/com/openapi/ks/myapp/dh/{TouchReactionModel,WardrobeTouchReactions,Live2dPackFacts,Live2dTouchReaction}.kt`，测试 `TouchZoneRouterTest` / `TouchReactionDecisionTest` / `WardrobeTouchReactionsTest`）。**语义三条已经对齐 1b**（区自带稳定 id、`priority` 小的赢且同值按声明序、区域附着在模型上、一个区可挂多条 rect）——但字段级映射仍需逐条对齐（下表）：
+
+| 现字段（已在代码/`scripts/dh-lab/live2d-lab-assets/wardrobe-spec.json:80` 起） | 契约字段（§3.1b） | 迁移动作 |
+| --- | --- | --- |
+| `touchReactions.zones[].id` / `label` / `priority` | 同名 | **不动**。命名继续用 `head/hand/body/foot` 这类小集合语义词。 |
+| `touchReactions.zones[].rects: [[x0,y0,x1,y1], …]` | 同名（`rects[]`） | **不动**。半开区间与贴边含端点的判据在 `TouchRect.inAxis`（`TouchReactionModel.kt`），payload 侧要复用同一判据，别在 mapper 里重新定义。 |
+| `touchReactions.zones[].reactions[]`（`kind=cycle|variant|motion`、`slot`、`token`、`weight`） | payload `touch_zones[].reactions[]` | **改名 + 换源**：服务端 payload 是权威声明源，wardrobe-spec 的 `touchReactions` 仍是**端侧换装期**的源。两源并存期间必须有单一优先级（建议：payload 有则 payload 赢，spec 只作兜底），否则会重演「两个来源同字段不同值」（NyaDeskPet 的 `DEFAULT_PARAM_DURATION` 0-vs-3000 就是这个下场，`live2d-manager.ts:368` 对 `protocol-adapter:108`）。 |
+| （无） | `touch_zones[].hit_area_ids[]` | **新增字段**：把语义 id 关联到该模型 `model3.json` 的 `HitAreas[].Id`。端侧 `Live2dPackFacts` 已在读包事实（声明 + 表情注册表 + 自带动作），从这里取 `Id` 列表做校验即可；**校验规则：声明里出现的 `hit_area_ids` 必须在包内存在，缺失就报错不静默**（对齐 `WardrobeTouchReactions` 的「坏声明报错不静默」纪律）。注意只映射 `Id`，**绝不映射 `Name`**（空名/重名塌表）。 |
+| `live2dTapZone`（旧四轴写死判据，`TouchZoneRouterTest` 里当「换刀不换分区手感」对照） | 无 | **保留为回归判据**，直到 payload 声明成为唯一真源再删；删之前先确认 `TouchZoneRouter.builtIn` 兜底分区仍覆盖它。 |
+| （无） | `touch_zones[]` 进 `/v1/hers` detail | **这是最大的一块，且两端都还没有**：端侧 `HerSummary`（`companion/HerRegistry.kt:11-31`）只有 `id/name/tagline/renderer/status/packVersion/effectCount/stickerCount/voiceId/thumbnailUrl/urlExpiresIn`，**没有任何触摸区字段**；端侧触摸声明目前完全来自本地 `wardrobe-spec.json`。所以「payload → 端侧」的触摸 mapper **是新增工作而不是改名工作**：服务端先在 detail 出 `touch_zones`（记得显式进 `response_model`），端侧再把它喂给 `WardrobeTouchReactions` 同一套解析+校验（复用它的「坏声明报错不静默」，不要在 payload 侧写第二份解析）。 |
+| `roleKeyFromHerId()`（`dh/HerEngineChoice.kt:29`，消费方 `HerListChoice.kt:48,88`） | `ca_character_her` 绑定字段 | **过渡实现，绑定 API 落地即删**（§3.1a 钉死：不得扩展、不得推 renderer/version）。删之前 `HerEngineChoiceTest` 的「不合约定回 null」三条（`:53` 一带）继续当护栏。 |
+
+另两处契约改动今天**还没有端侧实现面**，worker 按 M 阶段排：`stickers[].anchor`（1c）要先定 mesh 坐标系约定（见 1c 的诚实限制），再动 `LottieFxLayer` 的锚点参数；`rights`（1d）纯服务端 + 产线门，Android 侧只需在 `/v1/hers` detail 里透传（**教训：`response_model` 必须显式声明每一个要出去的字段**，同一个缺口已发生两次——`voice_ref`、`renderer`）。
 
 明确不做（各有归属）：`ca_user_her` 与用户 her 生成闭环（P1-01/P2）；客户端「自动选引擎」改读 her 摘要（客户端第二刀）；衣橱服务端同步（契约文档已定为未上线目标）。
 
