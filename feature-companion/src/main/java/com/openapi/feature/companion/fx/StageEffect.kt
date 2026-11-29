@@ -43,8 +43,9 @@ enum class FxCategory {
  * 词表只有这里登记的 id 能进渲染；新增特效 = 生成 JSON + 这里加一行 + mapper 加触发词。
  * 资产全部仓库自制（tools/gen_lottie_fx.py），许可与规格证据见 assets/fx/README.md。
  *
- * 规模口径（用户 2026-11-28：「特效只有 4 个……常规的短视频特效不是该有么」）：
- * HER 侧扩到 16 条，覆盖 头部 / 身体 / 手部 / 全屏 四类锚点 × 事件响应 / 氛围 两类语义。
+ * 规模口径（用户 2026-11-28：「特效只有 4 个……常规的短视频特效不是该有么」；
+ * 2026-11-30 实机后再投诉「特效不够多」，点名闪电/打雷/刮风/阳光/送花）：
+ * HER 侧 24 条，覆盖 头部 / 身体 / 手部 / 全屏 四类锚点 × 事件响应 / 氛围 两类语义。
  * [Spec.anchor] 登记在词表里（而不是散在 mapper 的 when 分支），这样「锚点 + 类别」
  * 一眼可审，降级判定与面板置灰都从同一处取。
  */
@@ -70,12 +71,20 @@ object FxAssets {
     // ---- 全屏：事件响应 ----------------------------------------------------
     const val FIREWORKS = "fx_fireworks"
     const val COINS = "fx_coins"
+    const val LIGHTNING = "fx_lightning"
+    const val GIVE_FLOWERS = "fx_give_flowers"
 
     // ---- 全屏：氛围 --------------------------------------------------------
     const val HEART_RAIN = "fx_heart_rain"
     const val SNOW = "fx_snow"
     const val RAIN = "fx_rain"
     const val SPOTLIGHT = "fx_spotlight"
+    const val THUNDER = "fx_thunder"
+    const val WIND = "fx_wind"
+    const val SUNLIGHT = "fx_sunlight"
+    const val RAINBOW = "fx_rainbow"
+    const val SHOOTING_STARS = "fx_shooting_stars"
+    const val FIREFLIES = "fx_fireflies"
 
     data class Spec(
         val assetId: String,
@@ -107,12 +116,24 @@ object FxAssets {
         // 烟花/金币：一次庆祝事件，铺满视口，particles 关仍播（它是反馈不是装饰）。
         Spec(FIREWORKS, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
         Spec(COINS, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
+        // 闪电：一次天象反馈（全屏白闪+枝状放电），particles 关仍播——用户点名「要看得见」。
+        Spec(LIGHTNING, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
+        // 送花：花瓣抛洒 + 底部落点开花，是「送礼/表白」事件的反馈，不是氛围。
+        Spec(GIVE_FLOWERS, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
 
         // 爱心雨/雪花/雨滴/追光：没有事件也一直存在的氛围——particles 关必须全停。
         Spec(HEART_RAIN, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(SNOW, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(RAIN, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(SPOTLIGHT, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        // 打雷/刮风/阳光/彩虹/流星坠落/萤火虫：进入某个「场景」的氛围，首尾同态可循环。
+        // 打雷与闪电分工：闪电是事件（一次性），打雷是雷雨场景（乌云+闷闪+斜雨，循环）。
+        Spec(THUNDER, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(WIND, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(SUNLIGHT, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(RAINBOW, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(SHOOTING_STARS, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(FIREFLIES, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
     )
 
     val all: List<Spec> get() = registered

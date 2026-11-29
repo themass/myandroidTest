@@ -47,6 +47,18 @@ class FxWordTableTest {
         FxAssets.SNOW to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
         FxAssets.RAIN to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
         FxAssets.SPOTLIGHT to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        // 2026-11-30 用户实机投诉「特效不够多」，点名闪电/打雷/刮风/阳光/送花，
+        // 另加调研筛过的彩虹/流星坠落/萤火虫。
+        // 闪电是一次天象反馈（粒子关仍播）；打雷做成雷雨氛围循环（乌云+闷闪），
+        // 与闪电分工：一个是「事件」，一个是「场景」。
+        FxAssets.LIGHTNING to (StageEffect.Anchor.FULL to FxCategory.EVENT_RESPONSE),
+        FxAssets.GIVE_FLOWERS to (StageEffect.Anchor.FULL to FxCategory.EVENT_RESPONSE),
+        FxAssets.THUNDER to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.WIND to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.SUNLIGHT to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.RAINBOW to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.SHOOTING_STARS to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.FIREFLIES to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
     )
 
     @Test

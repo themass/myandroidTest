@@ -59,12 +59,24 @@ object StageEffectMapper {
         // 全屏事件：庆祝类。
         FxAssets.FIREWORKS to listOf("fireworks", "firework", "celebrate"),
         FxAssets.COINS to listOf("coins", "coin"),
+        // 用户 2026-11-30 点名的两条事件特效。打雷的触发词归 fx_thunder（雷雨场景），
+        // 这里只收「一道闪电」的说法；雷声本身没有音频通道，不假造词。
+        FxAssets.LIGHTNING to listOf("lightning", "thunderbolt"),
+        FxAssets.GIVE_FLOWERS to listOf("give_flowers", "flowers", "gift_flowers"),
 
         // 全屏氛围：进入某个「场景」的开关词，由面板/服务端按需常开。
         FxAssets.HEART_RAIN to listOf("heart_rain", "hearts"),
         FxAssets.SNOW to listOf("snow", "snowfall"),
         FxAssets.RAIN to listOf("rain", "rainfall"),
         FxAssets.SPOTLIGHT to listOf("spotlight", "spot"),
+        // 打雷/刮风等别名只收「同一场景的自然说法」；star/stars 已归 fx_star_eyes，
+        // 流星坠落只能另起 shooting_stars / meteor——两个特效抢一个词会被测试钉红。
+        FxAssets.THUNDER to listOf("thunder", "thunderstorm", "storm"),
+        FxAssets.WIND to listOf("wind", "windy", "gale"),
+        FxAssets.SUNLIGHT to listOf("sunlight", "sunny", "sunshine"),
+        FxAssets.RAINBOW to listOf("rainbow"),
+        FxAssets.SHOOTING_STARS to listOf("shooting_stars", "meteor", "meteors"),
+        FxAssets.FIREFLIES to listOf("fireflies", "firefly"),
     )
 
     private val gestureToAsset: Map<String, String> by lazy {

@@ -51,11 +51,19 @@ object StageFxOptions {
         // HER·全屏事件
         FxAssets.FIREWORKS to "烟花",
         FxAssets.COINS to "金币雨",
+        FxAssets.LIGHTNING to "闪电",
+        FxAssets.GIVE_FLOWERS to "送花",
         // HER·全屏氛围
         FxAssets.HEART_RAIN to "爱心雨",
         FxAssets.SNOW to "雪花飘落",
         FxAssets.RAIN to "雨滴",
         FxAssets.SPOTLIGHT to "追光",
+        FxAssets.THUNDER to "打雷雷雨",
+        FxAssets.WIND to "刮风",
+        FxAssets.SUNLIGHT to "阳光",
+        FxAssets.RAINBOW to "彩虹",
+        FxAssets.SHOOTING_STARS to "流星坠落",
+        FxAssets.FIREFLIES to "萤火虫",
         // USER·相机贴纸
         CameraStickers.PAT_HEAD to "爱心",
         CameraStickers.CAT_EARS to "猫耳贴纸",
