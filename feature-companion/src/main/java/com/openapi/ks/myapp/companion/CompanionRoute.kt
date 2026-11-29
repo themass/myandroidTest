@@ -44,6 +44,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.openapi.core.config.CommonConstants
 import com.openapi.common.util.android.PreferenceUtils
 import com.openapi.feature.companion.R
+import com.openapi.feature.companion.fx.FxRowAction
+import com.openapi.feature.companion.fx.fxRowAction
 import com.openapi.core.config.Constants
 import com.openapi.ks.myapp.avatar.AvatarCommand
 import com.openapi.ks.myapp.avatar.AvatarPackStore
@@ -336,6 +338,9 @@ fun CompanionRoute(
                                 prefs = DhLabPreferences(context),
                                 roleId = characterId,
                                 packSync = packSync,
+                                // 本机形象回落的数据源（稿 02 本地回落，2026-11-29）：
+                                // 白名单 ∩ 设备真实存在，扫描在 VM 里挪到 IO 线程。
+                                presentModels = { com.openapi.ks.myapp.dh.live2dPresentModels(context) },
                             )
                         }
                     },
@@ -346,6 +351,8 @@ fun CompanionRoute(
                     state = herState,
                     onPick = { her -> vm.openDetail(her) },
                     onFollowDefault = vm::followServerDefault,
+                    // 本机卡点了即用：写 Engine(LIVE2D)+live2dModel 两条既有偏好，回聊天再进通话生效。
+                    onPickLocal = vm::pickLocal,
                     // 回跳点取决于从哪进来（着陆页「呈现形象」→ 回稿 01；聊天页 → 回 CHAT）。
                     onBack = { page = backTargetFor(CompanionPage.HERS, herBack) },
                 )
@@ -427,6 +434,18 @@ fun CompanionRoute(
         var waveOptions by remember { mutableStateOf(loadWaveOptions(context)) }
         var callTheme by remember { mutableStateOf(loadCallTheme(context)) }
 
+        // FX 面板（OpenDesign 03 正式入口；用户 2026-11-29 实机投诉三件套）：
+        // - 氛围循环槽 fxLoopAssetId 放在这里：面板显示的 ✓ 与画面循环的是**同一份状态**，
+        //   再点一次清槽 = 特效真的停（旧实现末帧糊在台上，「再点一次不消失」）。
+        // - 贴纸数据源 = 当前在岗 her 的详情（生产口径）：加载/失败/空/列表四态由
+        //   fxStickerSection 决定画哪块，空不隐藏整节。
+        var fxPanelOpen by rememberSaveable { mutableStateOf(false) }
+        var fxLoopAssetId by remember { mutableStateOf<String?>(null) }
+        var fxStickers by remember { mutableStateOf<List<HerAssetItem>>(emptyList()) }
+        var fxStickersLoading by remember { mutableStateOf(false) }
+        var fxStickersFailed by remember { mutableStateOf(false) }
+        var fxStickerRetry by remember { mutableIntStateOf(0) }
+
         // 标题与字标要用她的真名，不能拿 characterId（如 linche）当人看。通话期间拉一次，
         // 失败就退回「陪伴」——名字拿不到不该挡住通话。
         var agentName by rememberSaveable(characterId) { mutableStateOf("陪伴") }
@@ -482,6 +501,25 @@ fun CompanionRoute(
             value = withContext(Dispatchers.IO) { herRegistry.hers() }
         }
         val callStage = resolveCallStage(stageChoice, characterId, hers)
+        // FX 面板贴纸一节的数据源（生产口径）：当前在岗的服务端 her 的详情 stickers。
+        // 没选服务端 her（本机模型 / 原形象）→ fxHerId null → 面板画诚实空态。
+        val fxHerId = herListSelection(choice = stageChoice, roleId = characterId, hers = hers).selectedHerId
+        LaunchedEffect(fxPanelOpen, fxStickerRetry, fxHerId) {
+            if (!fxPanelOpen) return@LaunchedEffect
+            val id = fxHerId
+            if (id == null) {
+                fxStickers = emptyList()
+                fxStickersLoading = false
+                fxStickersFailed = false
+                return@LaunchedEffect
+            }
+            fxStickersLoading = true
+            fxStickersFailed = false
+            // herDetail 的线程切换在 HttpCompanionApi 内部；失败宽出成 failed 态（面板给重试）。
+            val detail = runCatching { api.herDetail(id) }.getOrNull()
+            if (detail == null) fxStickersFailed = true else fxStickers = detail.stickers
+            fxStickersLoading = false
+        }
         // 用户在菜单里再点已勾选的引擎 = 「解除熔断再试一次」。引擎 id 没变，Compose 不会重组，
         // 所以用计数器重建 LabHost（key），让它重新读隔离状态。
         var engineRetry by remember { mutableIntStateOf(0) }
@@ -681,6 +719,12 @@ fun CompanionRoute(
                     } else selfBands,
                 isAgentSpeaking = callConnection == CallConnection.CONNECTED && uiState.messages.lastOrNull()?.streaming == true,
                 connection = callConnection,
+                // 稿 03 头部状态芯片：数据源就是既有那条 avatarState 状态流，不新造状态。
+                presentationState = uiState.avatarState,
+                // 稿 03 底排版本 pill：能兑现当前舞台的服务端卡；没有服务端卡但舞台是本机
+                // Live2D 模型时，pill 显示模型名（屏幕上是谁就写谁，不编 her id）。
+                herVersionPill = callHerVersionPill(stageChoice, characterId, hers)
+                    ?: if (callStage == com.openapi.ks.myapp.dh.DhEngineId.LIVE2D) live2dModel else null,
                 statusHint = when (uiState.connection) {
                     CompanionConnection.ERROR ->
                         uiState.connectionError ?: uiState.error ?: "连接已断开"
@@ -742,6 +786,11 @@ fun CompanionRoute(
             },
             // 举手键（C7）：她在说=打断（带 heard 前缀回传），空闲=催她主动说话。
             onRaiseHand = { chatViewModel.raiseHand() },
+            // 稿 03 的 FX 面板正式入口：只要特效能画在某个舞台上（数字人引擎或分层立绘）就给。
+            // 不挂 DhLabGate（2026-11-29 生产口径）。
+            onFxPanel = if (callStage != null || layeredPack != null) {
+                { fxPanelOpen = true }
+            } else null,
             avatarContent = avatarSlot,
             // 数字人引擎舞台 = 主角模式（人物铺满整块舞台）；「原来的形象」分层立绘
             // 与圆形头像保持原有分栏布局不变。
@@ -888,12 +937,17 @@ fun CompanionRoute(
                             gestureId = uiState.gesture,
                             gestureSeq = uiState.gestureSeq,
                             particles = waveOptions.particles,
+                            // FX 面板的氛围循环槽（面板显示与画面同一份状态；再点清槽=停）。
+                            fxLoopAssetId = fxLoopAssetId,
                             // dh-lab 调试面板 → 同一条 Gesture 词表（按选项的 gestureId）。
                             onLabFxTest = { gesture -> chatViewModel.emitStageGesture(gesture) },
                             // 面板「我」区：选中的贴纸只换本机相机小窗，不进舞台/发送视频。
                             onLabUserStickerPick = { assetId -> userSticker = assetId },
                             selectedUserSticker = userSticker,
                             labFaceCameraPip = labEnabled && faceCameraOn,
+                            // 生产渲染人脸贴纸小窗（FX 面板一键开相机；两个 P0 已在主线修掉）。
+                            // 内容没注入就不渲染——权限在 LabHost 渲染处现查。
+                            faceCameraPipActive = faceCameraOn && faceCameraPipContent != null,
                             // 小窗手势 → 同一条 Gesture 词表（张→wave、捏→pat_head）。
                             // 词表映射钉在 feature-camera-fx 的 CameraGestureCue（单一事实源）。
                             onCameraStageGesture = if (faceCameraOn) {
@@ -965,6 +1019,48 @@ fun CompanionRoute(
                 }
             },
         )
+
+        // FX 面板（OpenDesign 03 #overlay，正式入口）。点击语义全部走 fxRowAction：
+        // 氛围 PLAY=发一次 gesture 起头 + 置循环槽（画面持续循环），STOP=清槽即停
+        // （投诉「再点一次不消失」）；事件类每次 REPLAY；不可用行 NONE（行上已写原因）。
+        if (fxPanelOpen) {
+            FxPanelSheet(
+                particles = waveOptions.particles,
+                reducedMotion = rememberReducedMotion(),
+                activeAmbience = fxLoopAssetId,
+                stickers = fxStickers,
+                stickersLoading = fxStickersLoading,
+                stickersFailed = fxStickersFailed,
+                cameraOn = faceCameraOn &&
+                    context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+                cameraEnableAvailable = faceCameraPipContent != null,
+                selectedSticker = userSticker,
+                onHerRow = { option ->
+                    when (fxRowAction(option.assetId, fxLoopAssetId, option.enabled)) {
+                        FxRowAction.PLAY -> {
+                            fxLoopAssetId = option.assetId
+                            option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        }
+                        FxRowAction.STOP -> fxLoopAssetId = null
+                        FxRowAction.REPLAY -> option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        FxRowAction.NONE -> Unit
+                    }
+                },
+                // 贴纸只换本机相机预览（不进舞台/发送视频）——与 lab 面板同一条链。
+                onPickSticker = { assetId -> userSticker = assetId },
+                onRetryStickers = { fxStickerRetry++ },
+                onEnableCamera = {
+                    // 一键开人脸相机：走既有权限流 + CompanionFaceCameraPrefs（同一份偏好）。
+                    if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    } else {
+                        faceCameraOn = true
+                        faceCamPrefs.enabled = true
+                    }
+                },
+                onDismiss = { fxPanelOpen = false },
+            )
+        }
     }
     }
 }

@@ -54,6 +54,8 @@ fun HerListScreen(
     state: HerListState,
     onPick: (HerSummary) -> Unit,
     onFollowDefault: () -> Unit,
+    /** 点本机形象卡：写 Engine(LIVE2D) + live2dModel（单一事实源，见 HerLocalFallback）。 */
+    onPickLocal: (LocalHerCard) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -68,7 +70,7 @@ fun HerListScreen(
         }
 
         when {
-            state.loading && state.items.isEmpty() -> {
+            state.loading && state.items.isEmpty() && state.localCards.isEmpty() -> {
                 CircularProgressIndicator(modifier = Modifier.padding(24.dp))
             }
             state.registryEmpty -> {
@@ -89,6 +91,33 @@ fun HerListScreen(
                         followingDefault = selected && selection.followingDefault,
                         onClick = { onPick(her) },   // 点卡 = 打开详情抽屉（选用在抽屉里）
                     )
+                }
+                // 本机形象区（稿 02 的本地回落，用户 2026-11-29「列表只有 1 条 pack 显得空」）：
+                // 服务端没上架时列表也不空——设备已装的第三方 Live2D 模型列在这里，
+                // 标「本机」与服务端「已发布」区分。选择仍走那一份偏好（不新造状态）。
+                if (state.localCards.isNotEmpty()) {
+                            item {
+                        Text(
+                            text = "本机形象",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    items(state.localCards, key = { "local-" + it.modelDir }) { card ->
+                        val selected = localCardSelected(
+                            choice = state.choice,
+                            cardModelDir = card.modelDir,
+                            currentModel = state.currentLocalModel,
+                            serverCardCoversChoice = state.selection.selectedHerId != null &&
+                                !state.selection.followingDefault,
+                        )
+                        LocalHerCardRow(
+                            card = card,
+                            selected = selected,
+                            onClick = { onPickLocal(card) },
+                        )
+                    }
                 }
             }
         }
@@ -206,6 +235,90 @@ internal fun HerPill(text: String, accent: Boolean = false) {
     )
 }
 
+/**
+ * 本机形象卡（稿 02 的本地回落）：名字就是模型目录名（不编名字），状态角标「本机」
+ * 与服务端「已发布」区分。点卡 = 写 [StageChoice.Engine]`(LIVE2D)` +
+ * `live2dModel`（[com.openapi.ks.myapp.dh.DhLabPreferences] 那一份偏好，不新造状态）。
+ */
+@Composable
+private fun LocalHerCardRow(
+    card: LocalHerCard,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+            .then(
+                if (selected) Modifier.border(2.dp, HerViolet, shape) else Modifier,
+            )
+            .clickable { onClick() }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(if (selected) HerViolet.copy(alpha = 0.22f) else HerViolet.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = HerViolet,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = card.label.take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HerViolet,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    card.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        herSelectionBadge(followingDefault = false),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HerViolet,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HerPill(herRendererLabel("live2d"))
+                // 「本机」= 这台设备上装的，不是服务端上架的：不画成 accent（accent 留给
+                // 发布态），与服务端卡一眼可分。
+                HerPill(card.statusLabel)
+            }
+            Text(
+                "点一下就让她用这个形象；服务端上架 her 后仍可随时换回",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
 /** 页顶：返回 + 「她长什么样」+「人格不变」的说明（稿 02 的核心承诺）。 */
 @Composable
 private fun HerListHeader(roleName: String, onBack: () -> Unit) {
@@ -269,10 +382,13 @@ private fun HerListPreview() {
                 roleId = "linche",
                 roleName = "林澈",
                 items = hersForRole(previewHers, "linche"),
+                localCards = localHerCards(listOf("ATRI", "Amadeus")),
+                currentLocalModel = "ATRI",
                 choice = StageChoice.Engine(com.openapi.ks.myapp.dh.DhEngineId.LIVE2D),
             ),
             onPick = {},
             onFollowDefault = {},
+            onPickLocal = {},
             onBack = {},
         )
     }
@@ -286,6 +402,7 @@ private fun HerListEmptyPreview() {
             state = HerListState(roleId = "linche", roleName = "林澈"),
             onPick = {},
             onFollowDefault = {},
+            onPickLocal = {},
             onBack = {},
         )
     }

@@ -83,6 +83,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -102,6 +103,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import com.openapi.feature.companion.R
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -205,6 +207,14 @@ data class CompanionCallState(
     val avatarEmoji: String? = null,
     val statusHint: String? = null,
     val loginRequired: Boolean = false,
+    /**
+     * 她此刻在做什么（OpenDesign 稿 03 的状态芯片组数据源）。取值 = `PresentationCue.STATES`
+     * 词汇（idle/listening/thinking/speaking/interrupted），读自 `CompanionUiState.avatarState`
+     * ——状态流只有那一条，这里不新造状态。不认识的值芯片上谁都不亮（[callStateChipActive]）。
+     */
+    val presentationState: String = "idle",
+    /** 底排的 her 版本 pill（稿 03 `simple-linche-v1` 那枚）。null = 没有任何 her 可显示。 */
+    val herVersionPill: String? = null,
 )
 
 /**
@@ -252,6 +262,12 @@ private object CallColors {
 
     /** 玻璃质感描边，把按钮从深背景上"托"出来。 */
     val GlassBorder = Color(0x33FFFFFF)
+
+    /** 稿 03 头部 glass 卡的底：半透明深夜蓝（设计稿 oklch(15% .025 244 / .86) 的 sRGB 近似）。 */
+    val GlassCard = Color(0xDB0C1120)
+
+    /** 状态芯片点亮时的底：主紫 18%，只给「她此刻在做的状态」一枚。 */
+    val ChipOn = Color(0x2E8B7CF6)
 
     /** 字幕底色：半透明黑，保证任何画面（含视频形态）上都能读。 */
     val CaptionScrim = Color(0x59000000)
@@ -401,6 +417,11 @@ fun CompanionCallScreen(
     onLive2dModelSwitch: (() -> Unit)? = null,
     live2dModelSwitchHint: String? = null,
     onLoginRequired: (() -> Unit)? = null,
+    /**
+     * 稿 03 的 FX 面板正式入口（右下按钮）。null = 不显示按钮。
+     * **不挂 DhLabGate**（2026-11-29 生产口径）：这是产品功能，debug「特效测试」另在 lab 里。
+     */
+    onFxPanel: (() -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
 
@@ -462,6 +483,7 @@ fun CompanionCallScreen(
                 elapsedSeconds = state.elapsedSeconds,
                 isMuted = state.isMuted,
                 statusHint = state.statusHint,
+                presentationState = state.presentationState,
                 waveOptions = waveOptions,
                 onWaveOptionsChange = onWaveOptionsChange,
                 engineMenu = engineMenu,
@@ -524,6 +546,48 @@ fun CompanionCallScreen(
                     onLogin = onLoginRequired,
                 )
                 Spacer(Modifier.height(12.dp))
+            }
+            // 稿 03 底排：左 = 现在在岗的 her 版本 pill，右 = FX 面板正式入口。
+            // 两者都是「有内容才出现」：没有 her 可显示就没有 pill，FX 入口由调用方决定
+            // （正式入口不挂 DhLabGate，2026-11-29 生产口径）。
+            if (state.herVersionPill != null || onFxPanel != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    state.herVersionPill?.let { pill ->
+                        Text(
+                            text = pill,
+                            color = CallColors.TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CallColors.Glass)
+                                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (onFxPanel != null) {
+                        val fxEntryLabel = stringResource(R.string.companion_fx_entry)
+                        Text(
+                            text = fxEntryLabel,
+                            color = CallColors.TextPrimary,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CallColors.GlassCard)
+                                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(10.dp))
+                                .clickable { onFxPanel() }
+                                .semantics { contentDescription = fxEntryLabel }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
             CallControlBar(
                 isMuted = state.isMuted,
@@ -877,10 +941,12 @@ internal fun heroHeaderMeta(voiceLabel: String?, isMuted: Boolean): String? {
 }
 
 /**
- * 主角模式（形象铺满）的顶栏：左对齐的「名字 / 状态点 + 时长 + 副信息」两行，右侧一个菜单钮。
+ * 主角模式（形象铺满）的顶栏——OpenDesign 稿 03 的两块 glass 卡：
+ * **左 = 名字 + 计时**，**右 = 状态芯片组**（idle/listening/thinking/speaking，
+ * 数据源 = [CompanionCallState.presentationState]，即 `CompanionUiState.avatarState`
+ * 那一条既有状态流，不新造状态；不认识的值谁都不亮——见 [callStateChipActive]）。
  *
- * 旧顶栏名字居中、状态一行、声音标签一行、调试按钮一行，叠起来占掉头部上方 ~170dp，
- * 把形象的头顶空间吃光。这里压成两行（约 56dp），调试试听收进菜单。
+ * 样式/引擎菜单钮保留在芯片卡右侧（收纳盒没有这两项，拿掉就是功能回退）。
  * 原来的形象 / 圆形头像仍用 [CallHeader]，布局不变。
  */
 @Composable
@@ -891,6 +957,7 @@ private fun HeroCallHeader(
     elapsedSeconds: Long,
     isMuted: Boolean,
     statusHint: String?,
+    presentationState: String,
     waveOptions: WaveOptions,
     onWaveOptionsChange: ((WaveOptions) -> Unit)?,
     engineMenu: List<DhEngineMenuRow>?,
@@ -907,7 +974,14 @@ private fun HeroCallHeader(
             .padding(top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        // 左 glass：名字 + 计时（连接状态仍由状态点表达——重连时计时不清零但要点出来）。
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(CallColors.GlassCard)
+                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        ) {
             Text(
                 text = agentName.ifBlank { "她" },
                 color = CallColors.TextPrimary,
@@ -917,7 +991,7 @@ private fun HeroCallHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val dotColor = when {
                     connection == CallConnection.CONNECTED && !isMuted -> CallColors.Violet
@@ -928,14 +1002,14 @@ private fun HeroCallHeader(
                 Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = statusHint ?: statusText(connection, elapsedSeconds),
+                    text = statusText(connection, elapsedSeconds),
                     color = when (connection) {
                         CallConnection.RECONNECTING -> CallColors.Amber
                         CallConnection.ENDED -> Color(0xFFFF9297)
-                        CallConnection.CONNECTED -> CallColors.TextPrimary.copy(alpha = 0.85f)
+                        CallConnection.CONNECTED -> CallColors.TextSecondary
                         CallConnection.CONNECTING -> CallColors.TextPrimary
                     },
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                 )
                 val meta = heroHeaderMeta(voiceLabel, isMuted)
@@ -943,13 +1017,44 @@ private fun HeroCallHeader(
                     Text(
                         text = "  ·  $meta",
                         color = CallColors.TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
+        Spacer(Modifier.width(10.dp))
+        // 右 glass：状态芯片组。点亮与否全部走 [callStateChipActive]（词表钉在
+        // PresentationCue.STATES 的四枚子集；interrupted/未知值谁都不亮）。
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(CallColors.GlassCard)
+                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CALL_STATE_CHIPS.forEach { chip ->
+                val active = callStateChipActive(chip, presentationState)
+                Text(
+                    text = chip,
+                    color = if (active) CallColors.Violet else CallColors.TextSecondary,
+                    fontSize = 9.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) CallColors.ChipOn else Color.Transparent)
+                        .border(
+                            1.dp,
+                            if (active) CallColors.Violet.copy(alpha = 0.6f) else CallColors.GlassBorder,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
         if (onWaveOptionsChange != null || engineMenu != null || onPreviewAudio != null ||
             onFaceCameraChange != null
         ) {
@@ -965,6 +1070,15 @@ private fun HeroCallHeader(
                 onPreviewAudio = onPreviewAudio,
             )
         }
+    }
+    // 稿上的 statusHint（重连/断线的原因句）不塞进 glass 卡——它可能很长，单独一行压在卡下面。
+    if (statusHint != null) {
+        Text(
+            text = statusHint,
+            color = if (connection == CallConnection.RECONNECTING) CallColors.Amber else Color(0xFFFF9297),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
     }
 }
 
@@ -3027,7 +3141,7 @@ private fun Float.toLevelOrZero(): Float =
  * （那是有信息量的反馈，不是装饰）。
  */
 @Composable
-private fun rememberReducedMotion(): Boolean {
+internal fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
     return remember(context) {
         runCatching {

@@ -49,6 +49,13 @@ fun LottieFxLayer(
     reducedMotion: Boolean,
     particles: Boolean,
     stageZoomed: Boolean,
+    /**
+     * 氛围循环槽（OpenDesign 03 FX 面板的「开/关」语义；用户 2026-11-29 投诉
+     * 「再点一次不消失」）。非 null = 该氛围资产循环播放；null = 没有循环。
+     * 槽位在调用方（`CompanionRoute`），不在这里——面板显示什么与画面播什么必须是同一份状态。
+     * 叠帽约束升级：最多「循环 1 条 + 一次性 1 条」，一次性画在循环之上。
+     */
+    loopAssetId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -69,7 +76,31 @@ fun LottieFxLayer(
         }
     }
 
-    // 同一时刻只渲染最近一条（叠帽约束，方案 §2.4.2）。
+    // 氛围循环：先画（垫底），一次性特效画在它上面。槽位清空 = 立刻消失（面板再点就是停）。
+    val loop = loopAssetId
+    if (loop != null) {
+        val loopEffect = remember(loop) {
+            FxAssets.lookup(loop)?.let {
+                StageEffect.Play(it.assetId, it.anchor, StageEffect.LOOP_UNTIL_CANCELLED)
+            }
+        }
+        if (loopEffect != null) {
+            val loopDecision = FxRenderPolicy.decide(loopEffect, reducedMotion, particles, stageZoomed)
+            val loopComposition = preloaded[loop]
+            // 只有 PLAY 才循环：氛围在减弱动态/粒子关时被策略挡掉，这里绝不偷播。
+            if (loopDecision.mode == FxRenderPolicy.Mode.PLAY && loopComposition != null) {
+                key(loop) {
+                    val loopAnim by animateLottieCompositionAsState(
+                        composition = loopComposition,
+                        iterations = Int.MAX_VALUE,
+                    )
+                    RenderFx(loopEffect, loopComposition, modifier) { loopAnim }
+                }
+            }
+        }
+    }
+
+    // 同一时刻只渲染最近一条**一次性**特效（叠帽约束，方案 §2.4.2）。
     // tick 随 gestureSeq 走：同 assetId 再触发时 key 变 → 动画重开。
     var active by remember { mutableStateOf<Pair<StageEffect.Play, Long>?>(null) }
     LaunchedEffect(gestureSeq) {
@@ -107,7 +138,7 @@ fun LottieFxLayer(
         if (decision.mode == FxRenderPolicy.Mode.STATIC_FRAME) {
             RenderFx(effect, composition, modifier) { STATIC_FRAME_PROGRESS }
         } else {
-            val animated by animateLottieCompositionAsState(
+            val animation = animateLottieCompositionAsState(
                 composition = composition,
                 iterations = if (effect.repeat == StageEffect.LOOP_UNTIL_CANCELLED) {
                     Int.MAX_VALUE
@@ -115,7 +146,17 @@ fun LottieFxLayer(
                     effect.repeat.coerceAtLeast(1)
                 },
             )
-            RenderFx(effect, composition, modifier) { animated }
+            // **播完即清场**（投诉 2026-11-29「再点一次不消失」的根因）：以前 active
+            // 永不清空，最后一条特效的末帧会一直糊在舞台上——用户以为它「还在开」，
+            // 再点一次只是从中间重放。时长=素材 duration × 遍数；循环（LOOP）不走这条
+            // 清场——循环的存续由 fxLoopAssetId 槽管（面板再点 = 清槽 = 停）。
+            if (effect.repeat != StageEffect.LOOP_UNTIL_CANCELLED) {
+                LaunchedEffect(effect, tick) {
+                    kotlinx.coroutines.delay((composition.duration * effect.repeat.coerceAtLeast(1)).toLong())
+                    if (active?.second == tick) active = null
+                }
+            }
+            RenderFx(effect, composition, modifier) { animation.progress }
         }
     }
 }

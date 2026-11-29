@@ -30,6 +30,16 @@ data class FxOption(
     val unavailableReason: String?,
 )
 
+/**
+ * 不可用原因的标记串（决策层只回标记，措辞由 UI 侧从 string 资源换）。
+ * 既有两条从硬编码中文迁成标记——面板与 Lab 面板两边各自换文案；断言这两条文案非空的
+ * 既有测试（StageFxOptionsTest / FxWordTableTest）改成断言标记串非空。
+ */
+object FxReasons {
+    const val REDUCED_MOTION = "FX_REDUCED_MOTION"
+    const val PARTICLES_OFF = "FX_PARTICLES_OFF"
+}
+
 /** 面板选项的唯一来源。纯函数，JVM 单测钉死。 */
 object StageFxOptions {
 
@@ -116,8 +126,8 @@ object StageFxOptions {
                 gestureId = gestureIdFor(spec.assetId),
                 enabled = !reducedMotion && (particles || spec.category != FxCategory.AMBIENCE),
                 unavailableReason = when {
-                    reducedMotion -> "系统已开启减弱动态效果"
-                    particles.not() && spec.category == FxCategory.AMBIENCE -> "已关闭氛围粒子"
+                    reducedMotion -> FxReasons.REDUCED_MOTION
+                    particles.not() && spec.category == FxCategory.AMBIENCE -> FxReasons.PARTICLES_OFF
                     else -> null
                 },
             )

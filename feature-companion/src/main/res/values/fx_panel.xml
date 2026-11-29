@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OpenDesign 03 通话页 FX 面板（生产态文案，2026-11-29 起面板不硬编码中文）。
+  特效名与决策层 StageFxOptions.herLabels 一一对应；漏登记由 FxLabelResourcesTest 钉红。
+-->
+<resources>
+    <string name="companion_fx_panel_title">Effects &amp; stickers</string>
+    <string name="companion_fx_section_her">Her stage effects</string>
+    <string name="companion_fx_section_user">Your stickers</string>
+    <string name="companion_fx_entry">FX panel</string>
+    <string name="companion_fx_done">Done</string>
+    <string name="companion_fx_loading">Loading her stickers…</string>
+    <string name="companion_fx_load_failed">Couldn\'t load her stickers.</string>
+    <string name="companion_fx_stickers_empty">She has no stickers yet. Stage effects still work.</string>
+    <string name="companion_fx_sticker_unsupported">Not installed on this device</string>
+    <string name="companion_fx_sticker_camera_off">Turn on the face camera to place a sticker</string>
+    <string name="companion_fx_enable_camera">Turn on face camera</string>
+    <string name="companion_fx_reason_reduced_motion">Motion is reduced in system settings</string>
+    <string name="companion_fx_reason_particles_off">Ambient particles are off</string>
+    <string name="fx_fallback_label">%1$s</string>
+
+    <string name="fx_label_pat_head">Head-pat hearts</string>
+    <string name="fx_label_wave">Waving light</string>
+    <string name="fx_label_connected">Answer petals</string>
+    <string name="fx_label_swipe">Swipe shimmer</string>
+    <string name="fx_label_cat_ears">Cat ears</string>
+    <string name="fx_label_star_eyes">Star eyes</string>
+    <string name="fx_label_blush">Blush</string>
+    <string name="fx_label_bubbles">Bubbles</string>
+    <string name="fx_label_halo">Halo</string>
+    <string name="fx_label_sparkle">Fingertip sparkle</string>
+    <string name="fx_label_fireworks">Fireworks</string>
+    <string name="fx_label_coins">Coin rain</string>
+    <string name="fx_label_lightning">Lightning</string>
+    <string name="fx_label_give_flowers">Giving flowers</string>
+    <string name="fx_label_heart_rain">Heart rain</string>
+    <string name="fx_label_snow">Snowfall</string>
+    <string name="fx_label_rain">Rainfall</string>
+    <string name="fx_label_spotlight">Spotlight</string>
+    <string name="fx_label_thunder">Thunderstorm</string>
+    <string name="fx_label_wind">Wind</string>
+    <string name="fx_label_sunlight">Sunlight</string>
+    <string name="fx_label_rainbow">Rainbow</string>
+    <string name="fx_label_shooting_stars">Shooting stars</string>
+    <string name="fx_label_fireflies">Fireflies</string>
+</resources>

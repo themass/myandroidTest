@@ -135,6 +135,11 @@ fun DigitalHumanLabHost(
     gestureSeq: Long = 0L,
     /** 通话页飘散粒子开关；关 → 氛围类特效不播（[FxRenderPolicy]）。 */
     particles: Boolean = true,
+    /**
+     * FX 面板的氛围循环槽（OpenDesign 03；用户 2026-11-29 投诉「再点一次不消失」）。
+     * 非 null = 该氛围资产循环播；null = 无循环。槽位在通话页（面板显示与画面播同一份状态）。
+     */
+    fxLoopAssetId: String? = null,
     /** dh-lab 门内「特效测试」按钮；null = 不显示。Route 接到 emitStageGesture(gestureId). */
     onLabFxTest: ((String) -> Unit)? = null,
     /**
@@ -144,8 +149,15 @@ fun DigitalHumanLabHost(
     onLabUserStickerPick: ((String) -> Unit)? = null,
     /** 当前选中的「我」贴纸资产 id；null = 相机模块默认（摸头爱心）。 */
     selectedUserSticker: String? = null,
-    /** 通话页右下角小窗：前置相机 + 头顶 Lottie（仅 debug+已授相机权限）。 */
+    /** 通话页右下角小窗：前置相机 + 头顶 Lottie（debug 面板的「我」区据此置灰）。 */
     labFaceCameraPip: Boolean = false,
+    /**
+     * 人脸贴纸小窗的**生产**渲染开关（FX 面板一键「开启人脸相机」，2026-11-29）。
+     * true = 用户已开相机且内容已注入 → 渲染小窗。与 [labFaceCameraPip] 分开：后者只喂
+     * debug 面板的置灰判断，这条决定正式包里的像素。两个 P0（小窗黑屏 / 关窗 SIGSEGV）已在
+     * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
+     */
+    faceCameraPipActive: Boolean = false,
     /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
     onCameraStageGesture: ((String) -> Unit)? = null,
     /**
@@ -507,6 +519,7 @@ fun DigitalHumanLabHost(
             reducedMotion = reducedMotion,
             particles = particles,
             stageZoomed = stage.isZoomed,
+            loopAssetId = fxLoopAssetId,
             modifier = Modifier.fillMaxSize(),
         )
         // dh-lab 调试：面板列出**白名单内**的舞台特效（[StageFxOptions] 单一事实源），
@@ -550,7 +563,7 @@ fun DigitalHumanLabHost(
                             .forEach { option ->
                                 Text(
                                     text = option.label +
-                                        (option.unavailableReason?.let { "（$it）" } ?: ""),
+                                        (option.unavailableReason?.let { "（${labFxReasonText(it)}）" } ?: ""),
                                     color = if (option.enabled) Color.White else Color.White.copy(alpha = 0.4f),
                                     fontSize = 13.sp,
                                     modifier = Modifier
@@ -586,7 +599,7 @@ fun DigitalHumanLabHost(
                                     val chosen = option.assetId == selectedUserSticker
                                     Text(
                                         text = (if (chosen) "✓ " else "　") + option.label +
-                                            (option.unavailableReason?.let { "（$it）" } ?: ""),
+                                            (option.unavailableReason?.let { "（${labFxReasonText(it)}）" } ?: ""),
                                         color = if (option.enabled) Color.White else Color.White.copy(alpha = 0.4f),
                                         fontSize = 13.sp,
                                         modifier = Modifier
@@ -611,7 +624,10 @@ fun DigitalHumanLabHost(
             }
         }
         // 集成竖切二：小窗人脸贴纸（本机处理，不上传）；不抢舞台 pointerInput。
-        if (labFaceCameraPip && DhLabGate.isEnabled(context)) {
+        // 生产口径 2026-11-29（FX 面板一键「开启人脸相机」）：不再挂 DhLabGate——
+        // 小窗黑屏与关窗 SIGSEGV 两个 P0 已在主线修掉（8a87ef2c / 2c2f415d），
+        // 用户能在正式包里开它。权限仍在这道闸里查（没给权限不渲染）。
+        if (faceCameraPipActive) {
             val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             if (camOk) {
@@ -696,4 +712,15 @@ private fun labEngineAvailable(
     } finally {
         candidate.release()
     }
+}
+
+/**
+ * dh-lab 调试面板的不可用原因措辞。[StageFxOptions] 回的是**标记串**（生产 FX 面板据此换
+ * string 资源，见 companion.FxPanelSheet）；调试面板整块本来就硬编码中文，这里同样把标记翻成人话，
+ * 认不出的标记原样显示——调试时要看见的就是原始值。
+ */
+private fun labFxReasonText(reason: String): String = when (reason) {
+    com.openapi.feature.companion.fx.FxReasons.REDUCED_MOTION -> "系统已开启减弱动态效果"
+    com.openapi.feature.companion.fx.FxReasons.PARTICLES_OFF -> "已关闭氛围粒子"
+    else -> reason
 }
