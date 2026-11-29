@@ -14,7 +14,7 @@
 
 **许可硬闸警告（与抓取模型未审计同类）**：React Bits 是 MIT+Commons Clause（禁止组件本体的再分发/移植版售卖）；Mobbin 截图专有、仅订阅内查看，**不得入库、不得再发布、不得用于训练**；Particleify 引擎闭源黑盒，导出物是嵌了许可引擎的 HTML bundle，永不进 APK；「Limns」在 GitHub 与公开网络**检索不到可核实来源**——只允许概念借鉴，不允许任何资产搬运。逐条见 §7。
 
-**2026-11-30 追加（用户点名「three.js 和 GitHub 上很多炫酷粒子和 3D 效果我都没见到」）**：补 §9 = three.js 粒子生态 11 项 + 3D/VRM 侧 7 项，逐条一手许可 + 原生等价物写法与 API 下限。两条新硬闸：**The Book of Shaders 是「All rights reserved」私有约（连 display/share 都禁），不是 CC**；**Shadertoy 无站点级默认许可，常见标 CC BY-NC 的进不了商用 App**。一条现状雷：spine-webgl 专有运行时与 36MB TalkingHead 资产已在 main assets 里进 release（§7.14）。判定写死：**正式舞台禁止 WebView 渲染特效/形象**——依据是验收机上 WebView 出画只能走 `toDataURL` 帧搬运（实测）+ 通话页 CPU 已 146.1%/150% 顶线；且这条纪律**目前在代码里没有闸**（§9.4 给出注册链证据）。AGSL 粒子转正按用户要求排 P0，拆成 a/b 两半：Canvas 粒子现在可收口，AGSL 四条正向验收在无 API 33+ 设备前是 **BLOCKED 不是 PASS**。
+**2026-11-30 追加（用户点名「three.js 和 GitHub 上很多炫酷粒子和 3D 效果我都没见到」）**：补 §9 = three.js 粒子生态 11 项 + 3D/VRM 侧 7 项，逐条一手许可 + 原生等价物写法与 API 下限。两条新硬闸：**The Book of Shaders 是「All rights reserved」私有约（连 display/share 都禁），不是 CC**；**Shadertoy 未标注的 shader 默认 CC BY-NC-SA 3.0（terms 快照 2019/2023 措辞一致）——NC+SA 与闭源 APK 直接冲突**。一条现状雷：spine-webgl 专有运行时与 36MB TalkingHead 资产已在 main assets 里进 release（§7.14）。判定写死：**正式舞台禁止 WebView 渲染特效/形象**——依据是验收机上 WebView 出画只能走 `toDataURL` 帧搬运（实测）+ 通话页 CPU 已 146.1%/150% 顶线；且这条纪律**目前在代码里没有闸**（§9.4 给出注册链证据）。AGSL 粒子转正按用户要求排 P0，拆成 a/b 两半：Canvas 粒子现在可收口，AGSL 四条正向验收在无 API 33+ 设备前是 **BLOCKED 不是 PASS**。
 
 ## 1. 我们的渲染栈基线（判定坐标系，均为仓库已核实事实）
 
@@ -179,7 +179,7 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 10. **GSAP 不是开源**：npm `gsap@3.15.1` license=「Standard "no charge" license」——**只要终端用户不为产品付费就免费；若收费（含订阅/IAP 需法务判定）要买 Business Club**。我们纯原生 Compose 移植只需要它的参数词汇，**但派活 brief 与依赖清单里不许出现 GSAP**。（顺带纠偏：SplitText/ScrambleText 自 3.13 起已进免费主包，「paywalled」旧说法作废。）
 11. **Split-Flap 实现参考的许可分层**：真实「走字轮环+跳格」模型只在 `masteryder/splitflap`（**GPL-3.0，只许看概念不许抄**）；`phillipnelson/split-flap-display`、`hafezfhmi/textboard`、`tranlap2412/text-flipping-board`=**无 LICENSE=默认版权，完全不碰**。干净可参考：`denizeffects/splitflap`（MIT，charSet 有序环+odometer 模式，几何全 em）、npm `text-scramble`（MIT，给出 scramble 节拍数）。
 12. **The Book of Shaders 不是 CC**（2026-11-30 补，一手 LICENSE 全文）：**私有「All rights reserved」**——sole copyright owner、禁止 host/display/distribute/share、**禁止用于任何商业或非商业产品**、禁止铸 NFT，只允许「链接+署名+未修改截图」作教育材料。仓内 155 个 `.frag` 无子目录 LICENSE，同一 strict 条款覆盖代码。**逐字 GLSL 进 spec note 即违约**；要引用得邮件获许可。这是本清单唯一「禁抄片段」级来源（很多人误以为它是 CC BY-NC）。
-13. **Shadertoy 无站点级默认许可**：逐 shader 作者自选——API JSON 快照实证有 shader 页头标 **CC BY-NC-SA 3.0**（NonCommercial → 商用 App 直接不可用），2015 API 文档原文是「download shaders to use them on your own software (**check licenses**)」。**未标许可=默认全保留禁抄**。live 站对自动化 403，取证经 Wayback 快照（记快照日期）。
+13. **Shadertoy：默认 CC BY-NC-SA，不是「随便抄」**：terms 快照（Wayback 2019-03 与 2023-04 措辞一致——**live 站对 curl/WebFetch 一律 Cloudflare 403，2026 现况无法直读**）写明未标注的 shader 默认 **CC Attribution-NonCommercial-SA 3.0**，作者保留其余权利；API 页原文「download shaders to use them on your own software (**check licenses**)…developers must respect the specific licenses of each shader」，且仅 `public+api` 可见、用 API 的产品须注明 Shadertoy。**NonCommercial 与闭源商用 APK 直接冲突；SA 的 share-alike 同样不可接受**。单支例外只能从该 shader 自己的源码头部注释自证。**不把它当参数来源。**
 14. **spine-webgl 专有运行时已随 main assets 进 release**（2026-11-30 查出，未修）：`feature-companion/src/main/assets/dh-spine/spine.bundle.js` = Spine Runtimes License（专有；产品用户需各自持 Spine Editor 许可），其 `index.html` 自己写着「此处仅作内部评估」。同目录 `dh-talkinghead` 36MB 资产也无 packaging 排除。**这是「许可未审计就上架」的现行实例，不是假设**——处置见 §9.4。
 15. **godot-vrm（V-Sekai）样例模型另有许可**：license API 报 NOASSERTION，原文是 **MIT 但 5 条版权行**（V-Sekai/VRM Consortium/MToon 作者/Godot 作者×2），且首行明示「**.vrm 样例模型另见 `vrm_samples/LICENSE_SAMPLES.txt`」——借它的 VRMC 映射表可以，拿它的样例模型不行。
 16. ** troskan / SpeakHisName / Julianshipp-particles = 坏数据或无一手来源**：`Julianshipp/particles.js` 404 不存在；GitHub user `troskan` 名下 30 个仓库全扫无粒子教程（教程在博客，Medium 对自动化 403）；`SpeakHisName` GitHub 检索零结果。三者一律「概念可谈、不引用为可用仓库、不抄语句」，同 Limns/Motion Prompt 处置。
@@ -223,7 +223,7 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 | postprocessing (pmndrs) | 合成链 pass 顺序 | **Zlib(非 MIT)** | 只借鉴 | bloom/DOF pass 顺序参考，spec note 留出处 | — |
 | three-gpu-pathtracer | GPU 光追 | MIT | 不采纳 | 端上无离线渲染位 | — |
 | Book of Shaders | shader 教学文本+155 .frag | **「All rights reserved」私有约** | **禁抄片段** | 概念可读，GLSL 逐字引用须邮件获许可 | 陷阱§7.12 |
-| Shadertoy | shader 分享站 | **无站点级默认许可**(逐支 CC BY-NC-SA 常见) | 逐支判定，默认禁抄 | 不作参数来源 | 陷阱§7.13 |
+| Shadertoy | shader 分享站 | **未标注默认 CC BY-NC-SA**(terms 快照) | 默认禁抄(NC+SA) | 不作参数来源 | 陷阱§7.13 |
 | VRM 标准 + three-vrm | VRM=glTF+VRMC 扩展 | 规格无 SPDX；three-vrm MIT © pixiv | 资产留用，渲染降级 | A 禁 / B=Filament(未来) / C=Godot 拒 | §9.3 |
 | Filament | 原生 PBR + glTF | Apache-2.0 | 未来真 3D 唯一路径 | gltfio 读几何；VRMC 扩展零支持要自写 | 不排期 |
 | TalkingHead / pixi-live2d-display | Web 形象运行时 | MIT(Cubism Core 专有另计) | Lab 保留 | 36MB 资产进 release 待处置 | 陷阱§7.14 |
@@ -242,7 +242,7 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 | 项目 | 一手 License（文件名+版权行） | ★ / 最后活动 | 判定 | 原生等价物（写法 + API 下限） |
 |---|---|---|---|---|
 | **three.js**（mrdoob/three.js） | `LICENSE` 全大写，MIT「© 2010-2026 three.js authors」 | 119,746★ / 2026-11-29（极活跃） | 手法移植；库不进 APK | 不需要「等价引擎」：我们已有 Lottie 层 + AGSL + GLES3 Lab 三件套，够用 |
-| 官方 examples `webgl_gpgpu_birds` / `GPUComputationRenderer` | examples 目录**无独立 LICENSE、无文件级头注释** → 受仓级 MIT 覆盖；`examples/models/**` 的模型/贴图是第三方资产，各带各的许可 | 同上 | 读码学手法✓ / **素材禁搬** | AGSL **没有 compute**（RuntimeShader 只出像素，不能回写状态）。boids/GPGPU 的正确等价=**CPU 定步长模拟 + GPU 只画**：现成 `FxParticleSim`（纯 JVM、固定 dt、seed 可复现）扩 emitter/behaviour，出图走 `Canvas.drawPoints`/`drawCircle`（API21+）或一次 `ShaderBrush` |
+| 官方 examples `webgl_gpgpu_birds` / `GPUComputationRenderer` | examples 目录**无独立 LICENSE、无文件级头注释** → 受仓级 MIT 覆盖（`package.json` `files` 含 `examples/jsm`，无独立 examples 仓库）；**真第三方义务来自旁挂文件**：`examples/jsm/misc/SculptGL.LICENSE.txt`、`examples/jsm/libs/potpack.module.js`、`examples/fonts/MPLUSRounded1c/OFL.txt`、`examples/fonts/droid/NOTICE`、模型目录 `*_License.txt` | 同上 | 读码学手法✓ / **贴图·字体·模型禁搬**（shader 与参数干净，资产不干净） | AGSL **没有 compute**（RuntimeShader 只出像素，不能回写状态）。boids/GPGPU 的正确等价=**CPU 定步长模拟 + GPU 只画**：现成 `FxParticleSim`（纯 JVM、固定 dt、seed 可复现）扩 emitter/behaviour，出图走 `Canvas.drawPoints`/`drawCircle`（API21+）或一次 `ShaderBrush` |
 | three.js `Points` + `ShaderMaterial` 粒子渲染 | 同上（MIT 覆盖） | 同上 | 手法移植 | Compose `drawPoints(Point, strokeWidth, brush)` / 批量 `drawCircle`，加性混合用 `BlendMode.Plus`；≤512 点在 SIMPLE 档要实测（SIMPLE CPU P95 已 26ms 无余量） |
 | **three-gpu-pathtracer**（**gkjohnson**/three-gpu-pathtracer） | `LICENSE` MIT「© 2021 Garrett Johnson」 | 2,082★ / 2026-11-29 | **不采纳**（离线光追） | 通话页无离线渲染位；若要「烘焙光效贴图」走 Blender（§7.9）制作侧产线，不在端上 |
 | **particles.js**（VincentGarreau/particles.js） | `LICENSE.md`（**带 .md 后缀**）MIT「© 2015 Vincent Garreau」 | 30,174★ / 2024-03 停更 | 移植手法（**参数表价值最高**） | 直接补进 `FxParticleSim`：`number.value` + `density_factor`/`density_area_division`（密度=面积/因子，和我们按短边归一化的做法同构）、`interactivity.mouse` 的 **atan2 方向 + distance 阈值 + 直线退让**（比 Particleify 的 `F=k·d̂/(d²+ε)` 更省）、`line_linked.distance` 连线阈值（Canvas 两段线即可，别上 mesh） |
@@ -252,7 +252,7 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 | **postprocessing**（pmndrs/postprocessing） | `LICENSE.md` = **Zlib 不是 MIT**「© 2015 Raoul van Rüschen」（pmndrs 生态其他仓多为 MIT，别外推） | 3,009★ / 2026-11-22 | 只借鉴合成链 | 它的 bloom/DOF **pass 顺序与强度衰减曲线**是好的合成参考；Zlib 三条要求：可商用改作，但**改作必须标注非原版、不得移除声明** → 任何 spec note 引用它都要留出处 |
 | **troskan 粒子教程系列** | **无一手代码仓库可核**：GitHub user `troskan` 存在但 30 个仓库全扫无粒子教程、gists=0、`troskan.github.io` 树里无 particle 文件；教程正文在博客（Medium 对自动化 403 取证失败） | — | **只读思想，禁抄语句**（无许可=默认版权全保留） | 同类出处的 WebGL 粒子长文同样无明示许可，同口径 |
 | **The Book of Shaders** | `LICENSE` = **私有「All rights reserved」**：sole copyright owner、不得 host/display/distribute/share、不得用于任何商业或非商业产品、不得铸 NFT；仅允许「链接 + 署名 + 未修改截图」作教育材料。仓内 155 个 `.frag` **无子目录 LICENSE**，同一 strict 条款覆盖代码 | 7,088★ / 2026-02-28 | **禁抄片段**（含它的 `.frag` 示例）；概念可读 | 「shadertoy 移植做法」这条路线里**最容易被误当 CC 的一项**。要用其手法就得我们自己的 GLSL/AGSL 从零写（fresnel、noise 这类通用手法本身不受版权保护，受保护的是它的表达） |
-| **Shadertoy** | **无站点级默认许可**——逐 shader 作者自选（API JSON 快照实证：有 shader 页头写「License Creative Commons Attribution-NonCommercial-**ShareAlike** 3.0」；2015 API 文档原文「download shaders to use them on your own software (**check licenses**)」）。live 站对自动化 403，经 Wayback 快照取证 | — | **逐支看字段；未标许可=默认全保留禁抄；标 CC BY-NC 的进不了商用 app** | 「Shadertoy 随便抄」是常见误解。**不把它当参数来源**，手法看我们自己的 §9.1 行 |
+| **Shadertoy** | terms 快照（2019-03 与 2023-04 措辞一致；live 站 Cloudflare 对自动化一律 403，2026 现况无法直读）：**未标注的 shader 默认 CC BY-NC-SA 3.0**，作者保留其余权利；API 页原文「download shaders…(**check licenses**)」、仅 `public+api` 可见、用 API 的产品须提及 Shadertoy | — | **默认 NC+SA=闭源 APK 不可复制**；例外只从该 shader 源码头注释自证 | 「Shadertoy 随便抄」是常见误解。**不把它当参数来源** |
 
 **结论**：three.js 生态里值得拿的**不是渲染架构，是参数表和交互词汇**——particles.js/tsParticles 的
 密度·排斥·连线阈值，vanta 的场流动范式（我们的 aurora 已经在做），glfx 的单 pass 滤镜算法。
