@@ -1,0 +1,25 @@
+uniform float t;
+uniform float intensity;
+uniform float centerX;
+uniform float centerY;
+uniform float widthPx;
+uniform float heightPx;
+
+half4 main(float2 coord) {
+    float shortSide = min(widthPx, heightPx);
+    float2 center = float2(centerX * widthPx, centerY * heightPx);
+    float dn = length(coord - center) / shortSide;
+    float edge = min(min(coord.x, widthPx - coord.x), min(coord.y, heightPx - coord.y));
+    float borderMask = smoothstep(16.0, 60.0, edge);
+    // cue 触发后从锚点向外扩：t 越大，波前越靠外（0.42/s 的扩散速度）。
+    float wavefront = 0.10 + 0.42 * t;
+    // 两道环：主环 + 半周期的尾环，扩散中依次扫过画面。
+    float ring1 = 1.0 - smoothstep(0.0, 0.10, abs(dn - wavefront));
+    float ring2 = 0.55 * (1.0 - smoothstep(0.0, 0.07, abs(dn - (wavefront - 0.16))));
+    // 波前跑到画外后整体淡出，cue 结束不留残影。
+    float life = 1.0 - smoothstep(0.85, 1.30, wavefront);
+    // 环外严格归零，四角与边缘同时由 borderMask 归零。
+    float alpha = clamp(intensity, 0.0, 1.0) * max(ring1, ring2) * life * borderMask;
+    half3 tint = half3(0.98, 0.86, 0.45);
+    return half4(tint * alpha, alpha);
+}

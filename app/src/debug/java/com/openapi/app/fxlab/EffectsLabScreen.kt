@@ -34,6 +34,8 @@ data class LabUiState(
     val stopSeq: Long,
     val teachIndex: Int,
     val gate: GateOutcome,
+    /** AGSL 引擎内部选中的子特效；别的引擎忽略它。 */
+    val agslEffect: AgslEffectId = defaultAgslEffectId(),
 )
 
 @Composable
@@ -44,6 +46,7 @@ fun EffectsLabScreen(
 ) {
     var scene by remember { mutableStateOf(FxScene.DH_INTERACT) }
     var engine by remember { mutableStateOf(FxEngineId.LOTTIE) }
+    var agslEffect by remember { mutableStateOf(defaultAgslEffectId()) }
     var gestureId by remember { mutableStateOf<String?>(null) }
     var gestureSeq by remember { mutableStateOf(0L) }
     var stopSeq by remember { mutableStateOf(0L) }
@@ -62,7 +65,7 @@ fun EffectsLabScreen(
         assetReady = assetReady,
         reasonWhenMissing = if (engine == FxEngineId.RIVE) "缺 .riv 资产" else "",
     )
-    val state = LabUiState(scene, engine, gestureId, gestureSeq, stopSeq, teachIndex, gate)
+    val state = LabUiState(scene, engine, gestureId, gestureSeq, stopSeq, teachIndex, gate, agslEffect)
     androidx.compose.runtime.SideEffect { onStateChange(state) }
     // cueTick → LabUiState 槽位：手动按钮与教学按钮都走这里，唯一触发路径。
     fun syncCue() {
@@ -105,6 +108,20 @@ fun EffectsLabScreen(
                     )
                 }
             }
+            // 选了 AGSL 才有第二排：引擎维度不变，这里只选「AGSL 画哪一条」。
+            if (engine == FxEngineId.AGSL_SHADER) {
+                Text("AGSL 特效")
+                ChipRow {
+                    AgslEffectCatalog.all.forEach { item ->
+                        FilterChip(
+                            selected = item == agslEffect,
+                            onClick = { agslEffect = item },
+                            label = { Text(AgslEffectCatalog.meta.getValue(item).label) },
+                            modifier = Modifier.testTag("fx_agsl_effect_${item.name}"),
+                        )
+                    }
+                }
+            }
 
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -133,6 +150,7 @@ fun EffectsLabScreen(
                                         active = labEffectActive(gestureId, stopSeq),
                                         tick = replayTick(gestureSeq, stopSeq),
                                         cueId = gestureId,
+                                        agslEffect = agslEffect,
                                     ),
                                 ),
                                 modifier = Modifier.fillMaxSize(),
@@ -144,13 +162,25 @@ fun EffectsLabScreen(
             Text("${labStatusLine(FxEngineCatalog.meta.getValue(engine), gate, scene)}")
             if (scene == FxScene.DH_INTERACT || scene == FxScene.CAMERA_FULL || scene == FxScene.CAMERA_PIP) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { cueTick.fire("pat_head"); syncCue() }) { Text("摸头") }
-                    Button(onClick = { cueTick.fire("wave"); syncCue() }) { Text("挥手") }
-                    Button(onClick = { cueTick.fire("connected"); syncCue() }) { Text("接通") }
+                    Button(
+                        modifier = Modifier.testTag("fx_cue_pat_head"),
+                        onClick = { cueTick.fire("pat_head"); syncCue() },
+                    ) { Text("摸头") }
+                    Button(
+                        modifier = Modifier.testTag("fx_cue_wave"),
+                        onClick = { cueTick.fire("wave"); syncCue() },
+                    ) { Text("挥手") }
+                    Button(
+                        modifier = Modifier.testTag("fx_cue_connected"),
+                        onClick = { cueTick.fire("connected"); syncCue() },
+                    ) { Text("接通") }
                     // 停：清 cue 且 bump stopSeq —— 停过再触发同一 cue 也必须重播。
-                    OutlinedButton(onClick = {
-                        cueTick.stop(); syncCue(); stopSeq += 1
-                    }) { Text("停") }
+                    OutlinedButton(
+                        modifier = Modifier.testTag("fx_stop"),
+                        onClick = {
+                            cueTick.stop(); syncCue(); stopSeq += 1
+                        },
+                    ) { Text("停") }
                 }
             }
             if (scene == FxScene.DH_TEACH) {

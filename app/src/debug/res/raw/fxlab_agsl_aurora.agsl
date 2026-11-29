@@ -1,0 +1,29 @@
+uniform float t;
+uniform float intensity;
+uniform float centerX;
+uniform float centerY;
+uniform float widthPx;
+uniform float heightPx;
+
+half4 main(float2 coord) {
+    float u = coord.x / max(widthPx, 1.0);
+    float v = coord.y / max(heightPx, 1.0);
+    float shortSide = min(widthPx, heightPx);
+    float2 center = float2(centerX * widthPx, centerY * heightPx);
+    float dn = length(coord - center) / shortSide;
+    float edge = min(min(coord.x, widthPx - coord.x), min(coord.y, heightPx - coord.y));
+    float borderMask = smoothstep(16.0, 60.0, edge);
+    // 斜向流动的色带：坐标倾斜 + 随时间起伏，三层正弦叠出不规则感。
+    float flow = u * 1.6 + v * 0.9 + 0.35 * sin(t * 0.6 + v * 3.1) + 0.2 * sin(t * 0.37 + u * 2.3);
+    float wave = 0.5 + 0.5 * sin(flow * 6.2832 * 1.4);
+    float ribbon = wave * wave * wave;
+    // 靠近锚点才亮：远离锚点淡出，免得整幅画面都是带子。
+    float anchorProx = 1.0 - smoothstep(0.12, 0.52, dn);
+    float breathe = 0.7 + 0.3 * sin(t * 1.7);
+    // 四角/边缘由 borderMask 严格归零；锚点外由 anchorProx 收敛。
+    float alpha = clamp(intensity, 0.0, 1.0) * ribbon * anchorProx * borderMask * breathe;
+    half3 cold = half3(0.20, 0.90, 0.65);
+    half3 warm = half3(0.55, 0.35, 0.95);
+    half3 tint = mix(cold, warm, 0.5 + 0.5 * sin(flow * 2.0));
+    return half4(tint * alpha, alpha);
+}
