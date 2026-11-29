@@ -14,6 +14,8 @@
 
 **许可硬闸警告（与抓取模型未审计同类）**：React Bits 是 MIT+Commons Clause（禁止组件本体的再分发/移植版售卖）；Mobbin 截图专有、仅订阅内查看，**不得入库、不得再发布、不得用于训练**；Particleify 引擎闭源黑盒，导出物是嵌了许可引擎的 HTML bundle，永不进 APK；「Limns」在 GitHub 与公开网络**检索不到可核实来源**——只允许概念借鉴，不允许任何资产搬运。逐条见 §7。
 
+**2026-11-30 追加（用户点名「three.js 和 GitHub 上很多炫酷粒子和 3D 效果我都没见到」）**：补 §9 = three.js 粒子生态 11 项 + 3D/VRM 侧 7 项，逐条一手许可 + 原生等价物写法与 API 下限。两条新硬闸：**The Book of Shaders 是「All rights reserved」私有约（连 display/share 都禁），不是 CC**；**Shadertoy 无站点级默认许可，常见标 CC BY-NC 的进不了商用 App**。一条现状雷：spine-webgl 专有运行时与 36MB TalkingHead 资产已在 main assets 里进 release（§7.14）。判定写死：**正式舞台禁止 WebView 渲染特效/形象**——依据是验收机上 WebView 出画只能走 `toDataURL` 帧搬运（实测）+ 通话页 CPU 已 146.1%/150% 顶线；且这条纪律**目前在代码里没有闸**（§9.4 给出注册链证据）。AGSL 粒子转正按用户要求排 P0，拆成 a/b 两半：Canvas 粒子现在可收口，AGSL 四条正向验收在无 API 33+ 设备前是 **BLOCKED 不是 PASS**。
+
 ## 1. 我们的渲染栈基线（判定坐标系，均为仓库已核实事实）
 
 | 层 | 现状 | 位置 |
@@ -176,6 +178,11 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 9. Godot/Blender：见 §2 表尾——MIT/GPL 对「思想与产物」都不构成障碍；障碍只在「把代码搬进仓库」。Blender 补一条：**自写 bpy 插件一旦发布必须 GPL 兼容**（官方原文，可卖但买家拿到的仍是 GPL）——fx 流水线脚本只在内部用则无碍。
 10. **GSAP 不是开源**：npm `gsap@3.15.1` license=「Standard "no charge" license」——**只要终端用户不为产品付费就免费；若收费（含订阅/IAP 需法务判定）要买 Business Club**。我们纯原生 Compose 移植只需要它的参数词汇，**但派活 brief 与依赖清单里不许出现 GSAP**。（顺带纠偏：SplitText/ScrambleText 自 3.13 起已进免费主包，「paywalled」旧说法作废。）
 11. **Split-Flap 实现参考的许可分层**：真实「走字轮环+跳格」模型只在 `masteryder/splitflap`（**GPL-3.0，只许看概念不许抄**）；`phillipnelson/split-flap-display`、`hafezfhmi/textboard`、`tranlap2412/text-flipping-board`=**无 LICENSE=默认版权，完全不碰**。干净可参考：`denizeffects/splitflap`（MIT，charSet 有序环+odometer 模式，几何全 em）、npm `text-scramble`（MIT，给出 scramble 节拍数）。
+12. **The Book of Shaders 不是 CC**（2026-11-30 补，一手 LICENSE 全文）：**私有「All rights reserved」**——sole copyright owner、禁止 host/display/distribute/share、**禁止用于任何商业或非商业产品**、禁止铸 NFT，只允许「链接+署名+未修改截图」作教育材料。仓内 155 个 `.frag` 无子目录 LICENSE，同一 strict 条款覆盖代码。**逐字 GLSL 进 spec note 即违约**；要引用得邮件获许可。这是本清单唯一「禁抄片段」级来源（很多人误以为它是 CC BY-NC）。
+13. **Shadertoy 无站点级默认许可**：逐 shader 作者自选——API JSON 快照实证有 shader 页头标 **CC BY-NC-SA 3.0**（NonCommercial → 商用 App 直接不可用），2015 API 文档原文是「download shaders to use them on your own software (**check licenses**)」。**未标许可=默认全保留禁抄**。live 站对自动化 403，取证经 Wayback 快照（记快照日期）。
+14. **spine-webgl 专有运行时已随 main assets 进 release**（2026-11-30 查出，未修）：`feature-companion/src/main/assets/dh-spine/spine.bundle.js` = Spine Runtimes License（专有；产品用户需各自持 Spine Editor 许可），其 `index.html` 自己写着「此处仅作内部评估」。同目录 `dh-talkinghead` 36MB 资产也无 packaging 排除。**这是「许可未审计就上架」的现行实例，不是假设**——处置见 §9.4。
+15. **godot-vrm（V-Sekai）样例模型另有许可**：license API 报 NOASSERTION，原文是 **MIT 但 5 条版权行**（V-Sekai/VRM Consortium/MToon 作者/Godot 作者×2），且首行明示「**.vrm 样例模型另见 `vrm_samples/LICENSE_SAMPLES.txt`」——借它的 VRMC 映射表可以，拿它的样例模型不行。
+16. ** troskan / SpeakHisName / Julianshipp-particles = 坏数据或无一手来源**：`Julianshipp/particles.js` 404 不存在；GitHub user `troskan` 名下 30 个仓库全扫无粒子教程（教程在博客，Medium 对自动化 403）；`SpeakHisName` GitHub 检索零结果。三者一律「概念可谈、不引用为可用仓库、不抄语句」，同 Limns/Motion Prompt 处置。
 
 ## 8. 对照总表（项目 | 手法 | License | 判定 | 落点 | 优先级）
 
@@ -209,6 +216,136 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 | Image-Filled Text | clip:text+DstIn | 同上 | 移植手法 | wordmark | P1-B |
 | Scroll-Velocity Marquee | 速度耦合滚动 | 同上 | 移植手法 | 着陆 ticker | P1-C |
 | Line Mask Reveal | clip+逐行进场 | 同上 | 移植手法 | 字幕/卡片/sheet | **P0-3/5** |
+| three.js (mrdoob) | 场景图/GPGPU 粒子 examples | MIT(`LICENSE` 全大写，原文核) | 移植手法(禁库) | 手法→CPU 模拟+Canvas 出图；examples/models 资产禁搬 | §9.1 |
+| particles.js / tsParticles | 密度·排斥·连线阈值 | MIT(原文核；tsParticles 500 份 LICENSE 抽验一致) | **移植手法(参数表)** | FxParticleSim 参数 + drawPoints/drawCircle(API21+) | **P0-6a** |
+| vanta.js (tengbao) | 三种 WebGL 背景场 | MIT(原文核) | 移植手法 | 复用 aurora AGSL 范式(三层正弦+锚点衰减) | P0-6b/P1 |
+| glfx.js | 单 pass 图像滤镜 | MIT(无标题行变体排版) | 移植手法 | AGSL 单 pass 算法；bloom 类需离屏 | P1 |
+| postprocessing (pmndrs) | 合成链 pass 顺序 | **Zlib(非 MIT)** | 只借鉴 | bloom/DOF pass 顺序参考，spec note 留出处 | — |
+| three-gpu-pathtracer | GPU 光追 | MIT | 不采纳 | 端上无离线渲染位 | — |
+| Book of Shaders | shader 教学文本+155 .frag | **「All rights reserved」私有约** | **禁抄片段** | 概念可读，GLSL 逐字引用须邮件获许可 | 陷阱§7.12 |
+| Shadertoy | shader 分享站 | **无站点级默认许可**(逐支 CC BY-NC-SA 常见) | 逐支判定，默认禁抄 | 不作参数来源 | 陷阱§7.13 |
+| VRM 标准 + three-vrm | VRM=glTF+VRMC 扩展 | 规格无 SPDX；three-vrm MIT © pixiv | 资产留用，渲染降级 | A 禁 / B=Filament(未来) / C=Godot 拒 | §9.3 |
+| Filament | 原生 PBR + glTF | Apache-2.0 | 未来真 3D 唯一路径 | gltfio 读几何；VRMC 扩展零支持要自写 | 不排期 |
+| TalkingHead / pixi-live2d-display | Web 形象运行时 | MIT(Cubism Core 专有另计) | Lab 保留 | 36MB 资产进 release 待处置 | 陷阱§7.14 |
+
+## 9. 追加范围 · three.js 粒子生态与 3D/VRM 侧（2026-11-30 补，用户点名「炫酷粒子和 3D 效果没见到」）
+
+补审口径与前文一致：**一手 License 原文核实 + 判定 + 原生等价物**。three.js 系全部是 Web 库，
+按 §1 口径一律不可能进 APK，所以每条必须给出 AGSL / Compose Canvas / Lottie / Filament 的具体落地写法。
+
+### 9.1 three.js 本体与粒子生态（逐条）
+
+核实方式统一：GitHub license API + `raw.githubusercontent` 读 LICENSE 全文；取证日期 2026-11-30。
+**先纠清单里的三个错误仓库名**：three.js 在 **mrdoob**/three.js（`mrdox` 404）、vanta 真仓是
+**tengbao**/vanta（`vanta/vanta` 不存在）、particles.js 的「Julianshipp fork」**根本不存在**（404）。
+
+| 项目 | 一手 License（文件名+版权行） | ★ / 最后活动 | 判定 | 原生等价物（写法 + API 下限） |
+|---|---|---|---|---|
+| **three.js**（mrdoob/three.js） | `LICENSE` 全大写，MIT「© 2010-2026 three.js authors」 | 119,746★ / 2026-11-29（极活跃） | 手法移植；库不进 APK | 不需要「等价引擎」：我们已有 Lottie 层 + AGSL + GLES3 Lab 三件套，够用 |
+| 官方 examples `webgl_gpgpu_birds` / `GPUComputationRenderer` | examples 目录**无独立 LICENSE、无文件级头注释** → 受仓级 MIT 覆盖；`examples/models/**` 的模型/贴图是第三方资产，各带各的许可 | 同上 | 读码学手法✓ / **素材禁搬** | AGSL **没有 compute**（RuntimeShader 只出像素，不能回写状态）。boids/GPGPU 的正确等价=**CPU 定步长模拟 + GPU 只画**：现成 `FxParticleSim`（纯 JVM、固定 dt、seed 可复现）扩 emitter/behaviour，出图走 `Canvas.drawPoints`/`drawCircle`（API21+）或一次 `ShaderBrush` |
+| three.js `Points` + `ShaderMaterial` 粒子渲染 | 同上（MIT 覆盖） | 同上 | 手法移植 | Compose `drawPoints(Point, strokeWidth, brush)` / 批量 `drawCircle`，加性混合用 `BlendMode.Plus`；≤512 点在 SIMPLE 档要实测（SIMPLE CPU P95 已 26ms 无余量） |
+| **three-gpu-pathtracer**（**gkjohnson**/three-gpu-pathtracer） | `LICENSE` MIT「© 2021 Garrett Johnson」 | 2,082★ / 2026-11-29 | **不采纳**（离线光追） | 通话页无离线渲染位；若要「烘焙光效贴图」走 Blender（§7.9）制作侧产线，不在端上 |
+| **particles.js**（VincentGarreau/particles.js） | `LICENSE.md`（**带 .md 后缀**）MIT「© 2015 Vincent Garreau」 | 30,174★ / 2024-03 停更 | 移植手法（**参数表价值最高**） | 直接补进 `FxParticleSim`：`number.value` + `density_factor`/`density_area_division`（密度=面积/因子，和我们按短边归一化的做法同构）、`interactivity.mouse` 的 **atan2 方向 + distance 阈值 + 直线退让**（比 Particleify 的 `F=k·d̂/(d²+ε)` 更省）、`line_linked.distance` 连线阈值（Canvas 两段线即可，别上 mesh） |
+| **tsParticles**（真仓 **tsparticles/tsparticles**） | monorepo **500 份 LICENSE**，抽 root/engine/bundles/full 全 MIT「© 2020 Matteo Bruni」，仅 `wrappers/ember/LICENSE.md` 是匿名 MIT——一致性已核，无 per-package 陷阱 | 9,138★ / 2026-11-29（活跃） | 移植手法 | `move.parallax`、`absorbers`（吸收半径+销毁率）、`repulsers`（含 `line_linked` 联动）三个 behaviour 的参数形状；实现仍是同一个 CPU 定步长模拟 |
+| **vanta.js**（真仓 **tengbao/vanta**，官网 vantajs.com） | `LICENSE.md` MIT「© 2020 Teng Bao」；底层 three.js 亦 MIT | 7,454★ / 2024-03 停更 | 移植手法（三种背景动画=AGSL 单 pass 可复刻） | halo/网格式那类：AGSL 里 `sin` 叠加 + 锚点近邻衰减，我们 **`fxlab_agsl_aurora.agsl` 已是这个范式**（三层正弦叠不规则流动 + `anchorProx` 收敛 + `borderMask` 边缘归零）；网格/连线类走 Canvas 直线。**API 33 门槛 → <33 必须带 Canvas 降级** |
+| **glfx.js**（evanw/glfx.js） | `LICENSE`：MIT 正文但**无「MIT License」标题行**，首行「Copyright (C) 2011 by Evan Wallace」——扫描器易误判 | 3,462★ / 2023-10 停更 | 移植手法 | 卷积/bulge/curves 滤镜是**可直接翻 AGSL 的单 pass 算法**；但注意 AGSL `RuntimeShader` **不能采样外部纹理做卷积核多次取样**（无 ping-pong），所以 bloom/blur 类需要 `RenderEffect`（API31+，Compose 侧 `Modifier.blur`）或离屏 bitmap，成本另算 |
+| **postprocessing**（pmndrs/postprocessing） | `LICENSE.md` = **Zlib 不是 MIT**「© 2015 Raoul van Rüschen」（pmndrs 生态其他仓多为 MIT，别外推） | 3,009★ / 2026-11-22 | 只借鉴合成链 | 它的 bloom/DOF **pass 顺序与强度衰减曲线**是好的合成参考；Zlib 三条要求：可商用改作，但**改作必须标注非原版、不得移除声明** → 任何 spec note 引用它都要留出处 |
+| **troskan 粒子教程系列** | **无一手代码仓库可核**：GitHub user `troskan` 存在但 30 个仓库全扫无粒子教程、gists=0、`troskan.github.io` 树里无 particle 文件；教程正文在博客（Medium 对自动化 403 取证失败） | — | **只读思想，禁抄语句**（无许可=默认版权全保留） | 同类出处的 WebGL 粒子长文同样无明示许可，同口径 |
+| **The Book of Shaders** | `LICENSE` = **私有「All rights reserved」**：sole copyright owner、不得 host/display/distribute/share、不得用于任何商业或非商业产品、不得铸 NFT；仅允许「链接 + 署名 + 未修改截图」作教育材料。仓内 155 个 `.frag` **无子目录 LICENSE**，同一 strict 条款覆盖代码 | 7,088★ / 2026-02-28 | **禁抄片段**（含它的 `.frag` 示例）；概念可读 | 「shadertoy 移植做法」这条路线里**最容易被误当 CC 的一项**。要用其手法就得我们自己的 GLSL/AGSL 从零写（fresnel、noise 这类通用手法本身不受版权保护，受保护的是它的表达） |
+| **Shadertoy** | **无站点级默认许可**——逐 shader 作者自选（API JSON 快照实证：有 shader 页头写「License Creative Commons Attribution-NonCommercial-**ShareAlike** 3.0」；2015 API 文档原文「download shaders to use them on your own software (**check licenses**)」）。live 站对自动化 403，经 Wayback 快照取证 | — | **逐支看字段；未标许可=默认全保留禁抄；标 CC BY-NC 的进不了商用 app** | 「Shadertoy 随便抄」是常见误解。**不把它当参数来源**，手法看我们自己的 §9.1 行 |
+
+**结论**：three.js 生态里值得拿的**不是渲染架构，是参数表和交互词汇**——particles.js/tsParticles 的
+密度·排斥·连线阈值，vanta 的场流动范式（我们的 aurora 已经在做），glfx 的单 pass 滤镜算法。
+真 3D/光追一律不进通话页。
+
+### 9.2 3D / 虚拟形象侧（逐条）
+
+| 项目 | 一手 License（核实） | ★ / 活动 | 判定 |
+|---|---|---|---|
+| **VRM 标准** | 规格在 **vrm-c/vrm-specification**（GitHub license API 返回**无 SPDX / 无 LICENSE 文件**）——规格文档≠代码许可，按「规范可实现、文本不得整篇再分发」处理 | 349★ / 2026-10 | 可实现（我们已装 10MB VRM 资产就是它的产物） |
+| **pixiv/three-vrm** | `LICENSE` **MIT © pixiv Inc.**；我们 shipped 的 `scene.bundle.js` 末尾 esbuild legal-comments 已完整带上各子包（three-vrm-springbone / node-constraint / materials-v0compat / hdr-emissive-multiplier）版权行——这条**已经合规** | 2,316★ / 2026-11-24 | Web 运行时；只在 Lab，见 §9.4 |
+| **google/model-viewer** | Apache-2.0 | 8,366★ / 2026-11-18 | **Path-A 附属**（web component）；不解决原生问题 |
+| **SpeakHisName / VRM 系** | **GitHub 检索零结果**（`search/repositories?q=SpeakHisName` 空）——疑似清单坏数据，处理方式同 Limns/Motion Prompt：概念可谈，不引用为「有仓库」 | — | 来源未证实 |
+| **pixi-live2d-display**（guansss） | `LICENSE` MIT © guansss；**但它依赖的 Live2D Cubism Core 是专有「Redistributable Code」**（我们 shipped 的 avatar-lab THIRD_PARTY.txt 已如此记载） | 1,520★ / 2024-08 | 只借鉴显示层手法；我们原生 Live2D 线已跑通且更好（§4b 实测 60.2fps） |
+| **TalkingHead**（met4citizen） | MIT © Mika Suominen；我们 `assets/dh-talkinghead/TALKINGHEAD-LICENSE` 已带全文 | 1,723★ / 2026-11-04 | Lab 件；但 **36MB 资产进 main assets** 是包体积问题（见 §9.4-C） |
+| **Filament**（google/filament） | Apache-2.0（含 NOTICE 义务） | 20,815★ / 2026-11-25 | **唯一可信的原生 3D 路径**，但现阶段不做，见 §9.3 |
+| **godot-vrm**（V-Sekai） | license API=NOASSERTION → 读原文：**MIT，但版权行 5 条**（V-Sekai/VRM Consortium/MToon 作者/Godot 作者×2），且开头明示「**.vrm 样例模型另有许可**，见 `vrm_samples/LICENSE_SAMPLES.txt`」 | 489★ / 2026-07 | 只借鉴其 VRMC 扩展映射表；引擎不进我们 App（§9.3） |
+
+### 9.3 VRM 在 Android 的三条路（判定写死）
+
+| 路径 | 接入成本 | 与现有栈的冲突 | 10MB VRM 复用 | 许可 | 判定 |
+|---|---|---|---|---|---|
+| **A. three-vrm via WebView** | 已存在（Lab 里跑通） | **致命**：见 §9.4 —— 通话页已有一条 Live2D `SurfaceView`+`GLThread`(32% CPU)，WebView 再加一条 in-process renderer | 直接 load（现状） | MIT，干净 | **正式舞台禁止**；Lab 保留 |
+| **B. Filament 原生** | 高：`gltfio-android` 能读 glTF，但 **Filament 对 VRMC 扩展支持为零**（`repo:google/filament VRMC` 代码检索 total=0）→ expression/look-at/first-person/spring-bone 全要自己映射；官方要求 **OpenGL ES 3.0+**，Maven 依赖 1.81.0 | 中等：要自己管 SurfaceView，与 Live2D 层互斥（一次只能一个舞台） | **需转换**：VRM=glTF 2.0 + `VRMC_*` 扩展，几何/贴图可直读，扩展语义端上重写 | Apache-2.0，干净（留意 NOTICE） | **未来做真 3D 才走这条**；不是现在（工程量>特效收益） |
+| **C. Godot Android（AAR 嵌入）** | 中高：官方支持把引擎以 AAR 嵌进现有 App（`tutorials/platform/android/android_library.rst` 明确「can be used to embed the Godot Engine within Android applications」），但要接 GameFragment 生命周期 | **高**：整块引擎视图叠在通话页上，与 LiveKit/Live2D 抢合成与内存；Godot runtime 是常驻开销 | 需经 godot-vrm 转换 | 引擎 MIT（`COPYRIGHT.txt` 109 段台账，见 §2/§7.9） | **不采纳**：为「一个舞台特效」背整个引擎 |
+
+**一句话**：VRM 资产留着（CC0 角色、已核 provenance），但**端上不为了 3D 换渲染栈**。
+需要 3D 感的观感时，用 §9.1 的 AGSL/Canvas 手法做「假 3D 光效」，比真 3D 便宜一个数量级。
+
+### 9.4 硬判定：正式舞台是否允许 WebView 渲染特效
+
+**判定：不允许。协调会话的判断我独立核实成立，而且依据比它给的更强。**
+
+协调会话给的是「内存/合成风险」——那是量级推断。真正的一手依据有两条实测：
+
+1. **合成路径在验收机上已经不成立**（`app/src/debug/…/fxlab/README.md` 2026-11-24 真机验收 +
+   `scripts/fx-lab/three-scene/src/*.js` 注释）：华为 hwschromium WebView 里**整层 canvas 不参与合成**——
+   `getImageData` 有内容但屏幕不可见。唯一出画路径是
+   WebGL 离屏 → 2D canvas `drawImage` → **`toDataURL` → `position:fixed` 的 `<img>`**。
+   屏幕 1256×2760，一帧 RGBA≈13.9MB、base64 后≈18.5MB；60fps 就是每秒 GB 级分配+GC，
+   还要在 Live2D `GLThread` 和 LiveKit 音频线程之外再挂一条 renderer。**Lab 里「通过」是因为它画的是
+   静止页上的一个小圆环，不是真通话。**
+2. **预算已无余量**（perf §4b 实测）：LIVE2D+特效全进程 CPU **146.1%** / 线 **150%**；
+   同文档 §3 记录我们**自己进程里**的广告 WebView 让 **Code 段 40MB→139MB**（`Chrome_InProcess`）。
+   外部一手对照：AIRI 的 WebView 形象栈 RSS **1.7–2.2 GB**（perf §5 已引，并明写「WebView 档不能套这条线」）。
+   对照原生叠加层的实测成本：Lottie 特效连发 **ΔPSS −1KB、帧时间不变**，只 +5 CPU 百分点。
+
+这与既有红线一致：`docs/design/2026-11-28-open-source-fx-pipeline-design.md`
+「不把 WebView(Three.js) 作为生产渲染后端」。所有 three.js 候选一律降级为
+**手法 → AGSL/Compose Canvas 原生等价物 + 素材复用**。
+
+**但必须同时记下：这条纪律目前只是口头，代码里没有闸。**（本轮读注册链查出，未改代码）
+
+- `feature-companion/src/main/…/dh/SimpleDigitalHumanEngine.kt:58-60`：`DhLabBootstrap.ensureDefaults()`
+  在 **main 源集**（不是 debug）注册 `VRM` / `SPINE` / `TALKING_HEAD` 三个 WebView 引擎。
+- `CompanionRoute.kt:462`：生产通话路由**无条件**调 `ensureDefaults()`。
+- `DhLabGate.isEnabled()` 只门控**下拉菜单**；`resolveCallStage()`（`HerEngineChoice.kt:48`）第 3 分支里
+  **服务端** her 的 `renderer="vrm"|"spine"` 会直接产出引擎 id，`CompanionRoute.kt:842`
+  `avatarStage = when(callStage)` 非 null 就挂 `DigitalHumanLabHost`——**这条路径不读 DhLabGate**。
+  线上发一个 `renderer=vrm` 的 her，release 包真通话页就会用 WebView 渲染形象。
+- 资产也进 release：`feature-companion/src/main/assets/` 下 `dh-vrm` 760K、`dh-spine` 692K、
+  **`dh-talkinghead` 36MB**（含 mpfb.glb），无任何 gradle packaging 排除。
+  其中 `dh-spine/spine.bundle.js` = **spine-webgl 专有运行时**（其 index.html 自述
+  「Spine Runtime 为专有许可（Spine Runtimes License），此处仅作内部评估」）。
+  **这正是用户警告的「许可未审计就上架」同类雷**，级别见 §7.13。
+
+修法（不在本分析范围，列 P0 前置）：把三个 WebView 引擎的注册挪进 debug 源集（像 Rive 那样按类名反射找），
+**并**在 `resolveCallStage` 对 WebView 档加同一道 gate——两道都要，只挪注册挡不住服务端 renderer 字段。
+
+### 9.5 摘掉 Lab 门的最小转正清单
+
+「转正」=从 `app/src/debug/…/fxlab/` 挪进 `feature-companion/…/fx/` 生产路径，
+受 `FxRenderPolicy`（reducedMotion / particles / 放大态降级）与既有 ≤3 实例、全画幅 ≤1 约束。
+
+| # | 转正项 | 现在在哪 | 转正要补什么 | API 现实 |
+|---|---|---|---|---|
+| 1 | AGSL **光环** | `fxlab_agsl.agsl` | 接 `cmp.cue` 触发（现成 mapper）+ 进 `FxAssets` 词表一行 | **需 33+**；<33 走 Lottie 同形态回退 |
+| 2 | AGSL **极光** | `fxlab_agsl_aurora.agsl` | 同上 | 同上 |
+| 3 | AGSL **描边** | `fxlab_agsl_inner_rim.agsl` | 同上 | 同上 |
+| 4 | AGSL **涟漪** | `fxlab_agsl_ripple.agsl` | 同上（cue→t 已有 replayTick 语义） | 同上 |
+| 5 | **粒子爆发/环境漂浮**（particles.js/tsParticles 参数版） | `FxParticleSim.kt`（纯 JVM 已可测） | 出图从 Lab 的 GLES3 `TextureView` 换成 **`Canvas.drawPoints`/`drawCircle`**，别再引一条 EGL | API 21+，无门槛 |
+| 6 | **排斥/连线交互场**（mouse repulse + line_linked 阈值） | 新纯函数（§9.1 particles.js 行） | 只加纯函数+单测，触摸源接既有 gesture 通道 | API 21+ |
+| 7 | **极光式流动背景**（vanta 参数版，persona 网格/登录） | 复用 #2 的 shader 换 uniform | 全屏类走 `FxCategory.AMBIENCE`，受 particles 开关 | 需 33+；<33 用静态渐变 |
+
+**P0 排序按用户要求（AGSL 粒子转正进正式舞台）——但有一条必须写死的前提**：验收机 ADY-AL00 = **API 31**，
+AGSL 正向渲染至今**从未在任何真机上验过**（fxlab README：「新增三条特效的正向画面从未渲染过」）。
+所以 P0 拆成两半，别把「转正」当成一次能收口的事：
+
+- **P0-6a（现在就能收口）**：#5 #6 —— 纯 Compose Canvas 粒子，无 API 门槛，纯决策层可 JVM TDD，
+  装机即可取数验证帧/内存。这才是「不等素材批次」能立刻上的那部分。
+- **P0-6b（正向验收 BLOCKED）**：#1–#4 #7 —— 代码与降级路径可以先写并测（Lab 的
+  `AgslAlphaProbe` 口径已现成：真的把 shader `main()` 里的 alpha 在 JVM 上算出来断言四角/边缘为 0），
+  但**真机验收必须等 API 33+ 设备**。没有 33+ 机器之前，这条只能报 BLOCKED，不能报 PASS。
 
 ## 附录 A · ui-moments 逐组件判定表（54 项）
 
