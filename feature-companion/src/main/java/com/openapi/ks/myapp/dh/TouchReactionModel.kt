@@ -76,13 +76,22 @@ data class TouchCue(
     }
 }
 
-/** 一个命中区：稳定 id + 显式优先序 + 若干几何 + 若干候选反应。 */
+/**
+ * 一个命中区：稳定 id + 显式优先序 + 若干几何 + 若干候选反应。
+ *
+ * [hitAreaIds]（§3.1b 新增字段）：区到该模型 `model3.json` `HitAreas[].Id` 的映射——
+ * **只认 `Id`，绝不认 `Name`**（空名/重名塌表是 pixi `InternalModel.ts:170-176` 的坑）。
+ * 校验发生在声明侧（[HerTouchPayload] 对 [Live2dPackFacts] 的包事实），缺失报错不静默；
+ * 区 id 本身仍是防抖/仲裁与上报 agent 的 key，`Id` 只是到包的附着点。
+ * 本地 wardrobe-spec 的声明今天不带这个字段（默认空列表 = 不做包校验）。
+ */
 data class TouchReactionZone(
     val id: String,
     val label: String,
     val priority: Int,
     val rects: List<TouchRect>,
     val reactions: List<TouchCue>,
+    val hitAreaIds: List<String> = emptyList(),
 )
 
 /** 某个模型包的完整触摸声明。 */

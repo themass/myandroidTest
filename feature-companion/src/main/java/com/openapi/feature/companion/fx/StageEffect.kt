@@ -38,6 +38,23 @@ enum class FxCategory {
 }
 
 /**
+ * 锚点的**附着方式**——payload 契约 §3.1c 的封闭二选一落到端侧词表。
+ *
+ * - [SCREEN]：贴在**视口归一化坐标**上（[FxAnchors.point]）——部件动，特效不跟着动。
+ *   今天 16 条全是这一类，含契约点名的 `fx_pat_head` / `fx_wave`
+ *   （`2026-11-27-her-pack-camera-effects.md:25-26` 本就写着「舞台锚点为固定视口坐标」）。
+ *   登记这一类不是敷衍：把固定视口说成「绑在她头上」是撒谎，登记成 screen 才是诚实。
+ * - [MESH]：贴在**会动的部件**上（`art_mesh_id` + 三角形重心权重）。**尚未实现**——
+ *   VTS 的数值坐标系约定（单位、原点、是否归一化）没验证过（§3.1c 的诚实限制），
+ *   按猜测实现就是「特效跟着部件飘走」的源头。M 阶段自查定了约定之后，才有资格出现
+ *   第一条 MESH，且必须同时补上 [FxAnchors] 侧的部件跟随实现与测试。
+ *
+ * [StageEffect.Anchor]（HEAD/BODY/HAND/FULL）说的是**画在哪个部位附近**，本类型说的是
+ * **怎么附着**——两者正交：现在的 HEAD 是「视口里 y≈0.28 那个点」，不是「头部 ArtMesh」。
+ */
+enum class FxAnchorKind { SCREEN, MESH }
+
+/**
  * 资产词表（白名单）与规格元数据。
  *
  * 词表只有这里登记的 id 能进渲染；新增特效 = 生成 JSON + 这里加一行 + mapper 加触发词。
@@ -82,6 +99,11 @@ object FxAssets {
         val category: FxCategory,
         /** 该特效默认的画位锚点；[StageEffectMapper] 从这里取，不在分支里各写一套。 */
         val anchor: StageEffect.Anchor,
+        /**
+         * 附着方式（§3.1c）。默认 [FxAnchorKind.SCREEN] —— 见 [StageEffect] 顶部那段的
+         * 诚实说明：词表里现在没有任何一条是 MESH，`fx_pat_head` / `fx_wave` 也不例外。
+         */
+        val anchorKind: FxAnchorKind = FxAnchorKind.SCREEN,
     )
 
     private val registered = listOf(
