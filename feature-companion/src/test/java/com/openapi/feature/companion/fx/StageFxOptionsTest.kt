@@ -55,6 +55,17 @@ class StageFxOptionsTest {
     }
 
     @Test
+    fun `fx_pat_head is head-heart on HER list and heart sticker on USER list`() {
+        // 真机验收（2026-11-30）：面板里数不到「摸头爱心」。根因是舞台特效与相机贴纸
+        // 共用 asset id `fx_pat_head`，单张 label 表里贴纸的「爱心」覆盖了特效的「摸头爱心」。
+        val her = StageFxOptions.options(FxTarget.HER).first { it.assetId == FxAssets.PAT_HEAD }
+        assertEquals("摸头爱心", her.label)
+        val user = StageFxOptions.options(FxTarget.USER, cameraGranted = true)
+            .first { it.assetId == CameraStickers.PAT_HEAD }
+        assertEquals("爱心", user.label)
+    }
+
+    @Test
     fun `unregistered asset is not offered`() {
         assertTrue(StageFxOptions.options(FxTarget.HER).none { it.assetId == "fx_nope" })
         assertNull(FxAssets.lookup("fx_nope"))
