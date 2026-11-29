@@ -1,0 +1,26 @@
+uniform float t;
+uniform float intensity;
+uniform float centerX;
+uniform float centerY;
+uniform float widthPx;
+uniform float heightPx;
+
+half4 main(float2 coord) {
+    float shortSide = min(widthPx, heightPx);
+    // 边缘距离（像素）：描边贴在画布内缘，不进入中心。
+    float edge = min(min(coord.x, widthPx - coord.x), min(coord.y, heightPx - coord.y));
+    // 画布最外一圈严格归零，避免与系统栏/圆角硬切；描边亮带在 16..60px 内侧。
+    float outerFade = smoothstep(16.0, 34.0, edge);
+    float inward = 1.0 - smoothstep(34.0, 130.0, edge);
+    // 呼吸：整条描边的粗细与亮度随时间起伏。
+    float breathe = 0.55 + 0.45 * sin(t * 2.2);
+    float thickness = 0.65 + 0.35 * breathe;
+    float vignette = outerFade * inward * thickness;
+    // 顶部稍亮、底部稍暗，读出「从上方打光」的方向感。
+    float v = coord.y / max(heightPx, 1.0);
+    float direction = 0.75 + 0.25 * (1.0 - v);
+    // 中心区域 inward=0 → alpha 归零，画面主体不被糊住。
+    float alpha = clamp(intensity, 0.0, 1.0) * vignette * direction;
+    half3 tint = half3(1.00, 0.62, 0.78);
+    return half4(tint * alpha, alpha);
+}

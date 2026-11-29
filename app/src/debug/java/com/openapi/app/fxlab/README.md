@@ -18,7 +18,7 @@
 | Lottie（基线） | 生产同款贴纸/爱心弧 | 就是现状，作对照 |
 | Rive | 官方样例 `loopy`/`circle_move` 循环播放 | 样例是 211/269 字节的线性时间轴（无状态机）；**素材授权未确认**，见 `app/src/debug/raw-notes/README-fxlab-rive.md`；换素材 = 自己从 Rive 编辑器导出 `.riv` 覆盖 `app/src/debug/res/raw/fxlab_*.riv` |
 | GLES3 粒子 | 摸头=头顶爆发、挥手=弧带、待机=漂浮点 | 透明 TextureView + EGL，纯自研小渲染器，count ≤ 512 |
-| AGSL 光环 | 青色呼吸光环叠加 | 需要 API 33+；低版本显示原因不显示画面 |
+| AGSL | 四条程序化叠加：光环（青色呼吸环）/ 极光（冷↔暖流动色带）/ 描边（画布内缘呼吸描边、中心留空）/ 涟漪（cue 触发后从锚点扩散的双环） | 需要 API 33+；低版本显示原因不显示画面。选到 AGSL 引擎后多出第二排「AGSL 特效」chip（testTag `fx_agsl_effect_*`），默认仍是光环 |
 | Three.js | 透明 WebView 里的发光圆环 + 光扫 | 本机预览叠加，**不合成进相机输出/LiveKit**；WebView 只放行 `three.html`/`three.bundle.js`，其余请求一律阻断 |
 
 触发只有一条路径：页面按钮（或教学「下一步」）写同一个 cue 槽位；「停」会让下一次
@@ -67,3 +67,50 @@ cd scripts/fx-lab/three-scene && npm install --no-audit --no-fund && node build.
 
 未验的一格：摄像头场景的贴纸落脸（设备镜头前无人，`脸 0`，贴纸按设计需脸>0；adb 无法摆出真人脸，
 需人工正对镜头复验）。其余四场景 × 五引擎的停/复播、教学翻页、PIP 布局均通过。
+
+## AGSL 子特效（光环 / 极光 / 描边 / 涟漪）
+
+2026-11-29 扩展：AGSL 后端从一条光环扩到四条程序化特效，选哪一条由页面第二排 chip 决定
+（`fx_agsl_effect_HALO|AURORA|INNER_RIM|RIPPLE`，只在选中 AGSL 引擎时出现）。四条共用同一套
+uniform：`t` / `intensity` / `centerX` / `centerY`，外加 `widthPx` / `heightPx`——后两个不是装饰：
+AGSL 的 `main(float2 coord)` 收到的是**像素坐标**，锚点必须先乘宽高再和 coord 相减。
+
+| 特效 | 视觉意图 | shader |
+|---|---|---|
+| 光环（基线） | 锚点外一圈青色呼吸环，中心留空 | `fxlab_agsl.agsl` |
+| 极光 | 斜向流动的冷↔暖色带，只在锚点附近显影 | `fxlab_agsl_aurora.agsl` |
+| 描边 | 画布内缘的呼吸描边 + 中心完全留空的暗角 | `fxlab_agsl_inner_rim.agsl` |
+| 涟漪 | cue 触发后从锚点向外扩的双环，波前出画即淡出 | `fxlab_agsl_ripple.agsl` |
+
+四条都必须是**透明叠加**：四角与四条边的 alpha 恒为 0（最外 16px 内严格归零，避免和系统栏/圆角
+硬切），不能糊住相机画面。锚点由 `agslAnchor()` 给（0.5, 0.45），不再是画面左上角。
+
+### 验收口径怎么证的（JVM，不是真机）
+
+`app/src/testDebug/.../AgslAlphaProbe.kt` 是个只在测试里存在的小求值器：把 shader `main()` 里
+那条标量 `float alpha = …;` 在指定像素坐标上**真的算出来**，用来断言「四角/边缘 = 0、该出画的地方
+> 0」。探针自己也有测试（`AgslAlphaProbeTest`，6 例），认不出的语法一律抛错而不是返回 0——猜 0
+会让「边缘为 0」假绿，比红更糟。这条口径替代了原先只看 `src.contains("0.0")` 的弱断言。
+
+覆盖（`:app:testChatDebugUnitTest --tests 'com.openapi.app.fxlab.*'` → 68 例全绿）：
+
+- `AgslEffectsTest`（10 例）：目录=光环+3 条新特效、每条一份独立 `.agsl` 资产、每条 shader 声明
+  Kotlin 侧设的全部 uniform、`t`/`intensity`/宽高传 NaN·负值·1e30 时全部钳成有限值（intensity 落
+  0..1、t ≥ 0、宽高 ≥ 1）、四条各自的四角与四边 alpha 恒 0 且指定探针点出画、涟漪随 cue 时间变化。
+- `AgslEffectSelectionTest`（4 例）：默认仍是光环；chip 切换只改 `agslEffect`，不动 scene/engine；
+  chip 只在选到 AGSL 时存在；「停」把 `stopSeq` +1 并清 cue，再点同一 cue → `replayTick` 变大 →
+  渲染层换 key → 从零重播。
+- 低于 API 33 时 `agslEffectGate()` 对四条全部返回不可用且理由含「API 33」，33 起可用。
+
+### 仍未在真机验证（不要当成已过）
+
+本机没有 API 33+ 设备，**新增三条特效的正向画面从未渲染过**：极光/描边/涟漪的观感、AGSL 解析是否在
+真 GPU 驱动上通过、四条在摄像头场景的合成表现，都需要 API 33+ 真机复验（按装机纪律由协调会话装
+`weifu-refactor` 最新 tip 的现场构建，本会话只 build，未 `adb install`、未动 versionCode）。
+低版本侧的「诚实不可用」路径沿用 2026-11-24 已验的行为，未重新装机。
+
+Robolectric 下踩到的一个坑记在这里免得重复：AGSL 层是 16ms 一次的持续动画，Compose **永远不会 idle**，
+`performClick`/`waitForIdle` 会 `AppNotIdleException`；既有测试用 `waitUntil` 绕开，但「停」那一次
+状态发布要等下一次输入事件，所以 `stopThenRetriggerRestartsAgslTimeline` 在「停」之后再点一次特效
+chip 把状态逼出来（顺带验证 cue 进行中芯片仍可点）。
+
