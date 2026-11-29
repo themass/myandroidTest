@@ -53,7 +53,15 @@ class HerDetailTest {
             {"id": "st_bow", "name": "蝴蝶结", "anchor": "HEAD", "hash": "bbbbccccddddeeeebbbbccccddddeeeebbbbccccddddeeeebbbbccccddddeeee", "size": 2048, "url": "https://cdn.test/st?sig=k", "url_expires_in": 3600}
           ],
           "voice_ref": {"provider": "volcengine", "voice_id": "zh_female"},
-          "persona": {"role_id": "linche", "name": "林澈", "description": "冷静务实", "personality": "外冷内热"}
+          "persona": {"role_id": "linche", "name": "林澈", "description": "冷静务实", "personality": "外冷内热"},
+          "touch_zones": [
+            {
+              "id": "head", "label": "头", "priority": 0,
+              "rects": [[0, 0, 1, 0.42]],
+              "hit_area_ids": ["Head"],
+              "reactions": [{ "kind": "cycle", "slot": "face", "weight": 6 }]
+            }
+          ]
         }
     """.trimIndent()
 
@@ -62,7 +70,7 @@ class HerDetailTest {
     private val topLevelKeys = setOf(
         "id", "name", "tagline", "renderer", "status", "pack_version", "source",
         "thumbnail_url", "portrait_url", "url_expires_in",
-        "model_ref", "effects", "stickers", "voice_ref", "persona",
+        "model_ref", "effects", "stickers", "voice_ref", "persona", "touch_zones",
     )
     private val modelRefKeys = setOf("asset", "version", "hash", "download_url", "url_expires_in", "size_bytes")
     private val assetItemKeys = setOf("id", "name", "anchor", "hash", "size", "url", "url_expires_in")

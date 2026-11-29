@@ -29,6 +29,14 @@ data class HerSummary(
     val thumbnailUrl: String = "",
     /** 上面那个 URL 的有效期（秒）；0 = 服务端没给，按「很快就过期」处理。 */
     val urlExpiresIn: Int = 0,
+    /**
+     * 服务端 payload 的 `touch_zones`（§3.1b 定稿形状）**原文**；空串 = 服务端没给这个字段。
+     *
+     * 存原文而不是端侧结构：触摸区要在**包旁**才能校验完（cue 的槽位词表与 `HitAreas[].Id`
+     * 都在模型包里），见 [com.openapi.ks.myapp.dh.HerTouchPayload]。原文透传也让「只增不改」
+     * 的版本策略成立（服务端给新字段不会在端侧解析处丢）。
+     */
+    val touchZonesJson: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = HerSummary(
@@ -44,6 +52,7 @@ data class HerSummary(
                 ?.optString("voice_id")?.trim()?.takeIf { it.isNotEmpty() },
             thumbnailUrl = json.optString("thumbnail_url"),
             urlExpiresIn = json.optInt("url_expires_in"),
+            touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
         )
     }
 }
@@ -189,6 +198,8 @@ data class HerDetail(
     val stickers: List<HerAssetItem> = emptyList(),
     val voiceRef: HerVoiceRef? = null,
     val persona: HerPersona? = null,
+    /** `touch_zones` 原文（§3.1b）；空串 = 服务端没给（旧服务端）。见 [HerSummary.touchZonesJson]。 */
+    val touchZonesJson: String = "",
 ) {
     /**
      * 列表页那份摘要：详情到手后卡片上的计数以详情的清单为准
@@ -206,6 +217,7 @@ data class HerDetail(
         voiceId = voiceRef?.voiceId?.trim()?.takeIf { it.isNotEmpty() },
         thumbnailUrl = thumbnailUrl,
         urlExpiresIn = urlExpiresIn,
+        touchZonesJson = touchZonesJson,
     )
 
     companion object {
@@ -225,6 +237,7 @@ data class HerDetail(
             stickers = json.optJSONArray("stickers").toItemList(),
             voiceRef = json.optJSONObject("voice_ref")?.let { HerVoiceRef.from(it) },
             persona = json.optJSONObject("persona")?.let { HerPersona.from(it) },
+            touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
         )
     }
 }

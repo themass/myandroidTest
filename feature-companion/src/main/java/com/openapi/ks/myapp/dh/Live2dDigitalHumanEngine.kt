@@ -260,25 +260,69 @@ class Live2dDigitalHumanEngine(
     }
 
     /**
+     * 服务端 payload 的触摸声明原文（`/v1/hers/{id}` 的 `touch_zones`，§3.1b）。
+     * null / 空白 = 服务端没给（旧服务端）→ 声明完全来自本地 wardrobe-spec（现状不变）。
+     */
+    private var payloadTouchZonesJson: String? = null
+
+    /**
+     * 服务端第一刀/第二刀的触摸声明入口（§3.5「改名 + 换源」）。
+     *
+     * 只存原文：槽位词表与 `HitAreas[].Id` 都在模型包里，声明要贴着包事实才能校验完
+     * （[HerTouchPayload.parse]）。设进来即让包事实缓存失效——生效声明可能换源。
+     *
+     * **调用侧的「选哪个 her」这一步还没有**：her→角色的绑定字段在服务端 `ca_character_her`，
+     * 而 §3.1a 钉死 `roleKeyFromHerId()` 不得再扩展去推别的。所以这条入口先接好，
+     * 绑定 API 出到客户端后再由组合根喂进来。
+     */
+    fun setTouchPayload(touchZonesJson: String?) {
+        val next = touchZonesJson?.trim()?.takeIf { it.isNotEmpty() }
+        if (next == payloadTouchZonesJson) return
+        payloadTouchZonesJson = next
+        factsCache = null
+    }
+
+    /**
      * 当前形象包的触摸事实（声明 + 表情注册表 + 自带动作）。
      *
      * 读不到包（JVM 单测里没建 View、或素材还没下载）→ [Live2dPackFacts.EMPTY]：
      * 命中退兜底分区、表情闸退成放行，也就是**与触摸刀之前完全一致**的行为，
      * 而不是把「读不到」当成「什么都没有」而全盘 Ignored。
+     *
+     * 缓存键含 payload 原文：换服务端声明 = 换生效源，不能沿用旧解析。
      */
     private fun packFacts(): Live2dPackFacts.Facts {
-        factsCache?.takeIf { it.first == activeModelDir }?.let { return it.second }
+        val cacheKey = "$activeModelDir ${payloadTouchZonesJson.orEmpty()}"
+        factsCache?.takeIf { it.first == cacheKey }?.let { return it.second }
         val ctx = hostContext ?: return Live2dPackFacts.EMPTY
         val root = runCatching { DhLabBootstrap.assetStore(ctx).cacheRoot(EngineAssets.LIVE2D) }.getOrNull()
             ?: return Live2dPackFacts.EMPTY
         if (!root.isDirectory) return Live2dPackFacts.EMPTY
-        val facts = Live2dPackFacts.load(
+        val loaded = Live2dPackFacts.load(
             Live2dPackFacts.modelDir(root, activeModelDir),
             modelJsonName,
         )
-        facts.errors.forEach { Log.w(TAG, "pack facts ($activeModelDir): $it") }
-        factsCache = activeModelDir to facts
+        loaded.errors.forEach { Log.w(TAG, "pack facts ($activeModelDir): $it") }
+        // 仲裁结果进缓存：payload 在不在都走同一条口，消费点不必各自再判一次源。
+        val facts = withResolvedDeclaration(loaded)
+        factsCache = cacheKey to facts
         return facts
+    }
+
+    /**
+     * 生效的触摸声明 = 双源单一优先级仲裁（[TouchDeclarationSourcePolicy]）。
+     *
+     * payload 有则 payload 赢（含「payload 坏了」——报错不静默，也**不**回退 spec），
+     * 没有才退 wardrobe-spec，都没有则 null → 调用方退 [TouchZoneRouter.builtIn]。
+     * 仲裁结果进 Facts 的 `declaration`：[onTouch] / [wardrobeRows] 读的仍是同一个
+     * `facts.declaration`，不会出现「路由用一个源、托盘用另一个源」。
+     */
+    private fun withResolvedDeclaration(facts: Live2dPackFacts.Facts): Live2dPackFacts.Facts {
+        val payload = HerTouchPayload.parse(payloadTouchZonesJson, facts.slots, facts.hitAreaIds)
+        // spec 侧的解析错误已由 Live2dPackFacts.load 打过；这里只补 payload 侧的，避免同一句刷两遍。
+        payload?.errors?.forEach { Log.w(TAG, "touch payload ($activeModelDir): $it") }
+        val resolution = TouchDeclarationSourcePolicy.resolve(payload, facts.specParse)
+        return facts.copy(declaration = resolution.declaration)
     }
 
     private fun runtime(context: Context): Live2dRuntime =

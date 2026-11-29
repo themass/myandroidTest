@@ -53,12 +53,32 @@ fun resolveCallStage(
     return when (choice) {
         is StageChoice.Engine -> choice.id
         StageChoice.Original -> null
-        StageChoice.Unset -> {
-            if (roleId.isNullOrBlank()) return null
-            val her = hers.firstOrNull {
-                it.status == STATUS_PUBLISHED && roleKeyFromHerId(it.id, it.renderer) == roleId
-            } ?: return null
-            engineIdForRenderer(her.renderer)
-        }
+        StageChoice.Unset -> publishedHerForRole(roleId, hers)?.let { engineIdForRenderer(it.renderer) }
     }
 }
+
+/**
+ * 该角色**已发布**的 her。谓词与 `resolveCallStage` 原本内联的那一条**逐字相同**——
+ * 只是收成一份，让「用哪个引擎」与「用谁的触摸声明」指向同一个 her（两处各写一遍就是
+ * 「两个来源同字段不同值」的温床）。
+ *
+ * 过渡实现（§3.1a）：仍只按 `roleKeyFromHerId` 的命名约定配对。**没有扩展**它：不从 id
+ * 推 renderer / version / asset，也不推触摸之外的任何东西。`ca_character_her` 绑定 API
+ * 落地时，这条与 `roleKeyFromHerId` 一起删，改读显式绑定字段。
+ */
+internal fun publishedHerForRole(roleId: String?, hers: List<HerSummary>): HerSummary? {
+    if (roleId.isNullOrBlank()) return null
+    return hers.firstOrNull {
+        it.status == STATUS_PUBLISHED && roleKeyFromHerId(it.id, it.renderer) == roleId
+    }
+}
+
+/**
+ * 喂给舞台引擎的服务端触摸声明原文（§3.5「`touch_zones` 进 detail」的消费侧一站）。
+ *
+ * 取该角色已发布 her 的 [HerSummary.touchZonesJson]；没有 her / 未发布 / 服务端没给这个
+ * 字段 → null = 引擎只用本地 wardrobe-spec（现状逐字节不变）。解析与校验在贴包一侧做
+ * （[HerTouchPayload]：槽位词表与 `HitAreas[].Id` 都在包里），这里只搬运原文。
+ */
+fun herTouchPayloadForRole(roleId: String?, hers: List<HerSummary>): String? =
+    publishedHerForRole(roleId, hers)?.touchZonesJson?.trim()?.takeIf { it.isNotEmpty() }

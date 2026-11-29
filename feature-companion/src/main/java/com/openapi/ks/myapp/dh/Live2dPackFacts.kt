@@ -1,6 +1,5 @@
 package com.openapi.ks.myapp.dh
 
-import com.openapi.ks.dh.EngineAssets
 import org.json.JSONObject
 import java.io.File
 
@@ -31,23 +30,51 @@ object Live2dPackFacts {
         val registered: Set<String>?,
         val modelOwnCues: List<TouchCue>,
         val errors: List<String>,
+        /**
+         * wardrobe-spec 的槽位词表（含 pending）。没有 spec 文件时是**四轴最小词表**
+         * （face/top/held/shoes，token 表空）：payload 的 cycle cue 落在引擎状态机自带的轴上
+         * 仍然合法，variant cue 则因「没有词表可核验」被拒——不发明资产（§10.2 纪律 2）。
+         */
+        val slots: Map<String, WardrobeTouchReactions.SlotInfo> = defaultAxisSlots(),
+        /**
+         * model3 `HitAreas[].Id` 集合（§3.1b `hit_area_ids` 的核验字典）。
+         * **只收 `Id`，绝不收 `Name`**（空名/重名塌表是 pixi `InternalModel.ts:170-176` 的坑）。
+         * 三态：null = model3 读不到（payload 声明了 hit_area_ids 时报错不静默，见
+         * [WardrobeTouchReactions.validateHitAreas]）；空集 = 包里没有命中区声明。
+         */
+        val hitAreaIds: Set<String>? = null,
+        /** wardrobe-spec 的 touchReactions 解析结果（null = 没有这个块）；双源仲裁用（[TouchDeclarationSourcePolicy]）。 */
+        val specParse: WardrobeTouchReactions.ParseResult? = null,
     ) {
         /** 表情闸：注册表读不到时放行（见类注释的三态回落）。 */
         fun isRegistered(expression: String): Boolean = registered?.contains(expression) ?: true
     }
 
+    /** 引擎状态机自带的四根轴（[com.openapi.ks.myapp.dh.Live2dWardrobeAxis] 的 active 轴）。 */
+    fun defaultAxisSlots(): Map<String, WardrobeTouchReactions.SlotInfo> =
+        listOf("face", "top", "held", "shoes").associateWith {
+            WardrobeTouchReactions.SlotInfo(it, it, "", emptyMap())
+        }
+
     fun load(modelDir: File, modelJsonName: String): Facts {
         val specFile = File(modelDir, "wardrobe-spec.json")
         var declaration: TouchReactionDeclaration? = null
+        var specParse: WardrobeTouchReactions.ParseResult? = null
         val errors = mutableListOf<String>()
+        var slots = defaultAxisSlots()
         if (specFile.isFile) {
-            val parsed = WardrobeTouchReactions.parse(runCatching { specFile.readText() }.getOrElse { "" })
+            val text = runCatching { specFile.readText() }.getOrElse { "" }
+            val parsed = WardrobeTouchReactions.parse(text)
             declaration = parsed.declaration
+            specParse = parsed
             errors += parsed.errors.map { "wardrobe-spec: $it" }
+            // 词表随 spec 走（含 pending 槽，payload cue 的 slot/token 引用核验用它）。
+            slots = WardrobeTouchReactions.parseSlots(text).ifEmpty { slots }
         }
         val model3 = File(modelDir, modelJsonName)
         var registered: Set<String>? = null
         var own: List<TouchCue> = emptyList()
+        var hitAreas: Set<String>? = null
         if (model3.isFile) {
             val obj = runCatching { JSONObject(model3.readText()) }.getOrNull()
             if (obj == null) {
@@ -55,14 +82,23 @@ object Live2dPackFacts {
             } else {
                 registered = expressionNames(obj)
                 own = modelOwnCues(obj)
+                hitAreas = hitAreaIds(obj)
             }
         }
-        return Facts(declaration, registered, own, errors)
+        return Facts(declaration, registered, own, errors, slots, hitAreas, specParse)
     }
 
-    /** 设备目录布局的薄封装（与 Live2dModelChoice / Live2dRuntime.AndroidEnv 同一 root 判据）。 */
-    fun modelDir(assetRoot: File, modelDirName: String): File =
-        File(File(assetRoot, EngineAssets.LIVE2D.name.lowercase()), modelDirName)
+    /**
+     * 设备目录布局的薄封装：`cacheRoot(LIVE2D)/<model>/`——与 [Live2dModelChoice] /
+     * `Live2dRuntime` 同一 root 判据（seed-assets.sh live2d 段也是这么推的）。
+     *
+     * **参数必须是引擎级 cacheRoot，不是 AssetStore 根**：调用方传的就是
+     * `assetStore.cacheRoot(EngineAssets.LIVE2D)`（已经是 `…/dh-engines/live2d`），
+     * 这里再拼一次 `live2d` 就会指到 `…/dh-engines/live2d/live2d/<model>`，
+     * 于是 spec / model3 永远读不到，声明与 hit_area 核验全部静默落空——
+     * 由 [Live2dPackFactsPathTest] 钉死（这个坑在本刀之前就在，只是没有测试摸到真路径）。
+     */
+    fun modelDir(live2dCacheRoot: File, modelDirName: String): File = File(live2dCacheRoot, modelDirName)
 
     /** model3 里注册的表情名：`FileReferences.{Expressions|FileExpressions}`。 */
     private fun expressionNames(model3: JSONObject): Set<String> {
@@ -104,6 +140,25 @@ object Live2dPackFacts {
             } else {
                 out += TouchCue(TouchCueKind.MOTION, motionId = groupName)
             }
+        }
+        return out
+    }
+
+    /**
+     * model3 顶层 `HitAreas[].Id`（§3.1b `hit_area_ids` 的核验字典）。
+     *
+     * **只收 `Id`，绝不收 `Name`**：HitAreas 的 Name 允许空、允许重名（pixi
+     * `InternalModel.ts:170-176` 为它塌表打过补丁），拿它当 key 会把两个区并成一个。
+     * 坏条目（非对象 / 缺 Id / Id 空）跳过——包事实是「包里有什么」的盘点，
+     * 不是校验点；声明引用了盘里没有的 Id 由 [WardrobeTouchReactions.validateHitAreas] 拦。
+     */
+    private fun hitAreaIds(model3: JSONObject): Set<String> {
+        val arr = model3.optJSONArray("HitAreas") ?: return emptySet()
+        val out = mutableSetOf<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optString("Id")
+            if (id.isNotEmpty()) out += id
         }
         return out
     }

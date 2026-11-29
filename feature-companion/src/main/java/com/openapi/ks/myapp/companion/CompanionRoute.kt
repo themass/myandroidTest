@@ -75,6 +75,7 @@ import com.openapi.ks.myapp.dh.dhEngineMenuRows
 import com.openapi.ks.myapp.dh.dhEngineSeedHint
 import com.openapi.ks.myapp.dh.mapEnsureFailureMessage
 import com.openapi.ks.myapp.dh.resolveCallStage
+import com.openapi.ks.myapp.dh.herTouchPayloadForRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -872,6 +873,10 @@ fun CompanionRoute(
                             // Live2D 多形象：偏好持久化的模型目录名；变化时 LabHost
                             // 原地换引擎实例（先 release 再 create）。
                             live2dModel = live2dModel,
+                            // 服务端 payload 的触摸声明（§3.5 touch_zones）：与引擎选择同一个
+                            // her（[herTouchPayloadForRole]）。没 her / 服务端没这个字段 → null =
+                            // 声明仍完全来自本地 wardrobe-spec，触摸行为逐字节不变。
+                            touchPayloadJson = herTouchPayloadForRole(characterId, hers),
                             onEngineChanged = {
                                 stageEngine = it
                                 stageModel = it?.modelLabel()

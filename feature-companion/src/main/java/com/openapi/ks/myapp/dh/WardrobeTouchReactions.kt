@@ -74,44 +74,107 @@ object WardrobeTouchReactions {
                 errors += "zones[$i]: 不是对象"
                 continue
             }
-            val id = z.optString("id")
-            when {
-                id.isEmpty() -> errors += "zones[$i]: 缺 id（区必须自带稳定 id）"
-                !ZONE_ID.matches(id) -> errors += "zones[$i]: id \"$id\" 不合法（^[a-z][a-z0-9_.-]{0,63}$）"
-                !seenIds.add(id) -> errors += "zones[$i]: 重复 id \"$id\"（语义 id 是仲裁的 key，必须唯一）"
-            }
-            val rects = rectsOf(z.optJSONArray("rects"))
-            if (rects == null) {
-                errors += "zones[$i]($id): rects 必须是若干条 [x0,y0,x1,y1]，且 0<=min<max<=1"
-            }
-            val reactions = mutableListOf<TouchCue>()
-            val cueArr = z.optJSONArray("reactions")
-            if (cueArr == null || cueArr.length() == 0) {
-                errors += "zones[$i]($id): reactions 不能为空（声明了区却没有反应 = 死字段）"
-            } else {
-                for (k in 0 until cueArr.length()) {
-                    val c = cueArr.optJSONObject(k)
-                    if (c == null) {
-                        errors += "zones[$i]($id).reactions[$k]: 不是对象"
-                        continue
-                    }
-                    val cue = cueOf(c, slots, i, id, k, errors) ?: continue
-                    reactions += cue
-                }
-            }
-            zones += TouchReactionZone(
-                id = id,
-                label = z.optString("label").ifEmpty { id },
-                // priority 缺省时按声明序（可预期），显式值优先——但显式值必须存在才能重叠可判。
-                priority = if (z.has("priority")) z.optInt("priority", i) else i,
-                rects = rects ?: emptyList(),
-                reactions = reactions,
-            )
+            zones += zoneFrom(i, z, slots, seenIds, errors)
         }
         return if (errors.isEmpty()) {
             ParseResult(TouchReactionDeclaration(zones), emptyList())
         } else {
             ParseResult(null, errors)
+        }
+    }
+
+    /**
+     * 单个区的读入 + 校验（**spec 与 payload 两个生产者共用这一份**，§3.5「不要在 payload
+     * 侧写第二份解析」）。id 词表 / rects 判据 / cue 词表全在这里；[seenIds] 跨区去重由
+     * 调用方的循环管。坏区进 [errors] 不出声明，调用方照常收其余区（错误非空时整体判 null）。
+     *
+     * `hit_area_ids`（§3.1b 新增字段）在这里只做**形状**校验（非空字符串数组）；
+     * 「必须在包内存在」是对包事实的核验，只能在知道 [Live2dPackFacts.Facts.hitAreaIds]
+     * 的一侧做——见 [validateHitAreas]，payload mapper 接上它。
+     */
+    internal fun zoneFrom(
+        index: Int,
+        z: JSONObject,
+        slots: Map<String, SlotInfo>,
+        seenIds: MutableSet<String>,
+        errors: MutableList<String>,
+    ): TouchReactionZone {
+        val id = z.optString("id")
+        when {
+            id.isEmpty() -> errors += "zones[$index]: 缺 id（区必须自带稳定 id）"
+            !ZONE_ID.matches(id) -> errors += "zones[$index]: id \"$id\" 不合法（^[a-z][a-z0-9_.-]{0,63}$）"
+            !seenIds.add(id) -> errors += "zones[$index]: 重复 id \"$id\"（语义 id 是仲裁的 key，必须唯一）"
+        }
+        val rects = rectsOf(z.optJSONArray("rects"))
+        if (rects == null) {
+            errors += "zones[$index]($id): rects 必须是若干条 [x0,y0,x1,y1]，且 0<=min<max<=1"
+        }
+        val reactions = mutableListOf<TouchCue>()
+        val cueArr = z.optJSONArray("reactions")
+        if (cueArr == null || cueArr.length() == 0) {
+            errors += "zones[$index]($id): reactions 不能为空（声明了区却没有反应 = 死字段）"
+        } else {
+            for (k in 0 until cueArr.length()) {
+                val c = cueArr.optJSONObject(k)
+                if (c == null) {
+                    errors += "zones[$index]($id).reactions[$k]: 不是对象"
+                    continue
+                }
+                val cue = cueOf(c, slots, index, id, k, errors) ?: continue
+                reactions += cue
+            }
+        }
+        val hitAreaIds = hitAreaIdsOf(index, id, z.optJSONArray("hit_area_ids"), errors)
+        return TouchReactionZone(
+            id = id,
+            label = z.optString("label").ifEmpty { id },
+            // priority 缺省时按声明序（可预期），显式值优先——但显式值必须存在才能重叠可判。
+            priority = if (z.has("priority")) z.optInt("priority", index) else index,
+            rects = rects ?: emptyList(),
+            reactions = reactions,
+            hitAreaIds = hitAreaIds,
+        )
+    }
+
+    /** `hit_area_ids` 的形状校验：可选；给了就必须是非空字符串数组（内容核验见 [validateHitAreas]）。 */
+    private fun hitAreaIdsOf(zoneIndex: Int, zoneId: String, arr: JSONArray?, errors: MutableList<String>): List<String> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i).trim()
+            if (v.isEmpty()) {
+                errors += "zones[$zoneIndex]($zoneId).hit_area_ids[$i]: 必须是非空字符串（指向 model3 HitAreas[].Id）"
+            } else {
+                out += v
+            }
+        }
+        return out
+    }
+
+    /**
+     * 声明里的 `hit_area_ids` 必须在包内存在（§3.5「校验规则：缺失就报错不静默」）。
+     *
+     * [packHitAreaIds] 三态与 [Live2dPackFacts] 一致：
+     * - 非 null（model3 读到了，哪怕是空集）→ 逐个核验，包里没有就报错；
+     * - null（model3 读不到）而声明又用了 hit_area_ids → 报错（「无法核验」）——
+     *   静默放行会让「引用了包里根本没有的区」一路无声到运行期才炸。
+     * 只映射 model3 的 `Id`，**绝不映射 `Name`**（[Live2dPackFacts] 那侧已经只收 Id）。
+     * 错误前缀带 `touch_zones`（payload 是权威源，报错要说它的名）。
+     */
+    internal fun validateHitAreas(
+        zones: List<TouchReactionZone>,
+        packHitAreaIds: Set<String>?,
+        errors: MutableList<String>,
+    ) {
+        for ((i, zone) in zones.withIndex()) {
+            if (zone.hitAreaIds.isEmpty()) continue
+            if (packHitAreaIds == null) {
+                errors += "touch_zones[$i](${zone.id}): 声明了 hit_area_ids 但 model3 读不到，无法核验（不静默放行）"
+                continue
+            }
+            zone.hitAreaIds.filterNot { it in packHitAreaIds }.forEach {
+                errors += "touch_zones[$i](${zone.id}): hit_area \"$it\" 不在包内（model3 HitAreas[].Id 没有它）"
+            }
         }
     }
 

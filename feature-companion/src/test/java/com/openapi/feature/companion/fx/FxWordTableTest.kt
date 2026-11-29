@@ -69,6 +69,25 @@ class FxWordTableTest {
     }
 
     @Test
+    fun `anchor attachment kind is closed and honest - all screen, none claims a bone bind`() {
+        // §3.1c 把 anchor 收成封闭二选一 mesh|screen。现有 16 条画的都是**固定视口坐标**
+        // （2026-11-27-her-pack-camera-effects.md:25-26 盘点原文），所以全部登记 SCREEN——
+        // 契约点名的 fx_pat_head / fx_wave 也不例外：说成「绑在头上」是撒谎。
+        // MESH 还没资格出现：VTS 数值坐标系约定未验证（§3.1c 诚实限制），M 阶段自查后
+        // 才能引入第一条，并同时补 FxAnchors 的部件跟随实现。
+        for (spec in FxAssets.all) {
+            assertEquals(
+                "${spec.assetId} 的附着方式",
+                FxAnchorKind.SCREEN,
+                spec.anchorKind,
+            )
+        }
+        // 钉住契约点名的两条本身（词表将来加 MESH 时这两条也必须仍是 screen，除非跟随已实现）。
+        assertEquals(FxAnchorKind.SCREEN, FxAssets.lookup(FxAssets.PAT_HEAD)?.anchorKind)
+        assertEquals(FxAnchorKind.SCREEN, FxAssets.lookup(FxAssets.WAVE)?.anchorKind)
+    }
+
+    @Test
     fun `particles off drops every ambience and keeps every event response`() {
         for (spec in FxAssets.all) {
             val d = FxRenderPolicy.decide(

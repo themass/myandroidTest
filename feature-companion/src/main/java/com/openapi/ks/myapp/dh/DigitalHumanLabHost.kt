@@ -103,6 +103,12 @@ fun DigitalHumanLabHost(
      */
     live2dModel: String = "ATRI",
     /**
+     * 服务端 her payload 的触摸声明原文（`/v1/hers/{id}` 的 `touch_zones`，§3.1b）。
+     * null / 空白 = 服务端没给（旧服务端）→ 触摸声明完全来自本地 wardrobe-spec，
+     * 与触摸刀 C6 落地以来逐字节一致。喂进来的解析与校验见 [HerTouchPayload]。
+     */
+    touchPayloadJson: String? = null,
+    /**
      * 当前引擎实例的快照（换形象/换装托盘直接调 wardrobeRows()/advanceWardrobe()/
      * modelLabel()）。引擎销毁时回 null。null 参数 = 调用方不需要（聊天页/调试舞台）。
      */
@@ -319,6 +325,13 @@ fun DigitalHumanLabHost(
         spec?.let { next.bind(it) }
         engine = next
         swapping = false
+    }
+
+    // 服务端触摸声明进引擎（§3.5 touch_zones 的最后一公里）。
+    // key 带 engine：换引擎/换形象造的是**新实例**，它没有这份声明，必须重推一次。
+    // 声明的解析与校验不在这里（贴包一侧才看得见槽位词表与 HitAreas[].Id）。
+    LaunchedEffect(touchPayloadJson, engine) {
+        (bridge.current() as? Live2dDigitalHumanEngine)?.setTouchPayload(touchPayloadJson)
     }
 
     // 当前引擎实例发布给调用方（收纳盒换装 / advanceWardrobe）。换形象时 engine 引用
