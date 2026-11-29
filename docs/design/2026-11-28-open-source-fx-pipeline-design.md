@@ -105,6 +105,11 @@ CameraX 帧 → 渲染层合成 → capturer 推流。但**当前产品未发布
   （纯 MediaPipe 关键点 + Canvas clip，自写实现，参考许可存疑仓库不复制代码）。
 - **M3（发送特效）**：VideoFrameCapturer PoC：本地合成画面 → 推送视频轨；验收项 = 端到端延迟、
   发热/耗电、低端机帧率、隐私文案与开关（本地预览 ≠ 发送）。需要产品决策后才启动。
+  - **产品裁决（2026-11-30，用户）**：「摄像头暂时不推流，只是用户自己能看到」——推流不上线，
+    特效**只走本地预览**。M3 的 1–4 项（capturer 接线、性能取数、隐私文案、同意 UI）整体挂起，
+    重启条件是用户明确改口。决策层不改代码去适配：`sendFeatureShipped=false` + 默认 `NotGiven`
+    正是这个裁决的落点——线上语义就是 `LOCAL_ONLY`，reasonText「现在只有你能看到特效」
+    与裁决一致。隐私红线不变：相机帧只在设备内存，不上传不落盘。
   - **M3-a 决策层已落地（2026-11-29，本仓库 `claude/cranky-hofstadter-4d2786`）**：
     「带特效的画面要不要发给对方」不再靠 UI 现场判断，而是纯函数
     `feature-companion/…/fx/SendEffectsPolicy.kt`，17 条 JVM 单测钉死（`SendEffectsPolicyTest`）。
