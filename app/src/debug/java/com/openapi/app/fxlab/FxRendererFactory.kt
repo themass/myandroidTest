@@ -41,7 +41,13 @@ fun labEffectActive(gestureId: String?, stopSeq: Long): Boolean = gestureId != n
  * re-invokes the renderer per recomposition; this slot is how 停/replay reaches it —
  * the closure must not hardcode active/tick (final review Important #2).
  */
-data class LabCueSlot(val active: Boolean, val tick: Long, val cueId: String?)
+data class LabCueSlot(
+    val active: Boolean,
+    val tick: Long,
+    val cueId: String?,
+    /** AGSL 子特效；只有 AGSL 分支读它（相机闭包每帧重进，靠这个槽位拿到选择）。 */
+    val agslEffect: AgslEffectId = defaultAgslEffectId(),
+)
 
 /**
  * Unavailable camera engine: draw nothing. Passing null would hand the camera module
@@ -80,7 +86,13 @@ fun cameraRendererFor(engine: FxEngineId, slot: LabCueSlot): CameraFxStickerRend
         )
     }
     FxEngineId.AGSL_SHADER -> { _, modifier: Modifier ->
-        AgslGlowOverlay(active = slot.active, modifier = modifier)
+        // 相机侧同样吃 slot.tick：「停」后再触发同一条 cue，AGSL 时间轴从零重播。
+        AgslGlowOverlay(
+            active = slot.active,
+            modifier = modifier,
+            effect = slot.agslEffect,
+            tick = slot.tick,
+        )
     }
 }
 
@@ -121,6 +133,9 @@ fun LabEffectLayer(state: LabUiState, modifier: Modifier = Modifier) {
         RendererKind.AGSL -> AgslGlowOverlay(
             active = active && state.gestureId != null,
             modifier = modifier,
+            effect = state.agslEffect,
+            // 停后同一 cue 再触发：replayTick 变化 → 时间轴从零重播。
+            tick = replayTick(state.gestureSeq, state.stopSeq),
         )
         RendererKind.THREE -> ThreeOverlay(
             active = active,
