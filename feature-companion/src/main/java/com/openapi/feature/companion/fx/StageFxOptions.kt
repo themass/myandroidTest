@@ -33,7 +33,13 @@ data class FxOption(
 /** 面板选项的唯一来源。纯函数，JVM 单测钉死。 */
 object StageFxOptions {
 
-    private val labels = mapOf(
+    /**
+     * HER（舞台特效）label 表。与 [userLabels] **分开**：`fx_pat_head` 同时是舞台特效
+     * 「摸头爱心」和相机贴纸「爱心」的 asset id（历史同名，见 [CameraStickers]），
+     * 混在一张 map 里后者会覆盖前者——真机验收（2026-11-30）就数不到「摸头爱心」了
+     * （`StageFxOptionsTest.fx_pat_head …` 钉住）。
+     */
+    private val herLabels = mapOf(
         // HER·既有
         FxAssets.PAT_HEAD to "摸头爱心",
         FxAssets.WAVE to "挥手光弧",
@@ -51,12 +57,23 @@ object StageFxOptions {
         // HER·全屏事件
         FxAssets.FIREWORKS to "烟花",
         FxAssets.COINS to "金币雨",
+        FxAssets.LIGHTNING to "闪电",
+        FxAssets.GIVE_FLOWERS to "送花",
         // HER·全屏氛围
         FxAssets.HEART_RAIN to "爱心雨",
         FxAssets.SNOW to "雪花飘落",
         FxAssets.RAIN to "雨滴",
         FxAssets.SPOTLIGHT to "追光",
-        // USER·相机贴纸
+        FxAssets.THUNDER to "打雷雷雨",
+        FxAssets.WIND to "刮风",
+        FxAssets.SUNLIGHT to "阳光",
+        FxAssets.RAINBOW to "彩虹",
+        FxAssets.SHOOTING_STARS to "流星坠落",
+        FxAssets.FIREFLIES to "萤火虫",
+    )
+
+    /** USER（相机贴纸）label 表——只走贴纸词表，不与舞台特效共享。 */
+    private val userLabels = mapOf(
         CameraStickers.PAT_HEAD to "爱心",
         CameraStickers.CAT_EARS to "猫耳贴纸",
         CameraStickers.CROWN to "皇冠",
@@ -68,9 +85,6 @@ object StageFxOptions {
 
     /** 资产 → gesture 词表 id（与 [StageEffectMapper] 的别名表同源，取主词）。 */
     private fun gestureIdFor(assetId: String): String? = StageEffectMapper.primaryGesture(assetId)
-
-    /** 面板 label 查询（HER/USER 同一张表）。 */
-    fun labelFor(assetId: String): String = labels[assetId] ?: assetId
 
     /**
      * 相机贴纸白名单镜像（唯一事实源在 `feature-camera-fx` 的 `StickerAssetIds.ALLOWED`；
@@ -96,7 +110,7 @@ object StageFxOptions {
         FxTarget.HER -> FxAssets.all.map { spec ->
             FxOption(
                 assetId = spec.assetId,
-                label = labels[spec.assetId] ?: spec.assetId,
+                label = herLabels[spec.assetId] ?: spec.assetId,
                 target = target,
                 category = spec.category,
                 gestureId = gestureIdFor(spec.assetId),
@@ -114,7 +128,7 @@ object StageFxOptions {
         FxTarget.USER -> cameraStickerAssets.map { assetId ->
             FxOption(
                 assetId = assetId,
-                label = labels[assetId] ?: assetId,
+                label = userLabels[assetId] ?: assetId,
                 target = target,
                 category = FxCategory.EVENT_RESPONSE,
                 gestureId = null,

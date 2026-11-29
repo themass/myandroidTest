@@ -18,6 +18,14 @@
 | `fx_snow.json` | FULL | 氛围 | `snow` / `snowfall` | 雪花飘落 | 1080×1920 | 同上 |
 | `fx_rain.json` | FULL | 氛围 | `rain` / `rainfall` | 雨滴 | 1080×1920 | 同上 |
 | `fx_spotlight.json` | FULL | 氛围 | `spotlight` / `spot` | 追光 | 1080×1920 | 同上 |
+| `fx_lightning.json` | FULL | 事件响应 | `lightning` / `thunderbolt` | 闪电 | 1080×1920 | 同上 |
+| `fx_give_flowers.json` | FULL | 事件响应 | `give_flowers` / `flowers`,`gift_flowers` | 送花 | 1080×1920 | 同上 |
+| `fx_thunder.json` | FULL | 氛围 | `thunder` / `thunderstorm`,`storm` | 打雷雷雨 | 1080×1920 | 同上 |
+| `fx_wind.json` | FULL | 氛围 | `wind` / `windy`,`gale` | 刮风 | 1080×1920 | 同上 |
+| `fx_sunlight.json` | FULL | 氛围 | `sunlight` / `sunny`,`sunshine` | 阳光 | 1080×1920 | 同上 |
+| `fx_rainbow.json` | FULL | 氛围 | `rainbow` | 彩虹 | 1080×1920 | 同上 |
+| `fx_shooting_stars.json` | FULL | 氛围 | `shooting_stars` / `meteor`,`meteors` | 流星坠落 | 1080×1920 | 同上 |
+| `fx_fireflies.json` | FULL | 氛围 | `fireflies` / `firefly` | 萤火虫 | 1080×1920 | 同上 |
 
 类别决定降级行为（`FxRenderPolicy`，测试钉死在 `FxWordTableTest`）：
 
