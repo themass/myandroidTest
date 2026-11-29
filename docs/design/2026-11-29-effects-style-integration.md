@@ -114,6 +114,12 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 | **Scroll-Velocity Marquee** | 无缝 marquee 速度被滚动速度调制 | `LazyColumn`/`ScrollableRow` 的 `onScroll` 取 velocity → `Animatable` 驱动 marquee offset（速度衰减自然衔接，不跳位） | 基础速度 100px/s；耦合映射 web 通行 **0–1000px/s → 0–5×**；平滑 τ=110ms（skew/scale）、速度 τ=150ms、fling 衰减 τ=420ms；饱和 `tanh(|v|/1600)` | persona 着陆网格的 tagline ticker；特效面板分类标签带 | 低 |
 | **Line Mask Reveal** | overflow:hidden + 逐行 translateY 进场 | `Modifier.clipToBounds()` + 逐行 `translationY` + `delayMillis` stagger——和 ui-moments 时序令牌完全同构 | 行步距；stagger 两档：GSAP 样板 **50ms/行**（y=1em rise、~1s、`autoAlpha`）或 ui-moments 28ms 快版；expo-out `(.16,1,.3,1)`；行边界 `TextLayout.getLineBounds()` 免费拿，按 `textStyle+width+fontsLoaded` 快照重算（对应它的 autoSplit） | **聊天流式输出段落进场**（替代整段闪现）；persona 卡片标题；FX sheet 行 | 极低（P0） |
 
+**原生可行性总结（六技法 + 背景类里只有三件事超出普通 Canvas/Compose，派活时按这三件单独排风险）**：
+① **bloom**（Nocturne 式辉光）——要真 blur pass 或 AGSL 里用加性衰减精灵近似，低端机慎用；
+② **反馈型漩涡**（LiquidEther 式 advection）——真效果需要 ping-pong 缓冲存历史，纯函数近似会丢旋涡拖尾；
+③ **Split-Flap**——要真透视（`graphicsLayer.rotationX + cameraDistance`），不是 shader。
+其余全部（aurora/silk/threads/plasma/dither/lens/pixel-sort、粒子排斥物理、星座连线、路径文字、图文遮罩文字、速度耦合 marquee、line-mask、scramble）**直接映射 AGSL `RuntimeShader` 或 Compose Canvas**——`drawText`/`clipRect`/spring 物理就够。
+
 ## 5. 重塑方向（用户欢迎重塑：给一个统一样式语言）
 
 **结论：保留 OpenDesign her-persona 稿的 oklch 深底青绿体系，不转向深色拟态（Limns）**，理由：03 稿已在按此执行（切换成本）、青绿 accent 在 OLED 纯黑上对比度达标（拟态软阴影做不到）、Limns 来源不可核实。要重塑的是**令牌化与一致性**，不是换皮：
