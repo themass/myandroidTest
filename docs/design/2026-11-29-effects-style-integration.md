@@ -146,7 +146,7 @@ License 核实方式统一为：GitHub REST `GET /repos/<r>/license`（取 SPDX+
 
 ## 7. 许可陷阱汇总（上架硬闸清单）
 
-1. **Remotion**：商业双层许可（非 OSI 开源——官方 FAQ 原话），**豁免只看人头不看用途**：≤3 人时内部/自动化渲染明确免费（FAQ：「any number of renders locally or in the cloud」）；但按**人头聚合**划线（集团、外包、客户拥有项目时并入客户人数），≥4 人连内部使用都要买 Company License（Automators 档 $0.01/render、$100/月最低、5.0 起强制遥测）。两条对所有人生效的硬禁：不得改售/再授权其代码衍生；不得提供「用户上传自己的 Remotion 工程让我们渲染」的服务。另：compositor 内嵌 **GPLv2+ FFmpeg 二进制**，**license 不授予编解码器专利**，且 **npm 包许可分裂**（核心包 `SEE LICENSE IN LICENSE.md`，`@remotion/studio`/`paths`/`shapes` 等纯 MIT——SBOM 会两种都有）。产物免费≠可再分发其代码。
+1. **Remotion**：商业双层许可（非 OSI 开源——官方 FAQ 原话「source-available, not open source」），**豁免只看人头不看用途**：≤3 人时内部/自动化渲染明确免费（FAQ：「any number of renders locally or in the cloud」）；但按**人头聚合**划线（集团、外包、客户拥有/操作项目时并入客户人数——**只交付成片、客户不碰工程则不计客户人数**），≥4 人连内部使用都要买 Company License（Automators 档 $0.01/render、$100/月最低、5.0 起强制遥测）。两条对所有人生效的硬禁：不得改售/再授权其代码衍生；不得提供「用户上传自己的 Remotion 工程让我们渲染」的服务。另：compositor 内嵌 **GPLv2+ FFmpeg 二进制**，**license 不授予编解码器专利**，且 **npm 包许可分裂**（核心包 `SEE LICENSE IN LICENSE.md`，`@remotion/studio`/`paths`/`shapes` 等纯 MIT——SBOM 会两种都有）。产物免费≠可再分发其代码。
 2. **React Bits（MIT + Commons Clause v1.0）**：**不是 MIT**——GitHub NOASSERTION 正确。授权句里 **sublicense 被刻意删掉**；嵌入产品自由商用 ✅；**把组件/工具/声音库本身（含移植版）售卖、再分发或做成托管服务 ❌**；工具导出产物可用但**不得作为素材包单独卖**（sound/texture/background/template pack）。另：其 Shape Magic/Texture Lab 的 shader 改编自 **Paper Shaders（Apache-2.0）与 Shaders.com（MIT）**，有逐文件清单——即便只借鉴其效果目录也要记得上游存在。package.json 无 license 字段（扫描器会瞎）；LICENSE.md 历史上反复改写，gate 判断钉 commit sha。
 3. **Mobbin**：截图专有、禁止再发布/训练。**已发生过的「抓取模型许可未审计」同类事故的最典型雷区**——仓库内文档、笔记、prompt、训练语料一律不得含 Mobbin 截图或其转述资产清单。
 4. **Particleify**：闭源引擎+导出 bundle。任何「导出 HTML 直接嵌 WebView」路径=未审计依赖，禁止。手法与算法公开，自研实现合法。
