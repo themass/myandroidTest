@@ -105,6 +105,53 @@ CameraX 帧 → 渲染层合成 → capturer 推流。但**当前产品未发布
   （纯 MediaPipe 关键点 + Canvas clip，自写实现，参考许可存疑仓库不复制代码）。
 - **M3（发送特效）**：VideoFrameCapturer PoC：本地合成画面 → 推送视频轨；验收项 = 端到端延迟、
   发热/耗电、低端机帧率、隐私文案与开关（本地预览 ≠ 发送）。需要产品决策后才启动。
+  - **M3-a 决策层已落地（2026-11-29，本仓库 `claude/cranky-hofstadter-4d2786`）**：
+    「带特效的画面要不要发给对方」不再靠 UI 现场判断，而是纯函数
+    `feature-companion/…/fx/SendEffectsPolicy.kt`，17 条 JVM 单测钉死（`SendEffectsPolicyTest`）。
+    签名：
+
+    ```kotlin
+    object SendEffectsPolicy {
+        const val MIN_API_FOR_SEND = 33
+        fun decide(input: SendEffectsInput): Decision        // 三态 + 永远非空的原因文案
+        fun participates(decision: Decision, assetId: String): Boolean
+    }
+    data class SendEffectsInput(
+        cameraOn: Boolean = false, consent: SendConsent = SendConsent.NotGiven,
+        apiLevel: Int = MIN_API_FOR_SEND, labEnabled: Boolean = true,
+        particles: Boolean = true, sendFeatureShipped: Boolean = false,
+    )
+    enum class SendEffectsMode { ALLOWED, LOCAL_ONLY, UNAVAILABLE }
+    enum class SendEffectsReason { CONSENT_NOT_GIVEN, CAMERA_OFF, API_TOO_LOW, NOT_SHIPPED }
+    class SendEffectsConsent { var current: SendConsent /* private set */; grant(grantId: Long); revoke() }
+    sealed interface SendConsent { data object NotGiven; data class Granted(grantId: Long) }
+    ```
+
+    语义（M3 接线时不许改动，只许消费）：
+    - 默认 `LOCAL_ONLY`——没表达过同意就是没同意，不从「他打开了相机」推断；
+    - 同意一次性（重复 `grant` 不刷新 `grantId`）、可撤销，`revoke()` 清空回 `NotGiven`，
+      重新发送必须再确认一次（撤销不是暂停）；
+    - **能力先于意愿**：相机未开 / API < 33 / release 未编入 → `UNAVAILABLE`，此时「同意」开关
+      也不许把界面点亮成可发送。三态各自带可展示的原因文案，**没有静默回退**
+      （与 `StageFxOptions`/`StickerAvailability` 同一口径）；
+    - Lab（`labEnabled`）只放开技术入口，**不**放开同意——这是隐私不变量，测试直接钉住；
+    - `sendFeatureShipped` 默认 `false`：推流未接线前，release 包里不许出现「已发送」的假承诺；
+    - `particles` 关闭**不**改变三态，只把 `FxCategory.AMBIENCE` 从发送内容里筛掉
+      （口径同 `FxRenderPolicy`：事件响应类是反馈，不是装饰）；白名单外 id 不参与、不抛异常；
+    - 决策层只吃布尔快照，不认识 Room/Track/CameraX/Compose（与 `FxRenderPolicy` 同纪律），
+      所以它能被 JVM 单测直接构造。同意状态的**落盘**（SharedPreferences）留给调用方做，
+      写法参照 `DhLabPreferences` 的 `StageChoice` 三态存法。
+    - `MIN_API_FOR_SEND = 33` 的取值理由是渲染侧不是 SDK 侧：LiveKit 2.29.0 的
+      `VideoFrameCapturer` 在 minSdk 28 就能跑，但合成主力 AGSL `RuntimeShader` 是 API 33+。
+      若 M3 只用 Lottie/GLES 合成，降这一处常量即可（只有这一个数字）。
+  - **仍未做**（M3 剩余部分，启动前需要产品拍板）：
+    1. `VideoFrameCapturer` 推流接线——`LiveKitCompanionTransport` 至今只有 `Track.Kind.AUDIO`
+       路径，没有任何视频轨/capturer；`SendEffectsPolicy` 尚无消费者，这是它唯一的缺口；
+    2. 端到端延迟、发热/耗电、低端机帧率取数（沿用本文件「性能预算」一节：30 fps = 33.3 ms/帧，
+       且推流前必须先有「有目标入镜」的真机帧率数据）；
+    3. 隐私文案终稿——本层的 `reasonText` 是**决策层自带的解释性文案**，用于「为什么不能发」，
+       不等于同意弹窗/告知文案（后者要产品与法务确认，且须说明录制对象是相机画面而非仅特效）；
+    4. 同意状态的持久化与 UI 开关（面板/通话页）；本层不动 UI、不加依赖。
 - **M4（可选）**：若产品确认要美颜 → GPUPixel PoC（许可确认后）；若要立体贴附 → Filament 评估。
 
 ## 性能预算（沿用许可审查结论）
