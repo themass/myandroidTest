@@ -177,6 +177,14 @@ fun CameraFxScreen(onNavigateBack: () -> Unit = {}) {
                         modifier = Modifier.padding(start = 6.dp),
                     )
                     FilterChip(
+                        selected = policy.drawFingerFrame,
+                        onClick = { persist(policy.copy(drawFingerFrame = !policy.drawFingerFrame)) },
+                        label = {
+                            Text(if (policy.drawFingerFrame) "手指框·开" else "手指框·关")
+                        },
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                    FilterChip(
                         selected = policy.drawStickers,
                         onClick = {
                             // 轮转整张贴纸白名单（顺序 = StickerAssetIds.all）：

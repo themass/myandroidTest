@@ -359,6 +359,17 @@ fun CameraFxGrantedContent(
             }
         }
 
+        // 手指框独立一层：不与线框捆绑（线框常开，手指框是实验叠加，默认关）。
+        if (fx != null && overlayPolicy.drawFingerFrame) {
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(1f),
+            ) {
+                drawFingerFrameOverlay(fx)
+            }
+        }
+
         if (drawStickers && frame != null && layoutW > 0 && layoutH > 0) {
             val frameForSticker = frame!!
             val map = CanvasMap(
@@ -546,6 +557,28 @@ fun CameraFxStickerPip(
         stickerRenderer = stickerRenderer,
         framePreview = true,
     )
+}
+
+internal fun DrawScope.drawFingerFrameOverlay(fx: FrameFx) {
+    // 几何全部交给 fingerFrame（宽单位、凸包顺序、退化回 null）——这里只做
+    // 归一化 → 画布像素的映射和绘制，与线框用同一个 CanvasMap 语义，
+    // 否则「框」和橙色手线会在屏幕上错位，查起来极贵。
+    val frame = fingerFrame(fx.hands, fx.imgW, fx.imgH) ?: return
+    val map = CanvasMap(
+        canvasW = size.width,
+        canvasH = size.height,
+        imgW = fx.imgW,
+        imgH = fx.imgH,
+        fill = true,
+        mirrorX = true,
+    )
+    val path = Path()
+    frame.corners.forEachIndexed { i, c ->
+        val o = map.map(c)
+        if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
+    }
+    path.close()
+    drawPath(path, color = Color(0xFF7CFFB2), style = Stroke(width = 4f))
 }
 
 internal fun DrawScope.drawFxWireframe(fx: FrameFx) {

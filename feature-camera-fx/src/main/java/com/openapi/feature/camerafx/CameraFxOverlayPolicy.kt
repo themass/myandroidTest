@@ -17,6 +17,11 @@ data class CameraFxOverlayPolicy(
     /** `assets/fx/<id>.json`，须在 [StickerAssetIds.ALLOWED] 内。 */
     val stickerAssetId: String = StickerAssetIds.PAT_HEAD,
     val showDebugHud: Boolean = true,
+    /**
+     * 手指框（双手拇指+食指尖围出的四边形）。默认**关**：它是 lab 里的实验叠加，
+     * 不开到通话小窗，也不与线框捆绑（线框开着的用户不该莫名多出一个框）。
+     */
+    val drawFingerFrame: Boolean = false,
 ) {
     init {
         require(stickerAssetId in StickerAssetIds.ALLOWED) {

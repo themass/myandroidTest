@@ -17,6 +17,7 @@ class CameraFxLabPreferences(context: Context) {
                 drawStickers = prefs.getBoolean(KEY_STICKERS, true),
                 stickerAssetId = safeAsset,
                 showDebugHud = prefs.getBoolean(KEY_HUD, true),
+                drawFingerFrame = prefs.getBoolean(KEY_FINGER_FRAME, false),
             )
         }
         set(value) {
@@ -25,6 +26,7 @@ class CameraFxLabPreferences(context: Context) {
                 .putBoolean(KEY_STICKERS, value.drawStickers)
                 .putString(KEY_ASSET, value.stickerAssetId)
                 .putBoolean(KEY_HUD, value.showDebugHud)
+                .putBoolean(KEY_FINGER_FRAME, value.drawFingerFrame)
                 .apply()
         }
 
@@ -34,5 +36,6 @@ class CameraFxLabPreferences(context: Context) {
         private const val KEY_STICKERS = "stickers"
         private const val KEY_ASSET = "sticker_asset"
         private const val KEY_HUD = "hud"
+        private const val KEY_FINGER_FRAME = "finger_frame"
     }
 }
