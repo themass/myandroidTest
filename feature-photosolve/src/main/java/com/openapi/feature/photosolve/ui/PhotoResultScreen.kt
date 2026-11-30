@@ -54,9 +54,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.openapi.common.ui.theme.AppColors
 import com.openapi.feature.photosolve.R
+import com.openapi.feature.photosolve.SolveTypography
 import com.openapi.feature.photosolve.markdown.MathText
 import com.openapi.feature.photosolve.presentation.PhotoSolveResult
 
@@ -172,7 +172,9 @@ fun PhotoResultScreen(
  *
  * **结果页和历史详情页共用这一份**（历史上两处各写各的，结果页把字号从 20/16/20sp 收到
  * 17/15/18sp，详情页没跟着改，用户从历史进去看到的还是旧的大字号）。
- * 字号只在下面这一处定义：题目 17sp、步骤 15sp、思考 14sp、答案 18sp。
+ * A42-#1：字号**值**不再写在这里——四档全部取自 [SolveTypography]（question/step/
+ * thinking/answer），这里是唯一的引用点；守卫 `PhotosolveTypographyGuardTest` 钉住
+ * 「页面级不得出现字面量 sp」。
  */
 @Composable
 fun SolveResultSections(result: PhotoSolveResult, modifier: Modifier = Modifier) {
@@ -181,7 +183,7 @@ fun SolveResultSections(result: PhotoSolveResult, modifier: Modifier = Modifier)
         MathText(
             markdown = result.recognizedQuestion,
             color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 17.sp,
+            fontSize = SolveTypography.question,
         )
 
         if (result.thinking.isNotBlank()) {
@@ -210,7 +212,7 @@ fun SolveResultSections(result: PhotoSolveResult, modifier: Modifier = Modifier)
                     MathText(
                         markdown = step,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 15.sp,
+                        fontSize = SolveTypography.step,
                     )
                 }
             }
@@ -232,7 +234,7 @@ fun SolveResultSections(result: PhotoSolveResult, modifier: Modifier = Modifier)
                     MathText(
                         markdown = result.finalAnswer,
                         color = AppColors.Success,
-                        fontSize = 18.sp,
+                        fontSize = SolveTypography.answer,
                     )
                 }
             }
@@ -297,11 +299,11 @@ fun ThinkingSection(
         }
         AnimatedVisibility(visible = expanded) {
             Column(Modifier.padding(top = 8.dp)) {
-                // 与正式步骤区分：小一号（14sp）+ secondary 色，样稿里的 supporting 档
+                // 与正式步骤区分：退到 thinking 档 + secondary 色，样稿里的 supporting 档
                 MathText(
                     markdown = thinking,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
+                    fontSize = SolveTypography.thinking,
                 )
             }
         }
@@ -341,73 +343,18 @@ fun ResultPlaceholder(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * 历史详情底部的一排操作。
- *
- * 排版：收藏用纯图标（切换态靠实心/空心星标，不占文字宽度），剩下三项是文字按钮，
- * 每个都 `maxLines = 1 + softWrap = false`，「再拍一题」吃掉剩余宽度。
- *
- * 之前是四个等宽 OutlinedButton 塞一行：4 字标签（取消收藏）在 360dp 宽屏上
- * 每个按钮的文字区只剩 ~40dp，标签必然折成两行，整排按钮高低不齐。
- */
+/** 历史详情底部只保留主操作；管理动作统一收在顶栏「⋯」菜单。 */
 @Composable
 fun HistoryDetailActions(
-    favorite: Boolean,
-    onFavorite: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
     onRetake: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Button(
+        onClick = onRetake,
         modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(
-            onClick = onFavorite,
-            contentPadding = PaddingValues(horizontal = 10.dp),
-        ) {
-            Icon(
-                if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                contentDescription = stringResource(
-                    if (favorite) R.string.history_unfavorite else R.string.history_favorite,
-                ),
-                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        OutlinedButton(
-            onClick = onRename,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-        ) {
-            Text(
-                stringResource(R.string.ui_rename),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        OutlinedButton(
-            onClick = onDelete,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-        ) {
-            Text(
-                stringResource(R.string.ui_delete),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        Button(onClick = onRetake, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Filled.CameraAlt, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                stringResource(R.string.history_retake),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        Icon(Icons.Filled.CameraAlt, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.history_retake), maxLines = 1, softWrap = false)
     }
 }
