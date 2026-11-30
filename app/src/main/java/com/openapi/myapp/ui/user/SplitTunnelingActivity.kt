@@ -60,6 +60,7 @@ class SplitTunnelingActivity : AppCompatActivity() {
     private var apps by mutableStateOf<List<SplitTunnelingPreferences.AppEntry>>(emptyList())
     private var loading by mutableStateOf(true)
     private var query by mutableStateOf("")
+    private var onlySelected by mutableStateOf(false)
     private val icons = mutableStateMapOf<String, ImageBitmap>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,8 +78,10 @@ class SplitTunnelingActivity : AppCompatActivity() {
                 icons = icons,
                 loading = loading,
                 query = query,
+                onlySelected = onlySelected,
                 onMode = { mode = it; save() },
                 onQuery = { query = it },
+                onOnlySelected = { onlySelected = it },
                 onToggle = ::toggle,
             )
         }
@@ -143,8 +146,10 @@ private fun SplitTunnelingScreen(
     icons: Map<String, ImageBitmap>,
     loading: Boolean,
     query: String,
+    onlySelected: Boolean,
     onMode: (SplitTunnelingPolicy.Mode) -> Unit,
     onQuery: (String) -> Unit,
+    onOnlySelected: (Boolean) -> Unit,
     onToggle: (String) -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(background = Bg, surface = Card, primary = Accent)) {
@@ -193,6 +198,20 @@ private fun SplitTunnelingScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
+            // 已选应用很快淹没在几百个应用里，给一个一键只看已选的开关
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = onlySelected,
+                    onClick = { onOnlySelected(!onlySelected) },
+                    label = { Text(stringResource(R.string.split_tunnel_only_selected)) },
+                    trailingIcon = {
+                        if (selected.isNotEmpty()) {
+                            Text(text = selected.size.toString(), color = TextSub, fontSize = 12.sp)
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.split_tunnel_hint),
                 color = TextSub,
@@ -204,12 +223,28 @@ private fun SplitTunnelingScreen(
                 Text(stringResource(R.string.split_tunnel_loading), color = TextSub)
             } else {
                 val keyword = query.trim()
-                val shown = apps.filter {
+                val matched = apps.filter {
                     keyword.isEmpty() ||
                         it.label.contains(keyword, ignoreCase = true) ||
                         it.packageName.contains(keyword, ignoreCase = true)
                 }
+                // "只看已选"直接筛掉未选的；否则也把已选的排到最前面，省得翻
+                val shown = if (onlySelected) {
+                    matched.filter { it.packageName in selected }
+                } else {
+                    matched.sortedByDescending { it.packageName in selected }
+                }
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    if (shown.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (onlySelected) stringResource(R.string.split_tunnel_no_selected)
+                                else stringResource(R.string.split_tunnel_empty_hint),
+                                color = TextSub,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
                     items(shown, key = { it.packageName }) { app ->
                         AppRow(app, icons[app.packageName], app.packageName in selected) {
                             onToggle(app.packageName)
