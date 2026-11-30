@@ -67,13 +67,21 @@ fun LottieFxLayer(
         // 6a 粒子通道的条目没有 json（由 ParticleFxLayer 画）——不预热它们，
         // 否则日志里永远挂着一条注定失败的 "prewarm failed"。
         FxAssets.all.filter { !it.particleChannel }.forEach { spec ->
-            val composition = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     LottieCompositionFactory
                         .fromAssetSync(context, FxAssets.assetPath(spec.assetId))
-                }.getOrNull()?.value
+                }
             }
-            if (composition == null) Log.i(TAG, "prewarm failed: ${spec.assetId}")
+            val composition = result.getOrNull()?.value
+            if (composition == null) {
+                // **别只打 "prewarm failed"**：2026-11-30 真机 fx_sakura/fx_sunlight 就是这么
+                // 悄悄挂了一整个验收轮——日志没有原因，本地 Gson 校验又是绿的，只能靠装机走查抓。
+                // 现在把 parser 的异常打出来（JVM 侧同一份原因钉在 FxLottieParsableTest）。
+                val cause = result.exceptionOrNull() ?: result.getOrNull()?.exception
+                Log.w(TAG, "prewarm failed: ${spec.assetId} cause=" +
+                    "${cause?.javaClass?.simpleName}: ${cause?.message}")
+            }
             preloaded[spec.assetId] = composition
         }
     }

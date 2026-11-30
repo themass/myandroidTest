@@ -876,8 +876,11 @@ def fx_sunlight():
     layers = [
         shape_layer(
             "disc",
-            [group([ellipse_items(240, 240, (1.0, 0.88, 0.55), 34)]),
-             group([ellipse_items(150, 150, (1.0, 0.95, 0.72), 46)])],
+            # ellipse_items 自己返回 item 列表 → 直接喂 group，不要再套一层 []：
+            # 套了会让 it[0] 变成数组，Lottie parser 拒（真机 2026-11-30：
+            # Expected BEGIN_OBJECT but was BEGIN_ARRAY at $.layers[0].shapes[0].it[0]）。
+            [group(ellipse_items(240, 240, (1.0, 0.88, 0.55), 34)),
+             group(ellipse_items(150, 150, (1.0, 0.95, 0.72), 46))],
             transform(
                 p=static([880, 190], 2),
                 o=anim([0, 26, dur - 26, dur], [0, 100, 100, 0]),
@@ -1144,7 +1147,12 @@ PETAL_PINKS = [
 
 
 def sakura_petal(scale, color):
-    """花瓣 = 压扁椭圆（只用 fl，不引位图），组内缩放控大小。"""
+    """花瓣 = 压扁椭圆（只用 fl，不引位图），组内缩放控大小。
+
+    返回**单个 group 对象**；调用方必须放进数组再交给 shape_layer——
+    Lottie 的 `shapes` 是 group 数组，直接给 group 对象会被 parser 拒
+    （真机缺陷 2026-11-30：Expected BEGIN_ARRAY but was BEGIN_OBJECT at $.layers[0].shapes）。
+    """
     return group([
         {"ty": "el", "p": static([0, 0], 2), "s": static([46 * scale, 74 * scale], 2)},
         fill(color, 88),
@@ -1159,7 +1167,7 @@ def fx_sakura():
         mid = delay + dur // 2
         color = PETAL_PINKS[ind % len(PETAL_PINKS)]
         layers.append(shape_layer(
-            "sakura-%d" % ind, sakura_petal(scale, color),
+            "sakura-%d" % ind, [sakura_petal(scale, color)],
             transform(
                 p=anim([delay, delay + dur // 4, mid, delay + 3 * dur // 4, end],
                        [[x, -140], [x + sway, 380], [x - sway, 920],

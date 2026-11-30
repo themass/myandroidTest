@@ -104,6 +104,20 @@ object StageFxOptions {
     private fun gestureIdFor(assetId: String): String? = StageEffectMapper.primaryGesture(assetId)
 
     /**
+     * dh-lab「特效测试」面板的显示顺序：**6a 通道条目排最前**。
+     *
+     * 真机教训（2026-11-30 装机走查）：那个面板嵌在通话页一角、带内部滚动上限，V2279A 上
+     * 从「摸头爱心」滚到「指尖闪光」就到底了——通道条目按注册顺序排在最后，
+     * 「蝴蝶绕身」多轮 swipe 都点不到，**粒子通道的 b 段取数被卡在触发这一步**。
+     * 顺序挪到最前是可达性问题，不是语义问题：正式面板本来就不列通道条目（转正门），
+     * 所以这条只影响调试面。做成纯函数是为了钉测试——可达性不能靠「我看着顺眼」。
+     */
+    fun debugPanelOrder(options: List<FxOption>): List<FxOption> {
+        val (channel, lottie) = options.partition { FxAssets.lookup(it.assetId)?.particleChannel == true }
+        return channel + lottie
+    }
+
+    /**
      * 相机贴纸白名单镜像（唯一事实源在 `feature-camera-fx` 的 `StickerAssetIds.ALLOWED`；
      * 见 [StickerPanelMirrorTest]）。只列真正的贴纸：舞台特效词（光弧/流光）**不**进这一列——
      * 用户 2026-11-28「贴纸只是挪用其中 3 个」的纠正。

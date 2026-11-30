@@ -45,6 +45,7 @@ import com.openapi.core.config.CommonConstants
 import com.openapi.common.util.android.PreferenceUtils
 import com.openapi.feature.companion.R
 import com.openapi.feature.companion.fx.FxRowAction
+import com.openapi.feature.companion.fx.StageGestureDebugTrigger
 import com.openapi.feature.companion.fx.fxRowAction
 import com.openapi.core.config.Constants
 import com.openapi.ks.myapp.avatar.AvatarCommand
@@ -190,6 +191,19 @@ fun CompanionRoute(
         onCallActiveChanged(inCall)
         // 离开陪伴页（切标签）时组合退出，兜底复位，别让宿主以为通话还挂着。
         onDispose { onCallActiveChanged(false) }
+    }
+
+    // adb 可触发的舞台手势（**仅 debuggable 包**）：perf 取数要独占窗口里稳定、可复现的触发，
+    // 手点 Lab 面板既不可靠、V2279A 上还滚不到那一行（2026-11-30 装机走查）。
+    // 走的是同一条 emitStageGesture → Gesture 词表，不另起总线；离页即注销，
+    // 不留跨页面的隐藏触发器（否则下一次取数会读到上一次的尾巴）。
+    DisposableEffect(Unit) {
+        val off = if (StageGestureDebugTrigger.isAvailable(context)) {
+            StageGestureDebugTrigger.register(context) { gesture -> chatViewModel.emitStageGesture(gesture) }
+        } else {
+            null
+        }
+        onDispose { off?.invoke() }
     }
 
     // 进通话先要有录音权限：没有就申请；用户拒绝也照样进，只是以静音形态进（她能说，你只能看/打字）。

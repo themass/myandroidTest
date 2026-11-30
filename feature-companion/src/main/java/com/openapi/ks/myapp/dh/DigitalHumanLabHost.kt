@@ -629,13 +629,17 @@ fun DigitalHumanLabHost(
                             }
                         }
                         StageFxOptions
-                            .options(
-                                FxTarget.HER,
-                                particles = particles,
-                                reducedMotion = reducedMotion,
-                                // 6a 通道条目只在通道门开时出现在调试面板（与舞台挂载同一个门）。
-                                particleEnabled = particleChannelOn,
+                            .debugPanelOrder(
+                                StageFxOptions.options(
+                                    FxTarget.HER,
+                                    particles = particles,
+                                    reducedMotion = reducedMotion,
+                                    // 6a 通道条目只在通道门开时出现在调试面板（与舞台挂载同一个门）。
+                                    particleEnabled = particleChannelOn,
+                                ),
                             )
+                            // 通道条目排最前：V2279A 上这个面板滚到底只有 20 来行，
+                            // 「蝴蝶绕身」按注册顺序排在最后就点不到（b 段取数被卡在那儿）。
                             .forEach { option ->
                                 Text(
                                     text = option.label +
