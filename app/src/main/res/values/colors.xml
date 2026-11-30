@@ -13,6 +13,10 @@
     for more details.
 -->
 <resources>
+    <!-- Sites 空状态：与 Compose 页面同一主色 -->
+    <color name="site_accent">#FF6D4AFF</color>
+    <color name="site_empty_icon">#33FFFFFF</color>
+    <color name="site_empty_text">#FF8A8A99</color>
     <!-- Material Design-->
     <color name="style_color_primary">#75b4de</color>
     <color name="style_color_primary_dark">#6da7ce</color>

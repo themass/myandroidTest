@@ -3,15 +3,16 @@ package com.openapi.ks.ui.maintab.body;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Bundle;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageButton;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
@@ -31,8 +32,10 @@ import com.openapi.myapp.data.config.UserLoginEvent;
 import com.openapi.myapp.ui.fragment.RecommendFragment;
 import com.openapi.myapp.ui.inte.OnBackKeyDownListener;
 import com.openapi.myapp.ui.user.AddCustomeInfoActivity;
+import com.openapi.myapp.ui.user.LoginActivity;
 import com.openapi.ks.free1.R;
 import com.openapi.ks.ui.main.MainFragmentViewPage;
+import com.openapi.ks.ui.maintab.TabCustomeFragment;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
@@ -43,7 +46,10 @@ import org.greenrobot.eventbus.ThreadMode;
  */
 public class RecommendCustomeFragment extends RecommendFragment implements OnBackKeyDownListener{
     private static final String INDEX_TAG = "Recommend_custome_tag";
-    ImageButton llAdd;
+    private View emptyBlock;
+    private TextView emptyTitle;
+    private TextView emptyDesc;
+    private TextView actionBtn;
 
     @Override
     public String getNetTag() {
@@ -89,14 +95,45 @@ public class RecommendCustomeFragment extends RecommendFragment implements OnBac
 
     private void dataForView() {
         if (!CollectionUtils.isEmpty(infoListVo.voList)) {
-            if (llAdd != null)
-                llAdd.setVisibility(View.GONE);
-            for(RecommendVo vo:infoListVo.voList){
-                vo.rate=0;
+            showEmpty(false);
+            for (RecommendVo vo : infoListVo.voList) {
+                vo.rate = 0;
             }
         } else {
-            if (llAdd != null)
-                llAdd.setVisibility(View.VISIBLE);
+            showEmpty(true);
+        }
+    }
+
+    /**
+     * 空状态。以前这里是一张 110dp 的灰色方块图，看不出是"点我添加"还是"页面坏了"；
+     * 而未登录时列表必然为空，页面却完全不提登录，用户只看到一片黑。
+     * 现在按登录状态说明现状和下一步，右下角那个重复的添加 FAB 在空页里隐藏。
+     */
+    private void showEmpty(boolean show) {
+        if (emptyBlock != null) {
+            emptyBlock.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        setFabVisible(!show);
+        if (!show) {
+            return;
+        }
+        boolean signedIn = UserLoginUtil.getUserCache() != null;
+        if (emptyTitle != null) {
+            emptyTitle.setText(signedIn ? R.string.site_empty_title : R.string.site_empty_login_title);
+        }
+        if (emptyDesc != null) {
+            emptyDesc.setText(signedIn ? R.string.site_empty_desc : R.string.site_empty_login_desc);
+        }
+        if (actionBtn != null) {
+            actionBtn.setText(signedIn ? R.string.site_empty_add : R.string.site_empty_login);
+        }
+    }
+
+    /** 通知宿主 tab：空页里隐藏右下角的添加按钮，避免和空状态里的按钮重复。 */
+    private void setFabVisible(boolean visible) {
+        Fragment parent = getParentFragment();
+        if (parent instanceof TabCustomeFragment) {
+            ((TabCustomeFragment) parent).setAddFabVisible(visible);
         }
     }
 
@@ -122,8 +159,19 @@ public class RecommendCustomeFragment extends RecommendFragment implements OnBac
     @Override
     public void setupViews(View view, Bundle savedInstanceState) {
         super.setupViews(view,savedInstanceState);
-        llAdd = view.findViewById(R.id.lb_add);
-        llAdd.setOnClickListener(v -> onAdd());
+        emptyBlock = view.findViewById(R.id.site_empty);
+        emptyTitle = view.findViewById(R.id.tv_site_empty_title);
+        emptyDesc = view.findViewById(R.id.tv_site_empty_desc);
+        actionBtn = view.findViewById(R.id.btn_site_action);
+        actionBtn.setOnClickListener(v -> {
+            if (UserLoginUtil.getUserCache() == null) {
+                startActivity(new Intent(getActivity(), LoginActivity.class));
+            } else {
+                onAdd();
+            }
+        });
+        // 首帧就得决定空状态：未登录时根本不发请求，onDataLoaded 不会来
+        showEmpty(CollectionUtils.isEmpty(infoListVo.voList));
         EventBusUtil.getEventBus().register(this);
         ((MainFragmentViewPage) getActivity()).addListener(this);
     }

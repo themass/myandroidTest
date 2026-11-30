@@ -8,11 +8,51 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
-    <ImageButton
-        android:id="@+id/lb_add"
-        android:layout_width="110dp"
-        android:layout_height="110dp"
+    <!-- 空状态：以前只有一个 110dp 的灰色方块图，看不出是"添加"还是"坏了"。
+         现在说明这个页面是什么、下一步做什么；未登录时说清楚要登录才能同步。 -->
+    <LinearLayout
+        android:id="@+id/site_empty"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_centerInParent="true"
-        android:scaleType="fitXY"
-        android:src="@drawable/add_option" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingLeft="36dp"
+        android:paddingRight="36dp">
+
+        <ImageView
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_site_empty" />
+
+        <TextView
+            android:id="@+id/tv_site_empty_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textColor="@color/text_bg_white"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/tv_site_empty_desc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:textColor="@color/site_empty_text"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btn_site_action"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_site_action"
+            android:minWidth="132dp"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp"
+            android:textColor="@color/base_white"
+            android:textSize="14sp" />
+    </LinearLayout>
 </RelativeLayout>

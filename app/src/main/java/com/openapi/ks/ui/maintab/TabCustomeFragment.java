@@ -41,4 +41,14 @@ public class TabCustomeFragment extends TabBaseAdsFragment {
         AddCustomeInfoActivity.startActivity(getActivity(), null);
     }
 
+    /**
+     * 空页里由空状态自己给"添加/登录"按钮，右下角那个 FAB 是同一个动作，
+     * 两个加号并排会让人以为是两个不同功能。列表非空时才显示 FAB。
+     */
+    public void setAddFabVisible(boolean visible) {
+        if (fabUp != null) {
+            fabUp.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+    }
+
 }
