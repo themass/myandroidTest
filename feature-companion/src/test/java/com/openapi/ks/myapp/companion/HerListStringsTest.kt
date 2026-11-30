@@ -38,7 +38,12 @@ class HerListStringsTest {
 
     @Test
     fun `every status key has a label mapping`() {
-        val statuses = setOf(HerStatusKeys.LOCAL, HerStatusKeys.TRIAL_READY, HerStatusKeys.TRIAL_NOT_INSTALLED)
+        val statuses = setOf(
+            HerStatusKeys.LOCAL,
+            HerStatusKeys.TRIAL_READY,
+            HerStatusKeys.TRIAL_NOT_INSTALLED,
+            HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS,
+        )
         statuses.forEach { key ->
             assertTrue("$key 没有资源映射（HerCardLabels.status）", HerCardLabels.status(key) != null)
         }

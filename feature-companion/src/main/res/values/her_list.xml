@@ -12,6 +12,7 @@
     <string name="her_status_local">On this device</string>
     <string name="her_status_trial">Trial</string>
     <string name="her_status_trial_ready">Trial · ready</string>
+    <string name="her_status_trial_needs_engine_assets">Trial · needs engine assets</string>
 
     <string name="her_local_hint">Tap to have her use this look; you can switch back any time.</string>
     <string name="her_trial_hint">Tap to install this test model on this device, then she uses it.</string>

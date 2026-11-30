@@ -92,6 +92,12 @@ class HerListViewModel(
      */
     private val vrmReady: () -> List<String> = { emptyList() },
     /**
+     * VRM 引擎素材包现在在不在设备上（模型文件 + 完成标记）。注入
+     * `TrialVrmModels.slotUsable(context)`。素材被清理或未下载时，靠素材包的那张 VRM 卡
+     * 要说「要先有引擎素材」而不是「点一下就能换」——否则走查看到的就是点了没画面的死卡。
+     */
+    private val vrmSlotUsable: () -> Boolean = { false },
+    /**
      * 把一个试验模型装进引擎缓存（live2d：debug 资产 → `cacheRoot(LIVE2D)/<id>/`；
      * VRM：debug 资产 → 槽位文件）。注入而不是让 VM 碰文件系统；
      * null = 不具备安装能力（卡点了不兑现）。
@@ -121,13 +127,21 @@ class HerListViewModel(
             presentSnapshot = present.toSet()
             val vrmReadyIds = runCatching(vrmReady).getOrDefault(emptyList()).toSet()
             vrmReadySnapshot = vrmReadyIds
+            vrmUsable = runCatching(vrmSlotUsable).getOrDefault(false)
             _state.update {
                 it.copy(
                     roleName = name,
                     items = hersForRole(hers, roleId),
                     localCards = localHerCards(present),
                     // 试验档与注册表那条链完全无关：服务端返回什么都不改变这里列谁。
-                    trialCards = if (trialAvailable) trialHerCards((present + vrmReadyIds).toSet()) else emptyList(),
+                    trialCards = if (trialAvailable) {
+                        trialHerCards(
+                            ready = (present + vrmReadyIds).toSet(),
+                            needsEngineAssets = needsEngineAssetsSnapshot(),
+                        )
+                    } else {
+                        emptyList()
+                    },
                     currentLocalModel = prefs.live2dModel,
                     vrmSlotModel = vrmReadyIds.firstOrNull(),
                     choice = prefs.callStageChoice,
@@ -182,19 +196,34 @@ class HerListViewModel(
             onResult(true)
             return
         }
+        // 靠引擎素材包的那张（APK 里没有它的字节）而素材包现在不在设备上：不硬撞安装，
+        // 直接把原因写出来（走查口径：诚实不可用，不是白屏死卡）。偏好一个字节都不动。
+        if (card.statusKey == HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS) {
+            _state.update { it.copy(trialFailure = com.openapi.ks.myapp.dh.TrialVrmModels.ENGINE_ASSETS_MISSING) }
+            onResult(false)
+            return
+        }
         val installer = trialInstaller ?: run { onResult(false); return }
         _state.update { it.copy(trialInstalling = card.modelDir, trialFailure = "") }
         viewModelScope.launch {
             val result = runCatching { installer(card.modelDir) }.getOrElse { Result.failure(it) }
             if (result.isSuccess) {
-                if (isVrm) vrmReadySnapshot = setOf(card.modelDir) else presentSnapshot += card.modelDir
+                if (isVrm) {
+                    vrmReadySnapshot = setOf(card.modelDir)
+                    vrmUsable = true
+                } else {
+                    presentSnapshot += card.modelDir
+                }
                 applyTrialChoice(card)
             }
             _state.update { st ->
                 st.copy(
                     trialInstalling = null,
                     trialCards = if (result.isSuccess) {
-                        trialHerCards(presentSnapshot + vrmReadySnapshot)
+                        trialHerCards(
+                            ready = presentSnapshot + vrmReadySnapshot,
+                            needsEngineAssets = needsEngineAssetsSnapshot(),
+                        )
                     } else {
                         st.trialCards
                     },
@@ -205,6 +234,17 @@ class HerListViewModel(
             onResult(result.isSuccess)
         }
     }
+
+    /**
+     * 哪些试验卡靠**引擎素材包**、而素材包现在不在设备上。素材被清理/未下载时，
+     * 这些卡不是「点一下就能装」——APK 里根本没有它们的字节，硬点只会失败。
+     */
+    private fun needsEngineAssetsSnapshot(): Set<String> =
+        if (vrmUsable) emptySet()
+        else com.openapi.ks.myapp.dh.TrialModels.ALL
+            .filter { it.renderer == DhEngineId.VRM && it.assetPath == null }
+            .map { it.id }
+            .toSet()
 
     /**
      * 试验卡落地的偏好：Live2D 写 `Engine(LIVE2D)` + `live2dModel`，VRM 只写 `Engine(VRM)`
@@ -231,6 +271,9 @@ class HerListViewModel(
 
     /** 最近一次扫到的 VRM 槽位模型 id（同上，VRM 只有一个槽）。 */
     private var vrmReadySnapshot: Set<String> = emptySet()
+
+    /** 最近一次扫到的「VRM 引擎素材包在不在设备上」。 */
+    private var vrmUsable: Boolean = false
 
     /** 回到「跟随服务端默认」：三态清回 [StageChoice.Unset]（键删掉），服务端重新有权决定。 */
     fun followServerDefault() {

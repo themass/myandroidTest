@@ -347,6 +347,9 @@ fun CompanionRoute(
                                 trialAvailable = context.applicationInfo.flags and
                                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
                                 vrmReady = { com.openapi.ks.myapp.dh.TrialVrmModels.readyIds(context) },
+                                // 素材包在不在设备上（清理/未下载）→ 靠素材包的那张 VRM 卡说
+                                // 「缺引擎素材」，而不是「点一下就能换」（走查抓的死卡）。
+                                vrmSlotUsable = { com.openapi.ks.myapp.dh.TrialVrmModels.slotUsable(context) },
                                 trialInstaller = { id ->
                                     withContext(Dispatchers.IO) {
                                         val entry = com.openapi.ks.myapp.dh.TrialModels.entry(id)
