@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.openapi.ks.myapp.companion.CallColors
 import com.openapi.feature.companion.fx.LottieFxLayer
 import com.openapi.feature.companion.fx.FxTarget
 import com.openapi.feature.companion.fx.FxStageTransform
@@ -614,7 +616,10 @@ fun DigitalHumanLabHost(
                     fontSize = 13.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(percent = 50))
-                        .background(Color.White.copy(alpha = 0.18f))
+                        // 设计稿 §1.3：lab 片族与通话页浮片同底（Chip），不再用 18% 白——
+                        // 白玻璃压在人物画上就是「黑白漂移」现场；状态差异走描边+文字 alpha。
+                        .background(CallColors.Chip)
+                        .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
                         .clickable { fxPanelOpen = !fxPanelOpen }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
@@ -656,10 +661,19 @@ fun DigitalHumanLabHost(
                                         fontSize = 12.sp,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(percent = 50))
+                                            // 选中档 = ChipOn 点亮（与 header 状态芯片同语言），
+                                            // 不再用底 alpha 0.42/0.14 区分（设计稿 §1.3）。
                                             .background(
-                                                Color.White.copy(
-                                                    alpha = if (particleScale == points) 0.42f else 0.14f,
-                                                ),
+                                                if (particleScale == points) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (particleScale == points) {
+                                                    CallColors.Violet.copy(alpha = 0.6f)
+                                                } else {
+                                                    CallColors.ChipBorder
+                                                },
+                                                RoundedCornerShape(percent = 50),
                                             )
                                             .clickable {
                                                 StageParticleChannel.setPointOverrideForTesting(context, points)
@@ -702,7 +716,13 @@ fun DigitalHumanLabHost(
                                     modifier = Modifier
                                         .padding(top = 6.dp)
                                         .clip(RoundedCornerShape(percent = 50))
-                                        .background(Color.White.copy(alpha = if (option.enabled) 0.18f else 0.07f))
+                                        // 禁用态差异 = 描边+文字 alpha（§1.3），底恒为 Chip。
+                                        .background(CallColors.Chip)
+                                        .border(
+                                            1.dp,
+                                            if (option.enabled) CallColors.ChipBorder else CallColors.ChipBorder.copy(alpha = 0.35f),
+                                            RoundedCornerShape(percent = 50),
+                                        )
                                         .clickable(enabled = option.enabled) {
                                             option.gestureId?.let { onLabFxTest.invoke(it) }
                                         }
@@ -738,14 +758,18 @@ fun DigitalHumanLabHost(
                                         modifier = Modifier
                                             .padding(top = 6.dp)
                                             .clip(RoundedCornerShape(percent = 50))
+                                            // 选中=ChipOn 点亮、禁用=描边+文字 alpha（§1.3），底恒 Chip。
                                             .background(
-                                                Color.White.copy(
-                                                    alpha = when {
-                                                        chosen -> 0.32f
-                                                        option.enabled -> 0.18f
-                                                        else -> 0.07f
-                                                    },
-                                                ),
+                                                if (chosen) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                when {
+                                                    chosen -> CallColors.Violet.copy(alpha = 0.6f)
+                                                    option.enabled -> CallColors.ChipBorder
+                                                    else -> CallColors.ChipBorder.copy(alpha = 0.35f)
+                                                },
+                                                RoundedCornerShape(percent = 50),
                                             )
                                             .clickable(enabled = option.enabled) { pick.invoke(option.assetId) }
                                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -783,7 +807,9 @@ fun DigitalHumanLabHost(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 150.dp)
                     .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White.copy(alpha = 0.18f))
+                    // 复位胶囊最常坐在人物胸口/下摆上——18% 白就是黑白漂移的另一现场（§1.3）。
+                    .background(CallColors.Chip)
+                    .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
                     .clickable { stage.reset() }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )

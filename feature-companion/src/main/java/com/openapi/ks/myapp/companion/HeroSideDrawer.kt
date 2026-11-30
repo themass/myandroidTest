@@ -174,9 +174,11 @@ internal fun HeroSideDrawer(
 
 // 换装 + 换形象行从收纳盒进，面板可纵向滚；把手高度仍固定。
 private val IntrinsicHeightDp = 248.dp
-private val HANDLE_BG = Color(0x990B1122)
-private val PANEL_BG = Color(0xCC0B1122)
-private val PANEL_BORDER = Color(0x33FFFFFF)
+// 把手与面板升到底排浮片同一枚 Chip 实底（设计稿 §1.3）：把手最常压在人物手臂上，
+// 旧 0x99/0xCC 半透明深夜蓝就是「黑白漂移」的另一现场。
+private val HANDLE_BG = CallColors.Chip
+private val PANEL_BG = CallColors.Chip
+private val PANEL_BORDER = CallColors.ChipBorder
 private val ROW_ACTIVE_BG = Color(0x338B7CF6)
 private val TEXT_PRIMARY = Color(0xFFF3F5FF)
 private val TEXT_SECONDARY = Color(0xFFA3ADCB)

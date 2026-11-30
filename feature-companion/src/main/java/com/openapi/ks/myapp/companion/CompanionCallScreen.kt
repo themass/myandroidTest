@@ -114,6 +114,7 @@ import com.openapi.common.ui.theme.AppTypography
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -224,7 +225,7 @@ data class CompanionCallState(
  * 这组值取自夜间类产品（Night indigo + dream violet on dark）的配色思路，
  * 主色 #8B7CF6 是紫罗兰：暖色（橙/粉）在长时间通话里会显得躁，冷紫更耐看。
  */
-private object CallColors {
+internal object CallColors {
     /** 渐变顶部：能看出是蓝紫，而不是灰。 */
     val BackdropTop = Color(0xFF161F3D)
 
@@ -255,7 +256,8 @@ private object CallColors {
     /** 重连提示的琥珀色——「可恢复的异常」，不是错误红。 */
     val Amber = Color(0xFFF0B67F)
 
-    /** 玻璃质感按钮底。 */
+    /** 玻璃质感按钮底。**只留给真正的半透明绘图**（波形/光晕一类）——浮片底一律走 [Chip]
+     *  （设计稿 2026-11-30 §1.3：透明白压在形象画上，片底=f(画面)，拖动时黑白漂移）。 */
     val Glass = Color(0x1FFFFFFF)
 
     /** 玻璃质感描边，把按钮从深背景上"托"出来。 */
@@ -264,11 +266,51 @@ private object CallColors {
     /** 稿 03 头部 glass 卡的底：半透明深夜蓝（设计稿 oklch(15% .025 244 / .86) 的 sRGB 近似）。 */
     val GlassCard = Color(0xDB0C1120)
 
+    /**
+     * 设计稿 §1 Surface.Chip：一切小浮片（pill、控件圆底、菜单钮、复位胶囊、FX 入口、
+     * 断线横幅、工具盒把手/面板）的统一底——95% 近实底深夜蓝，与 tray 卡片底 / 调色弹窗底
+     * 同族（收严而非换皮）。片底不随画面变，文字对比度成为可静态验证的常量
+     * （[contrastRatio] + CallChipContrastTest 钉死）。
+     */
+    val Chip = Color(0xF2101731)
+
+    /** 设计稿 §1 Surface.ChipBorder：Chip 片的描边，沿用现 [GlassBorder] 值。 */
+    val ChipBorder = Color(0x33FFFFFF)
+
     /** 状态芯片点亮时的底：主紫 18%，只给「她此刻在做的状态」一枚。 */
     val ChipOn = Color(0x2E8B7CF6)
 
     /** 字幕底色：半透明黑，保证任何画面（含视频形态）上都能读。 */
     val CaptionScrim = Color(0x59000000)
+
+    /**
+     * 设计稿 §1 Surface.Scrim.bottom 的第二层：VoiceStage 的 240+108dp 底部渐变之上，
+     * 底排区独占的 108dp 固定压暗衬底（常量档，不渐变——底排四键是最后失守的一排）。
+     */
+    val ControlBarScrim = Color(0x99000000)
+}
+
+/**
+ * WCAG 2.1 文字对比度（设计稿 §1.5-1 的判定口径，不变量由 CallChipContrastTest 钉死）。
+ *
+ * 半透明底按「压在纯黑上」合成后计亮度（本页最暗的背景也就近纯黑，合成后底亮度只会更低、
+ * 比值只会更高——4.5 线在真实页面上只松不紧）。
+ */
+internal fun contrastRatio(fg: Color, bg: Color): Double {
+    fun luminance(c: Color): Double {
+        fun channel(v: Float): Double {
+            val s = v.toDouble()
+            return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(c.red * c.alpha) +
+            0.7152 * channel(c.green * c.alpha) +
+            0.0722 * channel(c.blue * c.alpha)
+    }
+    val l1 = luminance(fg)
+    val l2 = luminance(bg)
+    val hi = maxOf(l1, l2)
+    val lo = minOf(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
 }
 
 // 动画时间常数。集中在这里是为了让「手感」可调，而不是散落在各处的魔法数字。
@@ -560,8 +602,8 @@ fun CompanionCallScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(CallColors.Glass)
-                                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(8.dp))
+                                .background(CallColors.Chip)
+                                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -574,8 +616,8 @@ fun CompanionCallScreen(
                             fontSize = 13.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(CallColors.GlassCard)
-                                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(10.dp))
+                                .background(CallColors.Chip)
+                                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(10.dp))
                                 .clickable { onFxPanel() }
                                 .semantics { contentDescription = fxEntryLabel }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -680,6 +722,16 @@ fun CompanionCallScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        // 设计稿 §1.3 Scrim.bottom：VoiceStage 的 240+108dp 渐变只护到波形/字幕，
+                        // 底排自己再压一档 108dp 的固定深色衬底（常量不渐变）——拖动时底排是
+                        // 最后失守的一排，Chip 片 + 这层衬底 = 两层保险。
+                        .drawBehind {
+                            drawRect(
+                                color = CallColors.ControlBarScrim,
+                                topLeft = Offset(0f, size.height - HERO_CONTROL_BAR_DP.dp.toPx()),
+                                size = Size(size.width, HERO_CONTROL_BAR_DP.dp.toPx()),
+                            )
+                        }
                         .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) { controls() }
@@ -871,8 +923,8 @@ private fun CallHeader(
                 maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(CallColors.Glass)
-                    .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(50))
+                    .background(CallColors.Chip)
+                    .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(50))
                     .padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
@@ -913,8 +965,8 @@ private fun CallHeader(
                     fontSize = 11.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(CallColors.Glass)
-                        .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(50))
+                        .background(CallColors.Chip)
+                        .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(50))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
@@ -965,12 +1017,12 @@ private fun HeroCallHeader(
             .padding(top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        // 左 glass：名字 + 计时（连接状态仍由状态点表达——重连时计时不清零但要点出来）。
+        // 左 Chip：名字 + 计时（连接状态仍由状态点表达——重连时计时不清零但要点出来）。
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(CallColors.GlassCard)
-                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(14.dp))
+                .background(CallColors.Chip)
+                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
             Text(
@@ -1016,13 +1068,13 @@ private fun HeroCallHeader(
             }
         }
         Spacer(Modifier.width(10.dp))
-        // 右 glass：状态芯片组。点亮与否全部走 [callStateChipActive]（词表钉在
+        // 右 Chip：状态芯片组。点亮与否全部走 [callStateChipActive]（词表钉在
         // PresentationCue.STATES 的四枚子集；interrupted/未知值谁都不亮）。
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(CallColors.GlassCard)
-                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(14.dp))
+                .background(CallColors.Chip)
+                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(14.dp))
                 .padding(horizontal = 8.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1099,8 +1151,8 @@ private fun WaveStyleMenu(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(CallColors.Glass)
-                .border(1.dp, CallColors.GlassBorder, CircleShape),
+                .background(CallColors.Chip)
+                .border(1.dp, CallColors.ChipBorder, CircleShape),
         ) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
@@ -1225,7 +1277,7 @@ private fun CallThemePickerDialog(
                 .fillMaxWidth()
                 .padding(28.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xF2101731))
+                .background(CallColors.Chip)
                 .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(22.dp))
                 .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 12.dp),
         ) {
@@ -2726,8 +2778,8 @@ private fun CallDisconnectedBanner(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(CallColors.Glass)
-            .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(12.dp))
+            .background(CallColors.Chip)
+            .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2853,17 +2905,19 @@ private fun ControlButton(
                 .clip(CircleShape)
                 .background(
                     when {
-                        !enabled -> CallColors.Glass.copy(alpha = 0.10f)
+                        // 禁用/点亮都在 Chip 实底上做文章（设计稿 §1.3）：底不变，
+                        // 状态差异走描边与图标 alpha——片底永远不随画面漂移。
+                        !enabled -> CallColors.Chip.copy(alpha = 0.40f)
                         active -> CallColors.Violet.copy(alpha = 0.24f)
-                        else -> CallColors.Glass
+                        else -> CallColors.Chip
                     },
                 )
                 .border(
                     1.dp,
                     when {
-                        !enabled -> CallColors.GlassBorder.copy(alpha = 0.10f)
+                        !enabled -> CallColors.ChipBorder.copy(alpha = 0.30f)
                         active -> CallColors.Violet.copy(alpha = 0.55f)
-                        else -> CallColors.GlassBorder
+                        else -> CallColors.ChipBorder
                     },
                     CircleShape,
                 ),
@@ -3056,7 +3110,7 @@ private fun TextComposerOverlay(
                             .clip(CircleShape)
                             .background(
                                 if (enabled) CallColors.Violet.copy(alpha = 0.85f)
-                                else CallColors.Glass,
+                                else CallColors.Chip,
                             )
                             .pointerInput(enabled) {
                                 detectTapGestures { if (enabled) submit() }
