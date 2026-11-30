@@ -194,6 +194,26 @@ CPU +5pts、SF fps ≥55）。
 - **若设备未到**：本周改收 R2（字幕 Line Mask + shimmer）与 R3（odometer 计时）——两者零设备门槛。
   AGSL 保持 **BLOCKED 记录在案**，不许用 JVM 测试冒充真机 PASS（fxlab README 已定这条口径）。
 
+> **落地记录（2026-11-30，R2/R3 已收；AGSL 仍 BLOCKED——无 33+ 设备）**
+>
+> - **决策层** `chatkit/…/message/RevealMotion.kt`：`LineReveal`（逐行揭罩分数：ease-out、单调不减、
+>   钳位、减弱动态恒 1）、`TextShimmer`（扫光中心位置分数：完整进出所以循环无缝、减弱动态返回 null）、
+>   `CallClock`（`digits` 与 `CallHeader` 现有 `formatDuration` **同一口径** `%02d:%02d`、分钟滚过 59
+>   不切小时、负值钳零；`columns` 逐列翻牌状态）。
+>   数全在纯层，渲染只按数画（与 W1 `MotionSpec` 同纪律）；钉子 `RevealAndOdometerTest` 13 条。
+> - **渲染层** `RevealRender.kt`：`RevealCaptionText`（画布 clip，不改布局→不抖位；扫光只在**她还在说这句**
+>   时跑——说完了还来回扫等于承诺「还在生成」）、`OdometerClock`（平面翻牌，透视翻牌是真 3D 手法，
+>   v1 用平面变体=R3 的诚实标注；数字由调用方给，与通话页「本页不自己计时」分工一致）。
+>   一位一列靠 Roboto 数字本身等宽，不引 `FontFeature`、不换 Monospace——换了会和顶栏字体不一致。
+> - **没挂进通话页（本刀有意为之）**：挂载点写在各组件 KDoc（`CaptionLine` 换 alpha 动画规格 /
+>   `CallHeader` 换 CONNECTED 分支）。协调线马上装 tip 取粒子通道的 ΔCPU、ΔPSS 与 **SF fps**——
+>   SF fps 是绝对值判据、SIMPLE 档 P95 26ms 无余量，通话页在取数前多一条每帧动画就会把
+>   「6a 破没破线」这个问题问歪。**所以这两项的状态是「组件已备料，挂载待数字回来」，真机观感未验。**
+> - 许可照 §7.2：技法参照 react-bits Odometer / ui-moments line-mask，**只取参数类别不取码**
+>   （Commons Clause），数值是本地定的并钉在测试里。
+> - AGSL 6b 保持 BLOCKED：无 33+ 设备，没有用 JVM 测试冒充真机 PASS。
+
+
 ## 5. 渲染层路线（一句话版）
 
 **W1-W2 全部走既有 Lottie 通道（已证廉价）→ W3 才把 CPU 粒子通道转正（性能升级道，不是新特效的前置）
