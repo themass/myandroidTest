@@ -64,6 +64,11 @@ class FxWordTableTest {
         // 星空银河内含萤火（氛围循环是单槽），所以它与 fx_fireflies 不会同屏。
         FxAssets.SAKURA to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
         FxAssets.STARRY_SKY to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        // 2026-11-30 W2（产品结合报告）：红包雨=coins 换形变体（事件/FULL），
+        // 音乐音符=头部事件（HEAD：放大态不播是 FxRenderPolicy 的既有判据，不是新规则）。
+        // 两条都是事件响应——particles 关必须仍播，减弱动态降静态帧。
+        FxAssets.RED_ENVELOPE to (StageEffect.Anchor.FULL to FxCategory.EVENT_RESPONSE),
+        FxAssets.MUSIC_NOTES to (StageEffect.Anchor.HEAD to FxCategory.EVENT_RESPONSE),
     )
 
     @Test

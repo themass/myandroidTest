@@ -127,10 +127,13 @@ CPU +5pts、SF fps ≥55）。
 >   钉在 `FxMotionTest`，渲染层只乘芯片半边、不在 UI 里算三角函数。系统「移除动画」
 >   （`ANIMATOR_DURATION_SCALE==0`，与舞台 `FxRenderPolicy` 同源判据）下两个都不放。
 >   注：#26 的「计数滚动」没做——footer 没有计数可滚，那是列表级特性，不硬造。
-> - **效果词表两条（红包雨/音乐音符）没进**：与并发线（model-library）无冲突，但排在反馈链之后，
->   留下一刀；W1 的两条已进。
+> - **词表两条已补**（同日第二刀，commit 见下）：`fx_red_envelope`（事件/FULL，coins 下落通道换形：
+>   圆角红封 8 点近似 + 封口折线 + 金色封印；触发词 `red_envelope|hongbao,lucky_money`——不蹭
+>   `coins` 的打赏语义）与 `fx_music_notes`（事件/HEAD，符头+符干+旗，`music_notes|notes,singing`）。
+>   两条都登记为**事件响应**：particles 关仍播、减弱动态降静态帧（`FxWordTableTest` 的降级钉子自动覆盖）。
+>   HEAD 锚点所以放大态不播——`FxRenderPolicy` 既有 ZOOMED_ANCHOR 判据，与猫耳/星星眼同类。
 
-- 进词表：`fx_red_envelope`（事件/FULL，coins 生成器变体）、`fx_music_notes`（事件/HEAD）。
+- ~~进词表：`fx_red_envelope`（事件/FULL，coins 生成器变体）、`fx_music_notes`（事件/HEAD）。~~ **已落。**
 - chat 面：`MessageFooter` ThumbUp→Like Burst（#26：8 火花极坐标 `i/8·2π+0.2` + 计数滚动）、
   Copy→morph（#25 check dashoffset→PathMeasure）。消费 W1 的 MotionSpec 令牌。
 - **前置检查**：feedback PUT 契约服务端 0003 迁移部署态（共享笔记 `message-feedback-20261126.md`）——

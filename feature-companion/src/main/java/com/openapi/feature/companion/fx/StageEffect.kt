@@ -106,6 +106,10 @@ object FxAssets {
     // 萤火烤在本资产内（氛围循环单槽，星空与萤火虫不同时开）。
     const val SAKURA = "fx_sakura"
     const val STARRY_SKY = "fx_starry_sky"
+    // 2026-11-30 W2（产品结合报告 §3/§4）：红包雨=fx_coins 的换形变体（节日/达成事件）；
+    // 音乐音符=头部事件（她唱歌、听到音乐）。两条都是**事件响应**，particles 关仍要播。
+    const val RED_ENVELOPE = "fx_red_envelope"
+    const val MUSIC_NOTES = "fx_music_notes"
 
     data class Spec(
         val assetId: String,
@@ -165,6 +169,11 @@ object FxAssets {
         // 所以本条与 fx_fireflies 不会同时出现在画面上（面板单槽语义）。
         Spec(SAKURA, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(STARRY_SKY, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        // W2 两条都是事件（不是氛围）：particles 关仍播、减弱动态降静态帧。
+        // 红包雨与 fx_coins 共用下落通道但语义不同（节日红包 vs 打赏金币），触发词分开。
+        // 音乐音符锚在 HEAD：舞台放大态不播（FxRenderPolicy 的 ZOOMED_ANCHOR，基准点对不上人）。
+        Spec(RED_ENVELOPE, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
+        Spec(MUSIC_NOTES, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.HEAD),
     )
 
     val all: List<Spec> get() = registered
