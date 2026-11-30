@@ -109,13 +109,13 @@ fun FxPanelSheet(
         stickerCount = stickers.size,
     )
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, scrimColor = androidx.compose.ui.graphics.Color.Transparent) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 22.dp)
-                .heightIn(max = 560.dp)
+                .heightIn(max = 260.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
             Text(

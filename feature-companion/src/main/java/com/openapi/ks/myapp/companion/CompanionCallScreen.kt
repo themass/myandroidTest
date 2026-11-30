@@ -51,9 +51,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -65,8 +63,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.openapi.ks.myapp.dh.DhEngineMenuRow
 import com.openapi.ks.myapp.dh.menuLabel
 import androidx.compose.runtime.State
@@ -471,6 +467,18 @@ fun CompanionCallScreen(
      * **不挂 DhLabGate**（2026-11-29 生产口径）：这是产品功能，debug「特效测试」另在 lab 里。
      */
     onFxPanel: (() -> Unit)? = null,
+    /**
+     * 「关于画面」型 A sheet（样式+粒子+中央特效+背景分段）的开合状态（§3.2）。
+     * 状态在调用方（CompanionRoute）——它同时持有 FX 面板与长按托盘，入口纪律
+     * 「开任一型 A/B 先关其余」才能在一处收口（§3.3）。null = 本页不收 sheet（无入口）。
+     */
+    pictureSheetOpen: Boolean = false,
+    onPictureSheetOpenChange: ((Boolean) -> Unit)? = null,
+    /**
+     * 整页浮层（composer）即将打开时回调（§4.3「composer 与型 A/B 不同时」）：
+     * 弹出物的状态在调用方，收口只能在调用方那一行做。
+     */
+    onComposerOpening: (() -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
 
@@ -514,8 +522,6 @@ fun CompanionCallScreen(
     // 主角模式右侧收纳盒：展开状态与字幕显隐（旋转后保留；默认字幕显示）。
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var captionsVisible by rememberSaveable { mutableStateOf(true) }
-    // 背景调色弹窗：从收纳盒的「背景」行点开。
-    var themePickerOpen by rememberSaveable { mutableStateOf(false) }
     val wardrobeRowsForDrawer = remember(wardrobeRows, wardrobeRefreshTick) { wardrobeRows }
 
     // 主角模式：形象铺满整屏做最底层，顶栏与操作条以浮层压在上面（各带渐变遮罩）；
@@ -533,16 +539,6 @@ fun CompanionCallScreen(
                 isMuted = state.isMuted,
                 statusHint = state.statusHint,
                 presentationState = state.presentationState,
-                waveOptions = waveOptions,
-                onWaveOptionsChange = onWaveOptionsChange,
-                engineMenu = engineMenu,
-                selectedEngine = selectedEngine,
-                onEngineMenuClick = onEngineMenuClick,
-                faceCameraEnabled = faceCameraEnabled,
-                onFaceCameraChange = onFaceCameraChange,
-                // 试听按钮搬到右侧收纳盒（HeroSideDrawer），菜单里不再重复。
-                previewState = previewState,
-                onPreviewAudio = null,
             )
         }
     } else {
@@ -561,6 +557,7 @@ fun CompanionCallScreen(
             onEngineMenuClick = onEngineMenuClick,
             faceCameraEnabled = faceCameraEnabled,
             onFaceCameraChange = onFaceCameraChange,
+            onOpenPictureSheet = if (onPictureSheetOpenChange != null) { { onPictureSheetOpenChange(true) } } else null,
         )
         if (onPreviewAudio != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -596,29 +593,23 @@ fun CompanionCallScreen(
                 )
                 Spacer(Modifier.height(12.dp))
             }
-            // 稿 03 底排：左 = 现在在岗的 her 版本 pill，右 = FX 面板正式入口。
-            // 两者都是「有内容才出现」：没有 her 可显示就没有 pill，FX 入口由调用方决定
-            // （正式入口不挂 DhLabGate，2026-11-29 生产口径）。
-            if (state.herVersionPill != null || onFxPanel != null) {
+            // 常用入口直接放在底部，保留相机权限流和形象工具盒的现有行为。
+            if (onFaceCameraChange != null || fullBleed || onFxPanel != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    state.herVersionPill?.let { pill ->
-                        Text(
-                            text = pill,
-                            color = CallColors.TextSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(CallColors.Chip)
-                                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                    if (onFaceCameraChange != null) {
+                        TextButton(onClick = { onFaceCameraChange(!faceCameraEnabled) }) {
+                            Text(if (faceCameraEnabled) "关闭相机" else "相机", color = CallColors.TextPrimary)
+                        }
+                    }
+                    if (fullBleed) {
+                        TextButton(onClick = { drawerOpen = !drawerOpen }) {
+                            Text("形象", color = CallColors.TextPrimary)
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     if (onFxPanel != null) {
@@ -643,7 +634,11 @@ fun CompanionCallScreen(
                 composerOpen = composerOpen,
                 agentSpeaking = state.isAgentSpeaking,
                 onToggleMute = onToggleMute,
-                onOpenComposer = { composerOpen = true },
+                onOpenComposer = {
+                    // 入口纪律（§3.3）：composer 是整页浮层，开它之前先关掉在场的一切型 A/B。
+                    onComposerOpening?.invoke()
+                    composerOpen = true
+                },
                 onRaiseHand = onRaiseHand,
                 onHangUp = onHangUp,
             )
@@ -682,8 +677,12 @@ fun CompanionCallScreen(
             var toolColumnDp by remember { mutableStateOf<Pair<Float, Float>?>(null) }
             // stage 快照槽（§2.3 让位态的驱动源）：引擎宿主往里写，字幕/波形从这读。
             val stageMotion = rememberStageMotionFeed()
+            // D10：lab「特效测试」入口把手——宿主在 lab 门内注册自己，注册上才有
+            // 「关于调试」段那一行（生产包门没开 = 永远没有这一行）。
+            val labFx = com.openapi.ks.myapp.dh.rememberLabFxHandle()
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalStageMotionFeed provides stageMotion,
+                com.openapi.ks.myapp.dh.LocalLabFxHandle provides labFx,
                 com.openapi.ks.myapp.dh.LocalStageGestureGuard provides
                     com.openapi.ks.myapp.dh.StageGestureGuard(
                         composerOpen = composerOpen,
@@ -707,17 +706,40 @@ fun CompanionCallScreen(
                         modelLabel = live2dModelLabel,
                         modelSwitchEnabled = onLive2dModelSwitch != null,
                         modelSwitchHint = live2dModelSwitchHint,
+                        waveStyleAvailable = onWaveOptionsChange != null && onPictureSheetOpenChange != null,
+                        bottomStyle = waveOptions.bottom,
+                        particlesOn = waveOptions.particles,
+                        faceStickerAvailable = onFaceCameraChange != null,
+                        faceStickerOn = faceCameraEnabled,
+                        labFxAvailable = labFx.available,
+                        // D10：版本 pill 语义不变、页面底排保留；工具盒「关于她」同语义一行。
+                        herVersionLabel = null,
+                        engineRows = engineMenu.orEmpty(),
+                        selectedEngine = selectedEngine,
                     ),
                     onRowClick = { row ->
                         when (row.action) {
                             DrawerAction.LISTEN_USER -> onPreviewAudio?.invoke("user")
                             DrawerAction.LISTEN_AI -> onPreviewAudio?.invoke("ai")
                             DrawerAction.TOGGLE_CAPTIONS -> captionsVisible = !captionsVisible
-                            DrawerAction.THEME -> themePickerOpen = true
+                            // 样式与背景两行开同一张型 A sheet（§3.2：弹出方向全部向上）。
+                            // 入口纪律（§3.3）：开任一型 A/B 先关其余——本页型 A 只有这张
+                            // sheet（FX 面板与 tray 在 Route 侧各自入口一行收口）；工具盒
+                            // 「盒展开」不算型 A/B，可与 sheet 共存。
+                            DrawerAction.THEME, DrawerAction.WAVE_STYLE -> onPictureSheetOpenChange?.invoke(true)
                             // 只读展示行：服务端换音色接口还没开，点了不响应。
                             DrawerAction.VOICE -> Unit
+                            // 信息行（在岗版本）：不是按钮，点了不响应。
+                            DrawerAction.HER_VERSION -> Unit
+                            DrawerAction.PARTICLES ->
+                                onWaveOptionsChange?.invoke(waveOptions.copy(particles = !waveOptions.particles))
+                            // 人脸贴纸：沿用现生产口径（lab 门 + 权限链没碰），只是入口挪进末段。
+                            DrawerAction.FACE_STICKER -> onFaceCameraChange?.invoke(!faceCameraEnabled)
                             DrawerAction.WARDROBE_AXIS -> row.wardrobeAxis?.let { onWardrobeAxisClick?.invoke(it) }
                             DrawerAction.SWITCH_MODEL -> onLive2dModelSwitch?.invoke()
+                            DrawerAction.ENGINE -> row.engineRow?.let { onEngineMenuClick?.invoke(it) }
+                            // D10：lab「特效测试」浮字收编——行上点一下 = 原来点浮字。
+                            DrawerAction.LAB_FX -> labFx.togglePanel()
                         }
                     },
                     // R3 工具列矩形：把手贴右缘垂直居中（CenterEnd），收起=把手、展开=把手+面板。
@@ -731,13 +753,8 @@ fun CompanionCallScreen(
                             if (w > 0f && h > 0f) toolColumnDp = w to h
                         },
                 )
-                if (themePickerOpen && onThemeChange != null) {
-                    CallThemePickerDialog(
-                        theme = theme,
-                        onThemeChange = onThemeChange,
-                        onDismiss = { themePickerOpen = false },
-                    )
-                }
+                // 「关于画面」型 A sheet（样式+背景两段，§3.2）：原来这里是一张居中自绘
+                // Dialog（CallThemePickerDialog），已降级为 sheet 的一段。
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -761,16 +778,6 @@ fun CompanionCallScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        // 设计稿 §1.3 Scrim.bottom：VoiceStage 的 240+108dp 渐变只护到波形/字幕，
-                        // 底排自己再压一档 108dp 的固定深色衬底（常量不渐变）——拖动时底排是
-                        // 最后失守的一排，Chip 片 + 这层衬底 = 两层保险。
-                        .drawBehind {
-                            drawRect(
-                                color = CallColors.ControlBarScrim,
-                                topLeft = Offset(0f, size.height - HERO_CONTROL_BAR_DP.dp.toPx()),
-                                size = Size(size.width, HERO_CONTROL_BAR_DP.dp.toPx()),
-                            )
-                        }
                         .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) { controls() }
@@ -805,6 +812,28 @@ fun CompanionCallScreen(
             }
 
             controls()
+        }
+
+        // 「关于画面」型 A sheet（§3.2）：样式/粒子/中央特效 + 背景两段，一张 sheet 分段。
+        // 入口有两个：hero = 工具盒「关于画面」两行；非 hero = 顶栏那枚 Chip 钮
+        // （非 hero 没有右缘工具盒）。lab 的引擎段在非 hero 下也进这张 sheet——
+        // 那条入口原本挂在三点下拉里，菜单退场后不能连功能一起消失。
+        if (pictureSheetOpen) {
+            CallPictureSheet(
+                waveOptions = waveOptions,
+                onWaveOptionsChange = onWaveOptionsChange,
+                theme = theme,
+                onThemeChange = onThemeChange,
+                engineRows = if (fullBleed) emptyList() else engineMenu.orEmpty(),
+                selectedEngine = selectedEngine,
+                onEngineMenuClick = onEngineMenuClick,
+                // 人脸贴纸：非 hero 没有工具盒，落在这张 sheet 的末段（同一份开关、同一条链，
+                // 相机权限流没碰；生产包 onFaceCameraChange=null → 这一段根本不出现）。
+                faceStickerAvailable = !fullBleed && onFaceCameraChange != null,
+                faceStickerOn = faceCameraEnabled,
+                onFaceCameraChange = if (fullBleed) null else onFaceCameraChange,
+                onDismiss = { onPictureSheetOpenChange?.invoke(false) },
+            )
         }
 
         // 文字输入浮层：盖在整页之上，带自己的 IME 避让。
@@ -914,6 +943,8 @@ private fun CallHeader(
     onEngineMenuClick: ((DhEngineMenuRow) -> Unit)? = null,
     faceCameraEnabled: Boolean = false,
     onFaceCameraChange: ((Boolean) -> Unit)? = null,
+    /** 非主角模式没有右缘工具盒，样式/背景的入口留在这里（Chip 钮，点开 = 型 A sheet）。 */
+    onOpenPictureSheet: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -939,16 +970,10 @@ private fun CallHeader(
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
             )
-            if (onWaveOptionsChange != null || engineMenu != null || onFaceCameraChange != null) {
-                WaveStyleMenu(
-                    options = waveOptions,
-                    onChange = onWaveOptionsChange,
-                    engineMenu = engineMenu,
-                    selectedEngine = selectedEngine,
-                    onEngineMenuClick = onEngineMenuClick,
-                    faceCameraEnabled = faceCameraEnabled,
-                    onFaceCameraChange = onFaceCameraChange,
-                )
+            // 三点下拉退场（§3.2）。非主角模式没有右缘工具盒，样式/背景入口留在这枚 Chip 钮
+            // （点开 = 同一张型 A sheet）；引擎/试听/贴纸三段在 lab 门内，由工具盒收编。
+            if (onOpenPictureSheet != null) {
+                PictureStyleEntry(onClick = onOpenPictureSheet)
             } else {
                 Spacer(Modifier.size(40.dp))
             }
@@ -1029,7 +1054,8 @@ internal fun heroHeaderMeta(voiceLabel: String?, isMuted: Boolean): String? {
  * 数据源 = [CompanionCallState.presentationState]，即 `CompanionUiState.avatarState`
  * 那一条既有状态流，不新造状态；不认识的值谁都不亮——见 [callStateChipActive]）。
  *
- * 样式/引擎菜单钮保留在芯片卡右侧（收纳盒没有这两项，拿掉就是功能回退）。
+ * 右上角三点钮已退场（§3.2/§4.1）：样式/引擎/试听/贴纸全部收进右缘工具盒，
+ * 「调画面」的入口就是把手本身——header 里不留第二处（同一功能不出现在两个地方）。
  * 原来的形象 / 圆形头像仍用 [CallHeader]，布局不变。
  */
 @Composable
@@ -1041,15 +1067,6 @@ private fun HeroCallHeader(
     isMuted: Boolean,
     statusHint: String?,
     presentationState: String,
-    waveOptions: WaveOptions,
-    onWaveOptionsChange: ((WaveOptions) -> Unit)?,
-    engineMenu: List<DhEngineMenuRow>?,
-    selectedEngine: com.openapi.ks.myapp.dh.DhEngineId?,
-    onEngineMenuClick: ((DhEngineMenuRow) -> Unit)?,
-    faceCameraEnabled: Boolean = false,
-    onFaceCameraChange: ((Boolean) -> Unit)? = null,
-    previewState: CallAudioPreviewState,
-    onPreviewAudio: ((String) -> Unit)?,
 ) {
     Row(
         modifier = Modifier
@@ -1138,21 +1155,8 @@ private fun HeroCallHeader(
             }
         }
         Spacer(Modifier.weight(1f))
-        if (onWaveOptionsChange != null || engineMenu != null || onPreviewAudio != null ||
-            onFaceCameraChange != null
-        ) {
-            WaveStyleMenu(
-                options = waveOptions,
-                onChange = onWaveOptionsChange,
-                engineMenu = engineMenu,
-                selectedEngine = selectedEngine,
-                onEngineMenuClick = onEngineMenuClick,
-                faceCameraEnabled = faceCameraEnabled,
-                onFaceCameraChange = onFaceCameraChange,
-                previewState = previewState,
-                onPreviewAudio = onPreviewAudio,
-            )
-        }
+        // 三点钮退场（§3.2）：hero 模式下样式/引擎/贴纸/试听全部收进右缘工具盒，
+        // 入口就是把手本身（把手收起时显示「⋮」，见 HeroSideDrawer）——header 里不再留第二处。
     }
     // 稿上的 statusHint（重连/断线的原因句）不塞进 glass 卡——它可能很长，单独一行压在卡下面。
     if (statusHint != null) {
@@ -1166,297 +1170,41 @@ private fun HeroCallHeader(
 }
 
 /**
- * 样式切换菜单，分两段：
- * - 底部「你的声音」：叠浪（默认，WaveInApp 移植）/ 竖条 / 柔和曲线，加粒子开关；
- * - 中央「她的声音」：呼吸环（默认）/ 环形放射 / 能量团 / 冲击波。
- * 粒子是最耗电的一项，低端机可以单独关掉。
- */
-@Composable
-private fun WaveStyleMenu(
-    options: WaveOptions,
-    onChange: ((WaveOptions) -> Unit)?,
-    engineMenu: List<DhEngineMenuRow>? = null,
-    selectedEngine: com.openapi.ks.myapp.dh.DhEngineId? = null,
-    onEngineMenuClick: ((DhEngineMenuRow) -> Unit)? = null,
-    faceCameraEnabled: Boolean = false,
-    onFaceCameraChange: ((Boolean) -> Unit)? = null,
-    previewState: CallAudioPreviewState = CallAudioPreviewState(),
-    onPreviewAudio: ((String) -> Unit)? = null,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        // 玻璃底板 + 描边 + 亮色图标：深色背景上只有一个灰色小图标时，用户根本发现不了入口。
-        IconButton(
-            onClick = { open = true },
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(CallColors.Chip)
-                .border(1.dp, CallColors.ChipBorder, CircleShape),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.MoreVert,
-                contentDescription = "切换波形样式",
-                tint = CallColors.TextPrimary,
-            )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (engineMenu != null && onEngineMenuClick != null) {
-                MenuSectionLabel("形象")
-                engineMenu.forEach { row ->
-                    DropdownMenuItem(
-                        text = { Text(row.menuLabel(selected = row.demoModel == null && row.id == selectedEngine)) },
-                        onClick = {
-                            open = false
-                            onEngineMenuClick(row)
-                        },
-                    )
-                }
-            }
-            if (onPreviewAudio != null) {
-                MenuSectionLabel("调试 · 本地试听")
-                DropdownMenuItem(
-                    text = { Text(if (previewState.speaker == "user") "■ 停止用户试听" else "▶ 用户试听") },
-                    onClick = { open = false; onPreviewAudio("user") },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (previewState.speaker == "ai") "■ 停止 AI 试听" else "▶ AI 试听") },
-                    onClick = { open = false; onPreviewAudio("ai") },
-                )
-            }
-            if (onChange == null) return@DropdownMenu
-            MenuSectionLabel("底部 · 你的声音")
-            BottomWaveStyle.entries.forEach { style ->
-                val label = when (style) {
-                    BottomWaveStyle.Wave -> "叠浪（WaveInApp）"
-                    BottomWaveStyle.Bars -> "竖条"
-                    BottomWaveStyle.Ribbon -> "柔和曲线"
-                }
-                DropdownMenuItem(
-                    text = { Text(if (options.bottom == style) "✓ $label" else "　 $label") },
-                    onClick = {
-                        open = false
-                        onChange(options.copy(bottom = style))
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(if (options.particles) "✓ 飘散粒子" else "　 飘散粒子") },
-                onClick = {
-                    open = false
-                    onChange(options.copy(particles = !options.particles))
-                },
-            )
-            if (onFaceCameraChange != null) {
-                MenuSectionLabel("实验室")
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (faceCameraEnabled) "✓ 人脸贴纸小窗" else "　 人脸贴纸小窗",
-                        )
-                    },
-                    onClick = {
-                        open = false
-                        onFaceCameraChange(!faceCameraEnabled)
-                    },
-                )
-            }
-
-            MenuSectionLabel("中央 · 她的声音")
-            CenterEffect.entries.forEach { effect ->
-                val label = when (effect) {
-                    CenterEffect.Ring -> "呼吸环"
-                    CenterEffect.Orbit -> "环形放射"
-                    CenterEffect.Blob -> "能量团"
-                    CenterEffect.Blast -> "冲击波"
-                }
-                DropdownMenuItem(
-                    text = { Text(if (options.center == effect) "✓ $label" else "　 $label") },
-                    onClick = {
-                        open = false
-                        onChange(options.copy(center = effect))
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** 色环渐变：色相 0°红 → 60°黄 → 120°绿 → 180°青 → 240°蓝 → 300°品红 → 回红。 */
-private val HueRingStops = listOf(0f, 60f, 120f, 180f, 240f, 300f, 360f)
-    .map { Color.hsv(it, 1f, 1f) }
-
-/**
- * 自定义背景调色弹窗：一整个色相环，手指按住/拖动选色，页面背景实时跟着变。
+ * 「调画面」入口钮（非主角模式用）：一枚 Chip 圆钮，点开 = 同一张「关于画面」型 A sheet。
  *
- * 只暴露「色相」这一个旋钮——暗部三段渐变、光晕强度由 [customCallTheme] 钉死
- * （对着深海/暖夜的观感调好的参数），不让用户去调调不好的东西。拖动过程每改一档
- * 就直接走 [onThemeChange]（路由那边会顺手存盘），所以即使进程被杀也不会丢；
- * 「取消」则把打开弹窗那一刻的主题原样还回去。
+ * 它是原三点 `DropdownMenu` 的入口替身——钮保留（深色页上一个灰图标没人发现得了，
+ * 所以钮自带 Chip 底 + 描边 + 亮图标），菜单本体删掉：hero 模式的入口就是右缘工具盒把手，
+ * 非 hero 模式没有把手，入口留在这里（§4.1「顶部读她 → 底部做动作 → 右缘调画面」的例外说明）。
  */
 @Composable
-private fun CallThemePickerDialog(
-    theme: CallTheme,
-    onThemeChange: (CallTheme) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val originalTheme = remember { theme }
-    var hue by remember { mutableFloatStateOf(theme.hueDegrees ?: CallTheme.DEFAULT_CUSTOM_HUE) }
-    fun pick(h: Float) {
-        hue = h
-        onThemeChange(customCallTheme(h))
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(28.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(CallColors.Chip)
-                .border(1.dp, CallColors.GlassBorder, RoundedCornerShape(22.dp))
-                .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 12.dp),
-        ) {
-            Text("背景颜色", color = CallColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "按住色环拖动选色相，背景实时预览",
-                color = CallColors.TextSecondary,
-                fontSize = 12.sp,
-            )
-            Box(contentAlignment = Alignment.Center) {
-                Canvas(
-                    modifier = Modifier
-                        .size(256.dp)
-                        .semantics { contentDescription = "色相色环" }
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                fun applyAt(pos: Offset) {
-                                    pick(hueFromPoint(pos.x, pos.y, size.width / 2f, size.height / 2f))
-                                }
-                                applyAt(down.position)
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull() ?: break
-                                    if (!change.pressed) break
-                                    applyAt(change.position)
-                                    change.consume()
-                                }
-                            }
-                        },
-                ) {
-                    val stroke = 30.dp.toPx()
-                    val radius = (size.minDimension - stroke) / 2f
-                    drawCircle(
-                        brush = Brush.sweepGradient(HueRingStops),
-                        style = Stroke(width = stroke),
-                        radius = radius,
-                    )
-                    // 游标：白圈 + 当前色心，压在色环上，位置 = 当前色相角。
-                    val rad = hue * (PI / 180f).toFloat()
-                    val knob = Offset(
-                        center.x + cos(rad) * radius,
-                        center.y + sin(rad) * radius,
-                    )
-                    drawCircle(color = Color.White, radius = stroke * 0.60f, center = knob)
-                    drawCircle(color = Color.hsv(hue, 1f, 1f), radius = stroke * 0.45f, center = knob)
-                    // 内圈一层薄薄的当前主题预览，让「这个色相=什么氛围」在环里就能看见。
-                    val preview = customCallTheme(hue)
-                    drawCircle(brush = Brush.verticalGradient(listOf(preview.top, preview.bottom)), radius = radius - stroke * 0.9f)
-                }
-                Text(
-                    text = "${hue.toInt()}°",
-                    color = CallColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CallTheme.Presets.forEach { preset ->
-                    PresetSwatch(
-                        label = preset.uiName,
-                        // OLED 主题背景本身是透明的（省电设计），色板强制不透明才看得见。
-                        swatch = Brush.verticalGradient(
-                            listOf(preset.top.copy(alpha = 1f), preset.bottom.copy(alpha = 1f)),
-                        ),
-                        selected = theme.id == preset.id,
-                        onClick = { onThemeChange(preset) },
-                    )
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(modifier = Modifier.weight(1f))
-                TextButton(
-                    onClick = {
-                        onThemeChange(originalTheme)
-                        onDismiss()
-                    },
-                ) {
-                    Text("取消", color = CallColors.TextSecondary, fontSize = 14.sp)
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("完成", color = CallColors.Violet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-    }
-}
-
-/** 预设主题色板：一枚上亮下暗的渐变小圆 + 名字，当前主题描白圈。 */
-@Composable
-private fun PresetSwatch(
-    label: String,
-    swatch: Brush,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+private fun PictureStyleEntry(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = "背景主题 $label" }
-            .padding(6.dp),
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(CallColors.Chip)
+            .border(1.dp, CallColors.ChipBorder, CircleShape),
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (selected) Color.White else Color.Transparent, CircleShape)
-                .padding(if (selected) 2.dp else 0.dp),
-        ) {
-            drawCircle(brush = swatch)
-        }
-        Text(
-            text = label,
-            color = if (selected) CallColors.TextPrimary else CallColors.TextSecondary,
-            fontSize = 11.sp,
+        Icon(
+            imageVector = Icons.Filled.Tune,
+            contentDescription = "关于画面",
+            tint = CallColors.TextPrimary,
         )
     }
 }
 
-/** 菜单里的分段小标题：不可点，只做视觉分组。 */
-@Composable
-private fun MenuSectionLabel(text: String) {
-    Text(
-        text = text,
-        color = CallColors.TextSecondary,
-        fontSize = 11.sp,
-        letterSpacing = 0.6.sp,
-        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp, end = 16.dp),
-    )
-}
+/**
+ * 「样式」与「背景」两个弹出物已收编（设计稿 2026-11-30 §3.2，本文件内 grep 不到
+ * `DropdownMenu` / `Dialog`）：
+ * - `WaveStyleMenu`（M3 三点下拉）退场——向下弹的浅色系统弹窗压在深色页上就是「各弹各的」。
+ *   波形样式/粒子/中央特效 → 工具盒「关于画面」两行 + [CallPictureSheet] 分段；
+ *   「形象」引擎段 → 工具盒（lab 口径进关于调试段，生产 engineMenu=null 时一行都没有）；
+ *   「调试·试听」→ 工具盒关于调试段（仍只进 debug 门）；「实验室·人脸贴纸」→ 同段
+ *   （现生产口径不变，相机链路没碰）。三点钮随之删除，入口收在右缘把手区（§4.1）。
+ * - `CallThemePickerDialog`（自绘居中 Dialog）降级为 [CallPictureSheet] 的「背景」段——
+ *   皮本来就是 §1 Chip 族，只差遮罩/圆角/按钮排布与 sheet、tray 各写一份。
+ */
 
 private fun statusText(connection: CallConnection, elapsedSeconds: Long): String =
     when (connection) {
