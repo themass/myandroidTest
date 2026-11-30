@@ -79,6 +79,20 @@ public final class CharonVpnSessionRepository implements VpnSessionRepository {
     /** 用户主动断开时置位，避免把它当成"故障"去触发自动重连。 */
     private volatile boolean userInitiatedDisconnect;
 
+    /**
+     * 累计发起过多少次连接（含代理线路切换和自动重连）。
+     * 界面看门狗靠它判断后台还在不在推进：序号还在涨就说明有新尝试在跑，
+     * 不能对用户判"连不上"；序号停住才是真没得试了。只增不减——
+     * 归零会让看门狗误判"没有进展"，也会让反复重试把超时无限往后推。
+     */
+    private final java.util.concurrent.atomic.AtomicInteger connectAttempts =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** 当前累计连接尝试次数；见 {@link #connectAttempts}。 */
+    public int connectAttemptCount() {
+        return connectAttempts.get();
+    }
+
     /** 切网重算 MTU 用的底层网络回调（文档 3.5）。 */
     @Nullable
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -213,6 +227,7 @@ public final class CharonVpnSessionRepository implements VpnSessionRepository {
         }
         metrics.begin(protocol.getId());
         watchUnderlyingNetwork(appContext);
+        connectAttempts.incrementAndGet();
         engine.connect(request, engineCallback);
         return true;
     }
@@ -522,6 +537,7 @@ public final class CharonVpnSessionRepository implements VpnSessionRepository {
         activeEngine = engine;
         activeProtocol.setValue(protocol);
         metrics.noteRetry();
+        connectAttempts.incrementAndGet();
         engine.connect(request, engineCallback);
     }
 

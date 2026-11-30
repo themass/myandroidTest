@@ -183,12 +183,47 @@ public class VpnRadFragment extends BaseFragment {
 
     private final VpnCheckTask vpnCheck = new VpnCheckTask();
 
+    /** 当前官方节点的候选链；用于在连接回调里判断"上一步是不是真换线"。 */
+    @Nullable
+    private com.openapi.data.vpn.ProxyFallbackChain proxyChain;
+
+    /**
+     * 连接超时的判定交给它：到点先看后台有没有发起新的尝试，有就顺延，
+     * 没有才是真失败。之前这里只用一条固定 75 秒定时，独立于后台的候选链，
+     * 于是会出现"界面显示失败、过一会儿又显示已连接"。
+     */
+    private final com.openapi.data.vpn.ConnectWatchdog connectWatchdog =
+            new com.openapi.data.vpn.ConnectWatchdog(Constants.VPN_CONNECT_TIMEOUT);
+
+    /** 用户发起连接：重新计时（不能沿用上一次的截止点）。 */
+    private void armConnectWatchdog() {
+        connectWatchdog.arm(android.os.SystemClock.elapsedRealtime(), connectAttemptCount());
+        mHandler.removeCallbacks(vpnCheck);
+        mHandler.postDelayed(vpnCheck, Constants.VPN_CONNECT_TIMEOUT);
+    }
+
+    /** 连上、报错、主动断开、页面销毁：停止判定。 */
+    private void cancelConnectWatchdog() {
+        connectWatchdog.cancel();
+        mHandler.removeCallbacks(vpnCheck);
+    }
+
+    /**
+     * 后台已经发起过几次连接尝试。序号还在涨说明还有新尝试在跑，
+     * 界面就不能判失败。非仓库实现（测试桩）返回 0。
+     */
+    private int connectAttemptCount() {
+        return repo instanceof com.openapi.data.vpn.CharonVpnSessionRepository
+                ? ((com.openapi.data.vpn.CharonVpnSessionRepository) repo).connectAttemptCount()
+                : 0;
+    }
+
     private final CommonResponse.ResponseErrorListener serverListenerError = new CommonResponse.ResponseErrorListener() {
         @Override
         protected void onError() {
             super.onError();
             imgError();
-            mHandler.removeCallbacks(vpnCheck);
+            cancelConnectWatchdog();
         }
     };
 
@@ -929,7 +964,7 @@ public class VpnRadFragment extends BaseFragment {
         if (task != null && !task.isCancelled()) {
             task.cancel(true);
         }
-        mHandler.removeCallbacks(vpnCheck);
+        cancelConnectWatchdog();
     }
 
     @Override
@@ -1005,8 +1040,7 @@ public class VpnRadFragment extends BaseFragment {
             ToastUtil.showShort(R.string.vpn_bg_click_later);
             return;
         }
-        mHandler.removeCallbacks(vpnCheck);
-        mHandler.postDelayed(vpnCheck, Constants.VPN_CONNECT_TIMEOUT);
+        armConnectWatchdog();
         // 点击后只显示"准备中"，不播放雷达、不画地球上的"连接中"：
         // 那些必须等 VPN 服务真正开始连接（render 收到 CONNECTING）才出现，否则和状态栏不一致。
         tvVpnText.setText(R.string.vpn_preparing);
@@ -1148,14 +1182,14 @@ public class VpnRadFragment extends BaseFragment {
         protonState.setVpnState(toProtonUi(state));
         updateConnStats(state != null && state.isConnected() && !state.hasError());
         if (state.hasError()) {
-            mHandler.removeCallbacks(vpnCheck);
+            cancelConnectWatchdog();
             imgError();
             showErrorToast(state.getErrorState(), state.getImcState());
             return;
         }
         switch (state.getState()) {
             case CONNECTED:
-                mHandler.removeCallbacks(vpnCheck);
+                cancelConnectWatchdog();
                 imgConn();
                 // 记入"最近连接"。选"最佳线路"时 id<=0，recordConnected 会忽略
                 if (getActivity() != null) {
@@ -1179,10 +1213,10 @@ public class VpnRadFragment extends BaseFragment {
                 imgAnim();
                 break;
             case DISCONNECTING:
-                mHandler.removeCallbacks(vpnCheck);
+                cancelConnectWatchdog();
                 break;
             case DISABLED:
-                mHandler.removeCallbacks(vpnCheck);
+                cancelConnectWatchdog();
                 imgNormal();
                 // 在地球上换了节点、正在等断开完成：现在可以连新节点了
                 if (pendingConnectAfterDisconnect) {
@@ -1191,7 +1225,7 @@ public class VpnRadFragment extends BaseFragment {
                 }
                 break;
             default:
-                mHandler.removeCallbacks(vpnCheck);
+                cancelConnectWatchdog();
                 imgError();
                 break;
         }
@@ -1348,7 +1382,9 @@ public class VpnRadFragment extends BaseFragment {
     private void connectProxyCandidates(java.util.List<com.openapi.data.remote.ProxyLinkSelector.Candidate> candidates,
                                         SplitTunnelingPolicy splitPolicy, HostVo host) {
         CharonVpnSessionRepository repo = (CharonVpnSessionRepository) this.repo;
-        com.openapi.data.vpn.ProxyFallbackChain chain = new com.openapi.data.vpn.ProxyFallbackChain(candidates,
+        // 提示文案要问链"上一步是不是真换线"，而链在构造时就要拿到回调，
+        // 所以链存到字段里，lambda 通过字段读（connectNext 之前已赋值）。
+        proxyChain = new com.openapi.data.vpn.ProxyFallbackChain(candidates,
                 candidate -> {
                     String server = candidate.result.server();
                     // 网络体检拿这个地址和出口 IP 对比，必须是真正连接的地址，不是节点的 gateway。
@@ -1364,14 +1400,16 @@ public class VpnRadFragment extends BaseFragment {
                     LogUtil.i("connectProxyCandidates: 尝试 " + candidate.protocol + " " + server
                             + ":" + candidate.result.port());
                     if (getContext() != null) {
+                        // 只有真的换了一条线路才提示"更优线路"；对同一线路的重试不重复弹。
                         android.widget.Toast.makeText(getContext(),
-                                getString(R.string.proxy_trying),
+                                getString(proxyChain != null && proxyChain.lastStepWasSwitch()
+                                        ? R.string.proxy_switching : R.string.proxy_trying),
                                 android.widget.Toast.LENGTH_SHORT).show();
                     }
                     repo.connect(TunnelProtocol.VLESS_REALITY, request);
                 });
-        repo.setProxyFallback(chain);
-        chain.connectNext();
+        repo.setProxyFallback(proxyChain);
+        proxyChain.connectNext();
     }
 
     /**
@@ -1556,6 +1594,18 @@ public class VpnRadFragment extends BaseFragment {
         @Override
         public void run() {
             if (repo.current().isConnected() || repo.current().hasError()) {
+                return;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            // 表已经撤掉（连上、报错、用户断开）却还剩一次排队回调：静默退出，
+            // 不能在这里判失败——cancel 的语义就是"停止判定"。
+            if (!connectWatchdog.isArmed()) {
+                return;
+            }
+            // 后台还在发起新尝试（换线路、自动重连）：不能判失败，顺延一个窗口。
+            if (!connectWatchdog.isDue(now, connectAttemptCount())) {
+                mHandler.postDelayed(this, connectWatchdog.remainingMillis(now));
+                ToastUtil.showShort(R.string.vpn_still_trying);
                 return;
             }
             connectingStarted.set(false);

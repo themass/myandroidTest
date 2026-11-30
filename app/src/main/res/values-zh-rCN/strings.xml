@@ -4,4 +4,27 @@
     <string name="upload_failed">上传失败：%1$s</string>
     <string name="connect_timeout">连接超时</string>
     <string name="file_not_found">文件不存在</string>
+    <string name="proxy_trying">正在尝试连接…</string>
+    <string name="proxy_switching">正在尝试下一个更优线路…</string>
+    <string name="vpn_still_trying">仍在尝试连接，请稍候…</string>
+    <string name="split_tunnel_only_selected">已选应用</string>
+    <string name="split_tunnel_no_selected">还没有选择任何应用。</string>
+    <!-- 分应用（这些之前只有英文，中文环境下整页半中半英） -->
+    <string name="split_tunnel_title">哪些应用走 VPN</string>
+    <string name="split_tunnel_mode_exclude">除已选外全部</string>
+    <string name="split_tunnel_mode_include">仅已选</string>
+    <string name="split_mode_exclude_desc">已选的应用直连，其余应用走 VPN。</string>
+    <string name="split_mode_include_desc">只有已选的应用走 VPN，其余直连。</string>
+    <string name="split_tunnel_selected_count">已选 %1$d 个</string>
+    <string name="split_tunnel_empty_hint">未选择任何应用：所有应用都走 VPN。</string>
+    <string name="split_tunnel_search">搜索应用</string>
+    <string name="split_tunnel_hint">自动保存，下次连接时生效。</string>
+    <string name="split_tunnel_loading">正在加载应用…</string>
+    <!-- Sites 空状态 -->
+    <string name="site_empty_title">还没有站点</string>
+    <string name="site_empty_desc">添加站点后，会显示在这里。</string>
+    <string name="site_empty_add">添加站点</string>
+    <string name="site_empty_login_title">登录后同步你的站点</string>
+    <string name="site_empty_login_desc">站点保存在账号里，换设备也能用。</string>
+    <string name="site_empty_login">登录</string>
 </resources>

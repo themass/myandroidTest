@@ -35,6 +35,8 @@ public final class ProxyFallbackChain implements CharonVpnSessionRepository.Prox
     private int failuresOnCurrent;
     /** 已经从第一条切走的次数。 */
     private int switches;
+    /** 上一步是不是"真的换了一条线路"（首连和对同一线路的重试都不算）。 */
+    private boolean lastStepWasSwitch;
 
     public ProxyFallbackChain(@NonNull List<ProxyLinkSelector.Candidate> candidates,
                               @NonNull Connector connector) {
@@ -67,16 +69,28 @@ public final class ProxyFallbackChain implements CharonVpnSessionRepository.Prox
                 return;
             }
             index = 0;
+            lastStepWasSwitch = false;
         } else if (failuresOnCurrent < RETRIES_PER_LINE) {
             failuresOnCurrent++;
+            lastStepWasSwitch = false;
         } else if (switches < MAX_SWITCHES && index + 1 < candidates.size()) {
             index++;
             switches++;
             failuresOnCurrent = 0;
+            lastStepWasSwitch = true;
         } else {
             return;
         }
         connector.connect(candidates.get(index));
+    }
+
+
+    /**
+     * 上一步是不是真的换了一条线路。首连、以及对同一条线路的重试都返回 false——
+     * 界面只在真正的换线时提示用户，避免每次重试都弹一次。
+     */
+    public boolean lastStepWasSwitch() {
+        return lastStepWasSwitch;
     }
 
     /** 当前尝试的候选；还没开始或已经用完返回 null。 */

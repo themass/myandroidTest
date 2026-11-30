@@ -19,6 +19,13 @@
     <string name="tab_index">Home</string>
     <string name="tab_local">Loc</string>
     <string name="tab_sites">Sites</string>
+    <!-- Sites 空状态 -->
+    <string name="site_empty_title">No sites yet</string>
+    <string name="site_empty_desc">Add a site and it will show up here.</string>
+    <string name="site_empty_add">Add site</string>
+    <string name="site_empty_login_title">Sign in to sync your sites</string>
+    <string name="site_empty_login_desc">Your saved sites follow your account.</string>
+    <string name="site_empty_login">Sign in</string>
     <string name="tab_tag_index">index</string>
     <string name="tab_tag_local">local</string>
     <string name="tab_tag_sites">sites</string>
@@ -403,6 +410,8 @@ The log is sent once, only after you agree, and is used solely for diagnosing bu
     <string name="reward_redeemed">VIP time added</string>
     <string name="reward_ad_unavailable">No ad available right now. Try again later.</string>
     <string name="proxy_trying">Trying…</string>
+    <string name="proxy_switching">Trying a better line…</string>
+    <string name="vpn_still_trying">Still trying to connect…</string>
     <string name="reward_daily_limit">You have reached today\'s limit. Come back tomorrow.</string>
     <!-- 网络体检 -->
     <string name="setting_net_check">Network check</string>
@@ -424,6 +433,8 @@ The log is sent once, only after you agree, and is used solely for diagnosing bu
     <string name="split_tunnel_empty_hint">No apps selected: all apps use the VPN.</string>
     <string name="split_tunnel_selected_count">Selected: %1$d</string>
     <string name="split_tunnel_search">Search apps</string>
+    <string name="split_tunnel_only_selected">Selected apps</string>
+    <string name="split_tunnel_no_selected">No apps selected yet.</string>
     <string name="split_tunnel_hint">Saved automatically. Applies on your next connection.</string>
     <string name="split_tunnel_loading">Loading apps…</string>
     <string name="split_reconnect_title">Reconnect to apply</string>

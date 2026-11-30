@@ -76,6 +76,22 @@ public class ProxyFallbackChainTest {
         assertEquals("hysteria2", chain.current().protocol);
     }
 
+    /** 只有真正换线路那一步才算切换：首连和对同一条线路的重试都不算。 */
+    @Test
+    public void onlyRealLineChangesCountAsSwitch() throws Exception {
+        ProxyFallbackChain chain = new ProxyFallbackChain(threeCandidates(), c -> { });
+        chain.connectNext();                      // 首连 trojan
+        assertFalse(chain.lastStepWasSwitch());
+        chain.connectNext();                      // trojan 重试
+        assertFalse(chain.lastStepWasSwitch());
+        chain.connectNext();                      // → hysteria2
+        assertTrue(chain.lastStepWasSwitch());
+        chain.connectNext();                      // hysteria2 重试
+        assertFalse(chain.lastStepWasSwitch());
+        chain.connectNext();                      // → shadowsocks
+        assertTrue(chain.lastStepWasSwitch());
+    }
+
     @Test
     public void currentIsNullBeforeStart() throws Exception {
         ProxyFallbackChain chain = new ProxyFallbackChain(threeCandidates(), c -> { });
