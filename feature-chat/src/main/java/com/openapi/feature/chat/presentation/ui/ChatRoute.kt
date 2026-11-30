@@ -299,12 +299,13 @@ fun ChatRoute(
                     is MessageAction.RetryImage -> viewModel.onRetryImage(message.id, action.index)
                     MessageAction.Edit -> viewModel.onEditMessage(message.id)
                     MessageAction.Speak -> viewModel.onSpeakMessage(context, message)
-                    MessageAction.Like -> {
-                        viewModel.onToggleLike(message.id)
-                        // 本地收藏是切换语义：每次点击都调用一次，和界面状态保持一致
-                        ChatMessageActions.toggleLike(context, message.id)
-                    }
-                    MessageAction.Dislike -> Unit // 由 ChatScreen 弹反馈框，提交后走 onFeedback
+                    // 点赞：三态切换（赞/取消），W2 起真写服务端 `PUT .../feedback`。
+                    // 旧版还额外往本地收藏写一条 CHAT_OK——那是把「评价」当成「收藏」，
+                    // 两个独立意图；遗留的收藏行没有任何界面读取，已退役（FavoriteScreen 不认这个类型）。
+                    MessageAction.Like -> viewModel.onToggleLike(message.id)
+                    // 踩本身也是评价：点一下就落库（与赞互斥）。文字评论是另一件事——
+                    // /v1 的反馈契约只有 like|dislike，没有评论字段，所以评论仍走旧表单（见 onFeedback）。
+                    MessageAction.Dislike -> viewModel.onToggleDislike(message.id)
                     MessageAction.Share -> if (message.text.isNotBlank()) ChatPlatform.share(context, message.text)
                     MessageAction.Regenerate -> viewModel.onRegenerate(message.id)
                     MessageAction.PlayVoice -> message.voice?.let { AudioPlayer.toggle(message.id, it.uri) }
@@ -315,9 +316,11 @@ fun ChatRoute(
                         ChatPlatform.openMap(context, action.location.latitude, action.location.longitude)
                 }
             },
+            // 文字评论：/v1 的反馈契约只有 like|dislike，**没有评论字段**，所以这段仍走旧表单链路
+            // （ChatMessageActions.sendFeedback 的字段与旧版一致，见该文件的纪律注释）。
+            // 踩这个评价本身已在 MessageAction.Dislike 处落库，这里不再重复记账。
             onFeedback = { message, text ->
                 ChatMessageActions.sendFeedback(context, message.id, text)
-                viewModel.onDisliked(message.id)
             },
             onCharacterSelected = viewModel::onCharacterSelected,
             onCreateCharacter = viewModel::onCreateCharacter,

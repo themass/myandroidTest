@@ -26,8 +26,7 @@ class ChatItemMapperImagesTest {
             ),
             playback = AudioPlayback(),
             speakingId = null,
-            likedIds = emptySet(),
-            dislikedIds = emptySet(),
+            feedback = emptyMap(),
         ).single().parts.filterIsInstance<MessagePart.Images>().singleOrNull()
 
     @Test

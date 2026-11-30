@@ -165,6 +165,15 @@ class AgentChatRemote(
     fun editMessage(messageId: Long, content: String): AgentMessageVo =
         call("PATCH", "/messages/$messageId", JSONObject().put("content", content)).toMessage()
 
+    /**
+     * 写「喜欢/不喜欢」（W2）：`PUT /sessions/{sid}/messages/{mid}/feedback`。
+     * 契约（agent-docs main `chat.py::put_feedback`，2026-11-30 一手核对）：body **必带** `feedback`
+     * 键（缺键 pydantic 422），值 like|dislike|null（null=取消）；幂等；不可评价（用户自己的消息/
+     * 别人的/已删/会话对不上）404。响应与历史行同形。不查回合锁：生成中也能评上一条。
+     */
+    fun putFeedback(sessionId: Long, messageId: Long, feedback: String?): AgentMessageVo =
+        call("PUT", "/sessions/$sessionId/messages/$messageId/feedback", buildFeedbackBody(feedback)).toMessage()
+
     fun deleteMessage(messageId: Long) {
         callVoid("DELETE", "/messages/$messageId", null)
     }
@@ -434,10 +443,24 @@ internal fun JSONObject.toAgentMessageVo(): AgentMessageVo = AgentMessageVo(
         if (lat.isNaN() || lng.isNaN()) null
         else AgentLocationVo(lat, lng, loc.optInt("accuracy_m", -1).takeIf { it >= 0 })
     },
+    // 「喜欢/不喜欢」：服务端只在有值时带这个键（缺键=无反馈，不是坏数据）。
+    // 脏值走 Feedback.normalize 归一——协议外取值不能让界面画出选中态。
+    feedback = com.openapi.feature.chat.domain.model.Feedback.normalize(
+        if (has("feedback") && !isNull("feedback")) optString("feedback", "") else null,
+    ),
 )
 
 private fun org.json.JSONArray?.orEmptyObjects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+/**
+ * 反馈请求体：`{"feedback": "like"|"dislike"|null}`。
+ *
+ * 取消必须写**显式 null**：org.json 的 `put(key, null)` 是把键删掉，那样服务端 pydantic
+ * 会在进业务前就 422（契约里 feedback 键是必填的），用户点「取消点赞」会静默失败。
+ */
+internal fun buildFeedbackBody(feedback: String?): JSONObject =
+    JSONObject().put("feedback", feedback ?: JSONObject.NULL)
 
 /**
  * 组装 `POST /sessions/{id}/messages` 的请求体。text 和 client_message_id 恒在；
@@ -492,6 +515,11 @@ data class AgentMessageVo(
     val attachments: List<AgentAttachmentVo> = emptyList(),
     /** kind=="location" 的行携带坐标，其余行为 null。 */
     val location: AgentLocationVo? = null,
+    /**
+     * 「喜欢/不喜欢」（like|dislike，null=无反馈）。服务端历史**只在有值时带**这个键，
+     * 协议外的脏值在 JSON 边界归一成 null（见 toAgentMessageVo）。
+     */
+    val feedback: String? = null,
 )
 
 data class AgentHistoryPage(val items: List<AgentMessageVo>, val hasMore: Boolean)

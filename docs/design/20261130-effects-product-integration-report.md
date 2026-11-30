@@ -102,6 +102,34 @@ CPU +5pts、SF fps ≥55）。
   （`LottieFxLayer` 启动全量 prewarm，词条 +2 的 IO 成本要读数不猜）。
 
 ### W2 —— 事件类两条 + chat 微交互（S3 S4 + C2 C3）
+
+> **落地记录（2026-11-30，本会话）**：chat 面已落，效果词表两条未动（见下）。
+>
+> - **C2 反馈持久化真接上了**（走「接真持久化」分支：104 生产 alembic head=0005、`feedback` 列已在）。
+>   契约一手核对自 agent-docs main `myproject/companion-agent/server/src/companion/api/http/routers/chat.py`
+>   （`put_feedback` L325 + `_message_json` L85-88），不是 2026-11-26 那条口述笔记。要点：body **必带**
+>   `feedback` 键（缺键 pydantic 422；`JSONObject.put(k,null)` 会删键，取消必须写显式 NULL）；
+>   历史**只在有值时带**这个键（缺键=无反馈，不是坏数据）；404=不可评价（WHERE 带 role/owner/deleted）；
+>   **不查回合锁**，所以生成中也能评上一条。钉子：`AgentFeedbackContractTest`。
+> - **改前现状**（调查所得，不是假设）：点赞**根本没接这条契约**——写的是本地收藏
+>   `FavoriteUtil(CHAT_OK)`，点踩走旧表单 `CHAT_FEEDBACK_URL`，历史 JSON 的 `feedback` 键端上完全不解析
+>   （正是当年 `interrupted` 被丢掉那个坑的复发点）。现已切到 PUT，收藏那条退役
+>   （遗留 CHAT_OK 行没有任何界面读取：`FavoriteScreen` 的类型映射不认它）。
+> - **状态形状**：`likedIds`/`dislikedIds` 两个集合 → 一份「乐观覆盖层」`Map<id, String?>`，
+>   渲染只有一条口径（有覆盖层条目用它、否则退回消息行自带的服务端值）。取消要留**值为 null 的墓碑条目**，
+>   缺条目=跟随旧行值会把刚取消的赞画回来；写失败撤条目自动落回服务端真相。
+>   字面量收在 `Feedback{Like,Dislike,normalize}` 一处，脏值归一 null（协议外取值不画选中态）。
+> - **未扩面**（明确不做）：文字评论仍走旧表单——`/v1` 契约只有 `like|dislike`，**没有评论字段**，
+>   端侧不臆造；要落 v1 得先扩服务端，属另一条任务线。点踩的「评价」与「评论」现在分两步各自成立。
+> - **C1/C3 动效层已落**（chatkit 纯决策层 + 渲染消费）：`MotionSpec` 令牌、`LikeBurst`
+>   （8 火星极角 `i/8·2π+0.2`、错开出场同时长、半径归一分数画在芯片内——卡片会裁剪）、
+>   `CopyMorph`（对勾按**长度**占比顺序划线→停留→换回，不是按点数对半分）。
+>   钉在 `FxMotionTest`，渲染层只乘芯片半边、不在 UI 里算三角函数。系统「移除动画」
+>   （`ANIMATOR_DURATION_SCALE==0`，与舞台 `FxRenderPolicy` 同源判据）下两个都不放。
+>   注：#26 的「计数滚动」没做——footer 没有计数可滚，那是列表级特性，不硬造。
+> - **效果词表两条（红包雨/音乐音符）没进**：与并发线（model-library）无冲突，但排在反馈链之后，
+>   留下一刀；W1 的两条已进。
+
 - 进词表：`fx_red_envelope`（事件/FULL，coins 生成器变体）、`fx_music_notes`（事件/HEAD）。
 - chat 面：`MessageFooter` ThumbUp→Like Burst（#26：8 火花极坐标 `i/8·2π+0.2` + 计数滚动）、
   Copy→morph（#25 check dashoffset→PathMeasure）。消费 W1 的 MotionSpec 令牌。

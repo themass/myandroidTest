@@ -91,6 +91,20 @@ interface ChatRepository {
      */
     suspend fun deleteMessage(sessionId: Long, messageId: String): Boolean
 
+    /**
+     * 写「喜欢/不喜欢」（W2 反馈持久化，2026-11-30）。
+     * [feedback] 取值 `"like"` / `"dislike"` / null（null=取消）——与服务端 `Literal[...] | None` 同形，
+     * 契约一手核对自 agent-docs main 的 `chat.py::put_feedback`（幂等、切换覆盖、不可评价 404）。
+     *
+     * @param messageId 必须是服务端消息 id（数字）：`local-assistant-*` 这类没拿到正式 id 的
+     *   气泡发不出去，实现按 false 处理（调用方回滚乐观态）。
+     * @return 服务端接受返回 true；网络失败/404/坏 id 返回 false。
+     *
+     * 默认 false：旧后端（Java 链路）没有这个端点。旧版的「点赞进本地收藏」不是这条链
+     * ——点赞是评价，不是收藏，两个独立意图（遗留的 CHAT_OK 收藏行没有任何界面读取）。
+     */
+    suspend fun setFeedback(sessionId: Long, messageId: String, feedback: String?): Boolean = false
+
     /** 只清本地缓存里该会话的消息（服务端已清空后调用）。 */
     suspend fun clearLocalMessages(sessionId: Long)
 

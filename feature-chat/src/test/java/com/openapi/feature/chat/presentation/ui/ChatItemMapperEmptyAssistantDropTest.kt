@@ -29,8 +29,7 @@ class ChatItemMapperEmptyAssistantDropTest {
         messages = messages.toList(),
         playback = AudioPlayback(),
         speakingId = null,
-        likedIds = emptySet(),
-        dislikedIds = emptySet(),
+        feedback = emptyMap(),
     )
 
     @Test

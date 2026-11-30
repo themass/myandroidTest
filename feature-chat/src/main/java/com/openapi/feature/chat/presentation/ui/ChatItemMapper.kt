@@ -3,6 +3,7 @@ package com.openapi.feature.chat.presentation.ui
 import com.openapi.feature.chat.domain.model.ChatMessage
 import com.openapi.feature.chat.domain.model.ChatRole
 import com.openapi.feature.chat.domain.model.DeliveryStatus
+import com.openapi.feature.chat.domain.model.Feedback
 import com.openapi.chatkit.model.ChatItem
 import com.openapi.chatkit.model.MessagePart
 import com.openapi.chatkit.model.Reaction
@@ -20,9 +21,11 @@ internal object ChatItemMapper {
         messages: List<ChatMessage>,
         playback: AudioPlayback,
         speakingId: String?,
-        likedIds: Set<String>,
-        dislikedIds: Set<String>,
+        feedback: Map<String, String?>,
     ): List<ChatItem> = messages.map { message ->
+        // 反馈的渲染口径只有一条：覆盖层有条目（含值为 null 的「刚点了取消」墓碑）就用它，
+        // 没有就退回消息行自带的服务端值。两处状态各自渲染的话，取消与在途写会打架。
+        val reactionValue = if (message.id in feedback) feedback[message.id] else message.feedback
         ChatItem(
             id = message.id,
             key = message.key,
@@ -35,9 +38,9 @@ internal object ChatItemMapper {
             },
             thinking = message.pending && message.text.isEmpty(),
             streaming = message.pending && message.text.isNotEmpty(),
-            reaction = when (message.id) {
-                in likedIds -> Reaction.Like
-                in dislikedIds -> Reaction.Dislike
+            reaction = when (reactionValue) {
+                Feedback.Like -> Reaction.Like
+                Feedback.Dislike -> Reaction.Dislike
                 else -> Reaction.None
             },
             speaking = message.id == speakingId,

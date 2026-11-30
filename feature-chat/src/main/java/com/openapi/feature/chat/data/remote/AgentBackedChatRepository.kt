@@ -420,6 +420,21 @@ class AgentBackedChatRepository(
     }
 
     /**
+     * W2 反馈持久化：`PUT /sessions/{sid}/messages/{mid}/feedback`。
+     *
+     * `local-*` 这类还没拿到服务端正式 id 的气泡发不出去（服务端不认），直接 false，
+     * 调用方回滚乐观态——不能假装写成功过。404（用户自己的消息/别人的/已删/会话对不上）
+     * 同样落到 false：契约把「不可评价」表达成 404，端侧不需要细分。
+     */
+    override suspend fun setFeedback(sessionId: Long, messageId: String, feedback: String?): Boolean {
+        val id = messageId.toLongOrNull() ?: return false
+        if (sessionId <= 0) return false
+        return runCatching {
+            withContext(Dispatchers.IO) { remote.putFeedback(sessionId, id, feedback) }
+        }.onFailure { LogUtil.w("$TAG feedback failed msg=$messageId: ${it.message}") }.isSuccess
+    }
+
+    /**
      * 只删本地缓存行，不问服务端——乐观删除（MessageRemoval）在界面移除的同一刻调它。
      * 缓存行留着的话，「切会话先顶缓存」和兜底对齐会把刚删掉的消息再画出来。
      */
