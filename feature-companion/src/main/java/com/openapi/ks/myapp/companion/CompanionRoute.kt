@@ -781,8 +781,12 @@ fun CompanionRoute(
                 loginRequired = uiState.callLoginRequired,
             ),
             previewState = preview,
-            // 试听按钮只是调试工具：正式包不显示（onPreviewAudio == null 时整行不渲染）。
-            onPreviewAudio = if (dhPrefs.labForced) audioPreview::toggle else null,
+            // 试听按钮只是调试工具：正式包（非 debuggable）不显示，labForced 也只在
+            // 调试包内生效——只看 labForced 时，正式包里该值被设上就会露出调试面。
+            onPreviewAudio = if (
+                dhPrefs.labForced &&
+                context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+            ) audioPreview::toggle else null,
             waveOptions = waveOptions,
             onWaveOptionsChange = { next ->
                 waveOptions = next
