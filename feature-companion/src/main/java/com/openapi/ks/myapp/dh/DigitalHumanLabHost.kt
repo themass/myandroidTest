@@ -433,6 +433,9 @@ fun DigitalHumanLabHost(
                                 stage,
                                 onTap = null,
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结舞台手势（§2.5-5：换形象瞬间误触会把人晃没）。
+                                // 键盘期冻结不在这里——composerOpen 经 LocalStageGestureGuard 在判定器内部合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage),
                         mouthLevel = { mouthNow },
@@ -459,6 +462,8 @@ fun DigitalHumanLabHost(
                                     }
                                 },
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage)
                             .graphicsLayer { scaleX = tapScale; scaleY = tapScale },
@@ -507,6 +512,8 @@ fun DigitalHumanLabHost(
                                 onOrbit = (e as? VrmDigitalHumanEngine)?.let { vrmEngine ->
                                     { deltaDeg -> vrmEngine.onStageOrbit(deltaDeg) }
                                 },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             ),
                         update = { v ->
                             // 触摸脉冲乘在引擎 View 自身的 scale 上（与双指缩放同源，
