@@ -77,6 +77,10 @@ object StageEffectMapper {
         FxAssets.RAINBOW to listOf("rainbow"),
         FxAssets.SHOOTING_STARS to listOf("shooting_stars", "meteor", "meteors"),
         FxAssets.FIREFLIES to listOf("fireflies", "firefly"),
+        // W1（产品结合报告 §3 预审计）：不收 flowers（已归 give_flowers）、
+        // 不收 stars/star（已归 star_eyes）、不收 meteor（已归 shooting_stars）。
+        FxAssets.SAKURA to listOf("sakura", "cherry_blossom", "cherry_blossoms"),
+        FxAssets.STARRY_SKY to listOf("starry_sky", "night_sky", "galaxy"),
     )
 
     private val gestureToAsset: Map<String, String> by lazy {

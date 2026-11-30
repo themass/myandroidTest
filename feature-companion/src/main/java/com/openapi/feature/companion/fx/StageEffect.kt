@@ -102,6 +102,10 @@ object FxAssets {
     const val RAINBOW = "fx_rainbow"
     const val SHOOTING_STARS = "fx_shooting_stars"
     const val FIREFLIES = "fx_fireflies"
+    // 2026-11-30 W1（产品结合报告 §3/§4）：樱花=雪通道变体；星空银河=夜景套装，
+    // 萤火烤在本资产内（氛围循环单槽，星空与萤火虫不同时开）。
+    const val SAKURA = "fx_sakura"
+    const val STARRY_SKY = "fx_starry_sky"
 
     data class Spec(
         val assetId: String,
@@ -156,6 +160,11 @@ object FxAssets {
         Spec(RAINBOW, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(SHOOTING_STARS, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
         Spec(FIREFLIES, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        // 樱花=雪通道变体（下坠+摆动+自转+侧身挤压）；星空银河内含萤火——
+        // 氛围循环是单槽（`LottieFxLayer`），夜景套装只能烤在一条资产里，
+        // 所以本条与 fx_fireflies 不会同时出现在画面上（面板单槽语义）。
+        Spec(SAKURA, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
+        Spec(STARRY_SKY, FxCategory.AMBIENCE, StageEffect.Anchor.FULL),
     )
 
     val all: List<Spec> get() = registered

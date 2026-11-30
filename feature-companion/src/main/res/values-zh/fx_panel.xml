@@ -40,4 +40,6 @@
     <string name="fx_label_rainbow">彩虹</string>
     <string name="fx_label_shooting_stars">流星坠落</string>
     <string name="fx_label_fireflies">萤火虫</string>
+    <string name="fx_label_sakura">樱花飘落</string>
+    <string name="fx_label_starry_sky">星空银河</string>
 </resources>
