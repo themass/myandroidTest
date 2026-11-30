@@ -1,6 +1,7 @@
 package com.openapi.feature.chat.presentation
 
 import com.openapi.feature.chat.domain.model.DeliveryStatus
+import com.openapi.feature.chat.domain.model.Feedback
 import com.openapi.feature.chat.domain.model.MessageKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -98,23 +99,67 @@ internal class ComposerActions(private val state: MutableStateFlow<ChatUiState>)
     }
 }
 
-/** 点赞、点踩：两者互斥。 */
+/**
+ * 一次反馈切换的结果：调用方拿 [next] 去 PUT，失败用 [previous]（点击前的生效值）回滚。
+ */
+internal data class FeedbackChange(val messageId: String, val previous: String?, val next: String?)
+
+/**
+ * 点赞、点踩：三态互斥（无 / like / dislike），切换即覆盖，再点已选中的那个是取消。
+ *
+ * W2 起这份状态是**服务端反馈（`ca_chat_message.feedback`）的乐观覆盖层**：
+ * 生效值 = 覆盖层有条目就用它，没有就退回消息行自带的 `feedback`（渲染口径见 ChatItemMapper）。
+ * 调用方（ChatViewModel）先 toggle 再写服务端——`PUT /v1/sessions/{sid}/messages/{mid}/feedback`，
+ * 契约一手核对自 agent-docs main 的 `chat.py::put_feedback`（body 必带 feedback 键，
+ * 值 like|dislike|null；404=不可评价；幂等），失败 [rollback]。
+ * 历史刷新不需要重建这份镜像：覆盖层只压「在途」那几百毫秒，写成功后两边同值。
+ *
+ * 旧版「点赞进本地收藏 FavoriteUtil(CHAT_OK)」已退役——点赞不是收藏，是两个独立意图
+ * （遗留的 CHAT_OK 行没有任何界面读取：FavoriteScreen 的类型映射不认它）。
+ */
 internal class FeedbackActions(private val state: MutableStateFlow<ChatUiState>) {
 
-    /** 返回切换后是否为「已赞」。点赞会取消点踩。 */
-    fun toggleLike(messageId: String): Boolean {
-        val liked = messageId !in state.value.likedIds
-        state.update {
-            it.copy(
-                likedIds = if (liked) it.likedIds + messageId else it.likedIds - messageId,
-                dislikedIds = it.dislikedIds - messageId,
-            )
-        }
-        return liked
+    /** 点赞切换：已赞→取消（null），其他→赞（覆盖踩）。 */
+    fun toggleLike(messageId: String): FeedbackChange =
+        toggle(messageId, if (effective(messageId) == Feedback.Like) null else Feedback.Like)
+
+    /** 点踩切换：已踩→取消（null），其他→踩（覆盖赞）。 */
+    fun toggleDislike(messageId: String): FeedbackChange =
+        toggle(messageId, if (effective(messageId) == Feedback.Dislike) null else Feedback.Dislike)
+
+    /** 写失败回滚：把生效值恢复成点击前的那个，撤掉与消息行相同的覆盖（不留可漂移的副本）。 */
+    fun rollback(change: FeedbackChange) {
+        applyOverride(change.messageId, rowValue(change.messageId), change.previous)
     }
 
-    /** 点踩并提交反馈后调用。点踩会取消点赞。 */
-    fun disliked(messageId: String) {
-        state.update { it.copy(dislikedIds = it.dislikedIds + messageId, likedIds = it.likedIds - messageId) }
+    private fun effective(messageId: String): String? {
+        val s = state.value
+        return if (messageId in s.feedback) s.feedback[messageId]
+        else s.messages.firstOrNull { it.id == messageId }?.feedback
+    }
+
+    private fun rowValue(messageId: String): String? =
+        state.value.messages.firstOrNull { it.id == messageId }?.feedback
+
+    private fun toggle(messageId: String, next: String?): FeedbackChange {
+        val previous = effective(messageId)
+        applyOverride(messageId, rowValue(messageId), next)
+        return FeedbackChange(messageId, previous, next)
+    }
+
+    /**
+     * 覆盖层的唯一写入规则：**目标生效值与消息行的服务端值相同就删条目，不同就写条目**
+     * （值可以是 null——那是「用户刚点了取消、服务端那行还挂着旧评价」的墓碑）。
+     *
+     * 为什么必须能删：留着与行值相同的副本，等于让界面依赖一份会漂的镜像（刷历史后行值变了、
+     * 副本没变，选中态就说不清是谁的）。为什么必须留 null 墓碑：缺条目 = 跟随行值，
+     * 那样「取消一条服务端已有的赞」会把刚取消的赞再画回来。
+     */
+    private fun applyOverride(messageId: String, row: String?, desired: String?) {
+        state.update {
+            val next = HashMap(it.feedback)
+            if (desired == row) next.remove(messageId) else next[messageId] = desired
+            it.copy(feedback = next)
+        }
     }
 }

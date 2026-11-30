@@ -3,6 +3,7 @@ package com.openapi.feature.chat.presentation
 import com.openapi.feature.chat.domain.model.ChatMessage
 import com.openapi.feature.chat.domain.model.ChatRole
 import com.openapi.feature.chat.domain.model.DeliveryStatus
+import com.openapi.feature.chat.domain.model.Feedback
 import com.openapi.feature.chat.domain.model.FileAttachment
 import com.openapi.feature.chat.domain.model.MessageKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -187,20 +188,89 @@ class ComposerAndFeedbackTest {
         assertEquals("保持", state.value.input)
     }
 
+    // ---- W2：三态反馈（无/like/dislike）+ 乐观覆盖层 + 失败回滚 ----
+    //
+    // 生效值口径只有一条：覆盖层有条目（含值为 null 的「刚点了取消」墓碑）就用它，
+    // 没有就退回消息行自带的服务端值。下面的钉子钉的就是这三态与墓碑，
+    // 换掉旧的 likedIds/dislikedIds 两个集合（那两个集合表达不了取消）。
+
+    private fun feedbackState(vararg rows: ChatMessage) =
+        MutableStateFlow(ChatUiState(messages = rows.toList()))
+
     @Test
-    fun likeAndDislikeAreMutuallyExclusive() {
-        val state = MutableStateFlow(ChatUiState())
-        val feedback = FeedbackActions(state)
-        assertTrue(feedback.toggleLike("a1"))
-        assertEquals(setOf("a1"), state.value.likedIds)
-        feedback.disliked("a1")
-        assertEquals(setOf("a1"), state.value.dislikedIds)
-        assertTrue(state.value.likedIds.isEmpty())
-        // 再点赞：取消点踩，返回 true（现在是已赞）
-        assertTrue(feedback.toggleLike("a1"))
-        assertTrue(state.value.dislikedIds.isEmpty())
-        // 再点一次：取消点赞，返回 false
-        assertFalse(feedback.toggleLike("a1"))
-        assertTrue(state.value.likedIds.isEmpty())
+    fun likeThenDislikeOverridesAndLikeCancelsDislike() {
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答"))
+        val actions = FeedbackActions(state)
+
+        assertEquals(Feedback.Like, actions.toggleLike("a1").next)
+        assertEquals(Feedback.Dislike, actions.toggleDislike("a1").next)
+        assertEquals("切换即覆盖：赞被踩盖掉", Feedback.Dislike, state.value.feedback["a1"])
+    }
+
+    @Test
+    fun tappingTheSelectedOneAgainCancelsIt() {
+        // 服务端这行本来没有评价（feedback=null）。本机点赞再取消：最终生效值与行值相同，
+        // 覆盖层**不需要条目**——渲染退回行值就是「无反馈」。
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答"))
+        val actions = FeedbackActions(state)
+        actions.toggleLike("a1")
+        val cancel = actions.toggleLike("a1")
+        assertNull("再点已赞 = 取消", cancel.next)
+        assertEquals(Feedback.Like, cancel.previous)
+        assertTrue("行值本来就没有，取消后也不必留副本", !state.value.feedback.containsKey("a1"))
+    }
+
+    @Test
+    fun cancellingAFeedbackTheServerAlreadyStoresLeavesANullTombstone() {
+        // 这才是墓碑存在的理由：服务端那行挂着 like，用户点了取消。
+        // 若覆盖层没有条目，渲染会退回行值 → 刚取消的赞被再画回来（用户视角是「点不动」）。
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答").copy(feedback = Feedback.Like))
+        FeedbackActions(state).toggleLike("a1")
+        assertTrue("取消要留墓碑条目", state.value.feedback.containsKey("a1"))
+        assertTrue("墓碑的值是 null", state.value.feedback["a1"] == null)
+    }
+
+    @Test
+    fun rollbackAfterWriteFailureRestoresTheServerRowValue() {
+        // 服务端这条已经是 like（消息行自带），用户点了取消 → PUT 失败 → 回滚。
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答").copy(feedback = Feedback.Like))
+        val actions = FeedbackActions(state)
+        val change = actions.toggleLike("a1")
+        assertNull("乐观取消", state.value.feedback["a1"])
+        actions.rollback(change)
+        // 回滚到行值本身 → 覆盖层条目撤掉，界面落回服务端真相（不留可漂移的副本）。
+        assertTrue("回滚后不留条目", !state.value.feedback.containsKey("a1"))
+    }
+
+    @Test
+    fun aToggleMatchingTheServerRowValueLeavesNoOverrideEntry() {
+        // 服务端是 like，用户切到踩再切回赞：最终值与行值相同，这时不该留覆盖层条目。
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答").copy(feedback = Feedback.Like))
+        val actions = FeedbackActions(state)
+        actions.toggleDislike("a1")
+        actions.toggleLike("a1")
+        assertTrue("与行值相同的最终态不留副本", !state.value.feedback.containsKey("a1"))
+    }
+
+    @Test
+    fun previousIsTheEffectiveValueNotTheOverrideEntry() {
+        // 生效值来自消息行（覆盖层空），previous 必须是 like——回滚要用它，
+        // 拿「覆盖层里有没有条目」当 previous 会把回滚做成 no-op。
+        val state = feedbackState(msg("a1", ChatRole.ASSISTANT, "回答").copy(feedback = Feedback.Dislike))
+        val change = FeedbackActions(state).toggleDislike("a1")
+        assertEquals(Feedback.Dislike, change.previous)
+        assertNull(change.next)
+    }
+
+    @Test
+    fun userRowsAreNotFeedbackTargetsButToggleStillReports() {
+        // 服务端对助手消息外的行给 404（契约里 set_feedback 的 WHERE 带 role）。
+        // 端侧不拦（少一处与服务端不一致的判定），写失败自动回滚——钉子钉的是回滚后没残留。
+        val state = feedbackState(msg("u1", ChatRole.USER, "我问的"))
+        val actions = FeedbackActions(state)
+        val change = actions.toggleLike("u1")
+        assertEquals(Feedback.Like, change.next)
+        actions.rollback(change)
+        assertTrue("回滚后没有残留条目", state.value.feedback.isEmpty())
     }
 }

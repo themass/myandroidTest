@@ -137,8 +137,8 @@ fun ChatScreen(
 ) {
     val playback by AudioPlayer.state.collectAsState()
     val identity = state.assistantIdentity()
-    val items = remember(state.messages, playback, state.speakingMessageId, state.likedIds, state.dislikedIds) {
-        ChatItemMapper.map(state.messages, playback, state.speakingMessageId, state.likedIds, state.dislikedIds)
+    val items = remember(state.messages, playback, state.speakingMessageId, state.feedback) {
+        ChatItemMapper.map(state.messages, playback, state.speakingMessageId, state.feedback)
     }
     val byId = remember(state.messages) { state.messages.associateBy { it.id } }
     // stringResource 不能在 remember 的计算块里调用（@DisallowComposableCalls），先取出来
@@ -256,7 +256,13 @@ fun ChatScreen(
                     val message = byId[item.id] ?: return@ChatMessageList
                     when (action) {
                         MessageAction.Delete -> deleteTarget = message
-                        MessageAction.Dislike -> feedbackTarget = message
+                        // 踩有两层意思，都要发生：①评价本身（like|dislike 落库，走 onMessageAction →
+                        // ViewModel 的乐观写）；②可选的文字评论（弹框，旧表单链路）。
+                        // 只弹框不记账的话，用户点完踩直接关掉框，评价就丢了。
+                        MessageAction.Dislike -> {
+                            onMessageAction(message, action)
+                            feedbackTarget = message
+                        }
                         else -> onMessageAction(message, action)
                     }
                 },

@@ -357,12 +357,28 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    /** 点赞切换，返回切换后是否为「已赞」。点赞会取消点踩。 */
-    fun onToggleLike(messageId: String): Boolean = feedback.toggleLike(messageId)
+    /**
+     * 点赞切换（W2 真持久化）。界面先乐观更新，服务端写失败就回滚——用户看到的是
+     * 「点了立刻有反应，写不进去再落回原状」，而不是「等网络回来才动」。
+     * 生成中也允许评上一条（服务端不查回合锁，契约如此）。
+     */
+    fun onToggleLike(messageId: String) = persistFeedback(feedback.toggleLike(messageId))
 
+    /** 点踩切换：与点赞互斥（切换即覆盖），同样先乐观后写服务端。 */
+    fun onToggleDislike(messageId: String) = persistFeedback(feedback.toggleDislike(messageId))
 
-    /** 点踩并提交反馈后调用。点踩会取消点赞。 */
-    fun onDisliked(messageId: String) = feedback.disliked(messageId)
+    /**
+     * 把一次切换写进服务端（`PUT .../feedback`）。
+     * 失败用 [FeedbackActions.rollback] 撤掉覆盖层条目，界面自动落回消息行的服务端真相。
+     */
+    private fun persistFeedback(change: FeedbackChange) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                repository.setFeedback(_uiState.value.sessionId, change.messageId, change.next)
+            }.getOrDefault(false)
+            if (!ok) feedback.rollback(change)
+        }
+    }
 
 
     /**

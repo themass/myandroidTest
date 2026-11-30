@@ -36,9 +36,20 @@ data class ChatUiState(
     val voiceDraft: VoiceDraft? = null,
     /** 正在播放朗读的那条助手消息 id。 */
     val speakingMessageId: String? = null,
-    /** 点过赞 / 踩的助手消息 id。 */
-    val likedIds: Set<String> = emptySet(),
-    val dislikedIds: Set<String> = emptySet(),
+    /**
+     * 「喜欢/不喜欢」的**乐观覆盖层**：只装「点击已生效、PUT 还在飞」的那几百毫秒。
+     *
+     * 权威是消息行自带的 [com.openapi.feature.chat.domain.model.ChatMessage.feedback]
+     * （服务端 `ca_chat_message.feedback` 列的本机镜像，历史只在有值时带这个键）。渲染口径只有一条
+     * （见 [ui.ChatItemMapper]）：**有覆盖层条目就用它，没有就退回消息行自己的值**。
+     * 条目值可为 null——那是「用户刚点了取消」的墓碑；缺条目才是「跟随服务端」，
+     * 两者必须分开：取消后若直接退回旧行值，会把刚取消掉的赞又画回来。
+     * PUT 失败时 [FeedbackActions.rollback] 撤掉条目，界面自动落回服务端真相。
+     *
+     * 取代旧的 likedIds/dislikedIds 两个集合：两个集合表达不了「取消」这第三态，
+     * 切会话/刷历史时还各自漂移。
+     */
+    val feedback: Map<String, String?> = emptyMap(),
     /** 待发送的附件草稿（图片或文件），显示在输入栏上方，发送时和文字一起发出。 */
     val drafts: List<DraftAttachment> = emptyList(),
     /**

@@ -16,7 +16,7 @@ import org.junit.Test
 class ChatItemMapperQueuedSendTest {
 
     private fun map(vararg messages: ChatMessage) = ChatItemMapper.map(
-        messages.toList(), AudioPlayback(), null, emptySet(), emptySet(),
+        messages.toList(), AudioPlayback(), null, emptyMap(),
     )
 
     @Test
