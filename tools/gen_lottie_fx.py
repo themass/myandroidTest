@@ -1273,6 +1273,102 @@ def fx_starry_sky():
     return comp(1080, 1920, 0, dur, layers, "fx_starry_sky")
 
 
+# ---- fx_red_envelope：红包雨（FULL，事件响应） ------------------------------
+# coins 通道的换形变体（报告 §4 W2）：圆角红封 + 金色封印 + 封口折线，
+# 下落 + 摆动 + 轻微翻转。节日/达成的一次性事件，particles 关仍要播。
+# 圆角不用 rc 原语（与生成器其余形状同一口径：只用 sh/el，少一处 lottie-android 支持面）。
+
+RED_ENVELOPES = [
+    # (x, 宽, delay, sway, 翻转方向)
+    (140, 108, 0, 46, 1), (320, 82, 7, -34, -1), (500, 120, 13, 58, 1),
+    (672, 90, 4, -48, -1), (842, 104, 19, 38, 1), (960, 76, 10, -28, -1),
+    (228, 94, 25, 32, 1), (580, 70, 31, -40, -1), (742, 114, 22, 48, 1),
+]
+
+
+def envelope_shape(w):
+    """红封本体（圆角靠 8 点近似）+ 金色封印 + 封口折线。"""
+    h = w * 1.34
+    c = w * 0.16          # 圆角切入量
+    hw, hh = w / 2, h / 2
+    body = [
+        (-hw + c, -hh), (hw - c, -hh), (hw, -hh + c), (hw, hh - c),
+        (hw - c, hh), (-hw + c, hh), (-hw, hh - c), (-hw, -hh + c),
+    ]
+    seal_r = w * 0.17
+    return [
+        group([poly_path(body), fill((0.86, 0.24, 0.22), 96)]),
+        group([poly_path([(-hw, -hh + h * 0.26), (0, -hh + h * 0.44), (hw, -hh + h * 0.26)],
+                         closed=False),
+               stroke((0.94, 0.72, 0.30), max(3.0, w * 0.05), 88)]),
+        group([ellipse_shape(seal_r, seal_r, (0.98, 0.80, 0.36), 96)]),
+    ]
+
+
+def fx_red_envelope():
+    span = 92
+    layers = []
+    for ind, (x, w, delay, sway, spin) in enumerate(RED_ENVELOPES, start=1):
+        end = delay + span
+        mid = delay + span // 2
+        layers.append(shape_layer(
+            "env-%d" % ind, envelope_shape(w),
+            transform(
+                p=anim([delay, mid, end], [[x, -140], [x + sway, 900], [x - sway, 2100]], 2),
+                o=anim([delay, delay + 6, end - 14, end], [0, 100, 100, 0]),
+                r=anim([delay, mid, end], [0, spin * 9, -spin * 7, 0]),
+                s=static([100, 100], 2),
+            ),
+            ip=delay, op=end, ind=ind))
+    return comp(1080, 1920, 0, 124, layers, "fx_red_envelope")
+
+
+# ---- fx_music_notes：音乐音符（HEAD，事件响应） ----------------------------
+# 三个音符从头顶飘出：椭圆符头 + 符干 + 一面旗，上升 + 左右飘 + 轻转。
+# 她唱歌/听到音乐时的即时反馈（particles 关仍播），锚点头部所以放大态不播（FxRenderPolicy 自动）。
+
+MUSIC_NOTES = [
+    # (x, 尺寸, delay, 漂移, 旋转)
+    (188, 1.00, 0, -26, -12), (268, 0.78, 9, 30, 10), (346, 0.92, 18, -22, -8),
+]
+
+
+def note_shape(scale):
+    """一个音符：符头（扁椭圆、斜一点）+ 符干 + 旗。"""
+    rx, ry = 26 * scale, 19 * scale
+    stem_h = 96 * scale
+    return [
+        group([ellipse_shape(rx, ry, (1.0, 0.86, 0.42), 96)]),
+        group([line_path(rx * 0.92, -ry * 0.35, rx * 0.92, -stem_h),
+               stroke((1.0, 0.86, 0.42), max(4.0, 9 * scale), 96)]),
+        group([poly_path([(rx * 0.92, -stem_h), (rx * 0.92 + 44 * scale, -stem_h + 12 * scale),
+                          (rx * 0.92 + 44 * scale, -stem_h + 40 * scale),
+                          (rx * 0.92, -stem_h + 24 * scale)]),
+               fill((1.0, 0.86, 0.42), 92)]),
+    ]
+
+
+def fx_music_notes():
+    dur = 62
+    layers = []
+    for ind, (x, scale, delay, drift, tilt) in enumerate(MUSIC_NOTES, start=1):
+        end = dur
+        rise = 150 * scale
+        layers.append(shape_layer(
+            "note-%d" % ind, note_shape(scale),
+            transform(
+                p=anim([delay, delay + 16, delay + 34, end],
+                       [[x, 330], [x + drift * 0.4, 330 - rise * 0.55],
+                        [x - drift * 0.5, 330 - rise * 0.85], [x + drift, 330 - rise]], 2),
+                o=anim([delay, delay + 8, end - 14, end], [0, 100, 96, 0]),
+                r=anim([delay, delay + 20, delay + 42, end], [0, tilt, -tilt * 0.5, tilt * 0.2]),
+                s=anim([delay, delay + 12, delay + 26, end],
+                       [[20, 20], [112, 112], [96, 96], [104, 104]], 2),
+            ),
+            ip=delay, op=end, ind=ind))
+    return comp(512, 512, 0, dur, layers, "fx_music_notes")
+
+
 ASSETS = {
     "fx_pat_head": fx_pat_head,
     "fx_wave": fx_wave,
@@ -1308,6 +1404,10 @@ ASSETS = {
     # 萤火**烤在本资产内**（氛围循环是单槽，不为套装扩渲染层）。
     "fx_sakura": fx_sakura,
     "fx_starry_sky": fx_starry_sky,
+    # 2026-11-30 W2（报告 §4）：红包雨=coins 换形变体（事件/FULL）；音乐音符=头部事件。
+    # 两条都是**事件响应**，不是氛围：particles 关也要播（降级判据由 FxWordTableTest 钉）。
+    "fx_red_envelope": fx_red_envelope,
+    "fx_music_notes": fx_music_notes,
 }
 
 

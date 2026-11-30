@@ -28,6 +28,8 @@
 | `fx_fireflies.json` | FULL | 氛围 | `fireflies` / `firefly` | 萤火虫 | 1080×1920 | 同上 |
 | `fx_sakura.json` | FULL | 氛围 | `sakura` / `cherry_blossom`,`cherry_blossoms` | 樱花飘落 | 1080×1920 | 同上 |
 | `fx_starry_sky.json` | FULL | 氛围 | `starry_sky` / `night_sky`,`galaxy` | 星空银河 | 1080×1920 | 同上 |
+| `fx_red_envelope.json` | FULL | 事件响应 | `red_envelope` / `hongbao`,`lucky_money` | 红包雨 | 1080×1920 | 同上 |
+| `fx_music_notes.json` | HEAD | 事件响应 | `music_notes` / `notes`,`singing` | 音乐音符 | 512×512 | 同上 |
 
 **星空银河内含萤火**（2026-11-30 裁决）：氛围循环是**单槽**（`LottieFxLayer.loopAssetId`，
 「循环 1 条 + 一次性 1 条」），所以星空与 `fx_fireflies` 不可能同屏。夜景套装的做法是把萤火烤进

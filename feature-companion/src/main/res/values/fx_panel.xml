@@ -45,4 +45,6 @@
     <string name="fx_label_fireflies">Fireflies</string>
     <string name="fx_label_sakura">Cherry blossoms</string>
     <string name="fx_label_starry_sky">Starry sky</string>
+    <string name="fx_label_red_envelope">Red envelopes</string>
+    <string name="fx_label_music_notes">Music notes</string>
 </resources>

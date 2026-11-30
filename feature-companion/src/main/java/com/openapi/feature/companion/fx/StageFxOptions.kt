@@ -82,6 +82,8 @@ object StageFxOptions {
         FxAssets.FIREFLIES to "萤火虫",
         FxAssets.SAKURA to "樱花飘落",
         FxAssets.STARRY_SKY to "星空银河",
+        FxAssets.RED_ENVELOPE to "红包雨",
+        FxAssets.MUSIC_NOTES to "音乐音符",
     )
 
     /** USER（相机贴纸）label 表——只走贴纸词表，不与舞台特效共享。 */

@@ -81,6 +81,11 @@ object StageEffectMapper {
         // 不收 stars/star（已归 star_eyes）、不收 meteor（已归 shooting_stars）。
         FxAssets.SAKURA to listOf("sakura", "cherry_blossom", "cherry_blossoms"),
         FxAssets.STARRY_SKY to listOf("starry_sky", "night_sky", "galaxy"),
+        // W2（报告 §3 触发词预审）：hongbao 是这条最自然的中文词（拼音已广泛当英文词用），
+        // lucky_money 次之——红包雨不能蹭 coins（那是 fx_coins 的打赏语义）。
+        // music_notes 用 notes/singing；stars、flowers 这类已被别条占走，不重复抢。
+        FxAssets.RED_ENVELOPE to listOf("red_envelope", "hongbao", "lucky_money"),
+        FxAssets.MUSIC_NOTES to listOf("music_notes", "notes", "singing"),
     )
 
     private val gestureToAsset: Map<String, String> by lazy {
