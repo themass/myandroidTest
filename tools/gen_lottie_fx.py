@@ -1125,6 +1125,154 @@ def fx_fireflies():
     return comp(1080, 1920, 0, dur, layers, "fx_fireflies")
 
 
+# ---- fx_sakura：樱花飘落（FULL，氛围）-------------------------------------
+# 雪通道（fx_snow）的变体：花瓣=压扁椭圆，慢速下坠 + 横向摆动 + 自转 + 宽度挤压
+# （侧身翻）——陪伴类头号浪漫氛围。首尾都空（进出场都从 0 淡），与 fx_snow 同一可循环口径。
+# 触发词避开 flowers（已归 fx_give_flowers）/hearts（heart_rain）。
+
+SAKURA = [
+    # (x, sway, scale, delay, spin)
+    (110, 70, 0.9, 0, 220), (240, -60, 0.6, 16, -180), (360, 80, 1.0, 30, 260),
+    (470, -50, 0.7, 8, -200), (580, 65, 0.9, 22, 240), (700, -75, 0.6, 36, -220),
+    (800, 55, 1.0, 12, 200), (910, -60, 0.7, 26, -240), (1010, 50, 0.8, 42, 220),
+    (170, -40, 0.5, 48, -160), (630, 45, 1.1, 50, 260), (870, -35, 0.5, 20, -180),
+]
+
+PETAL_PINKS = [
+    (1.0, 0.78, 0.84), (1.0, 0.70, 0.78), (0.98, 0.85, 0.90), (1.0, 0.64, 0.74),
+]
+
+
+def sakura_petal(scale, color):
+    """花瓣 = 压扁椭圆（只用 fl，不引位图），组内缩放控大小。"""
+    return group([
+        {"ty": "el", "p": static([0, 0], 2), "s": static([46 * scale, 74 * scale], 2)},
+        fill(color, 88),
+    ])
+
+
+def fx_sakura():
+    dur = 150
+    layers = []
+    for ind, (x, sway, scale, delay, spin) in enumerate(SAKURA, start=1):
+        end = delay + dur
+        mid = delay + dur // 2
+        color = PETAL_PINKS[ind % len(PETAL_PINKS)]
+        layers.append(shape_layer(
+            "sakura-%d" % ind, sakura_petal(scale, color),
+            transform(
+                p=anim([delay, delay + dur // 4, mid, delay + 3 * dur // 4, end],
+                       [[x, -140], [x + sway, 380], [x - sway, 920],
+                        [x + sway, 1480], [x - sway, 2060]], 2),
+                o=anim([delay, delay + 14, end - 22, end], [0, 92, 92, 0]),
+                r=anim([delay, end], [0, spin]),
+                # 宽度挤压 = 花瓣翻到侧面的那一下；只有 x 变，像转身不像缩放。
+                s=anim([delay, mid, end], [[100, 100], [70, 100], [100, 100]], 2),
+            ),
+            ip=delay, op=end, ind=len(SAKURA) - ind + 1))
+    return comp(1080, 1920, 0, 200, layers, "fx_sakura")
+
+
+# ---- fx_starry_sky：星空银河（FULL，氛围）---------------------------------
+# 夜景套装按裁决**烤进单资产**（内含萤火）：氛围循环是单槽（LottieFxLayer），
+# 星空与萤火虫同时开只能靠这一条资产，不为套装扩渲染层。fx_fireflies 保留独立选项。
+# 「渐变」用嵌套低透椭圆实现（同 fx_sunlight 的 disc 口径）——生成器不引 `gf` 渐变原语，
+# 免得在 lottie-android 支持面上踩新坑；观感一致，许可与体积都不变。
+# 触发词避开 stars（已归 fx_star_eyes）与 meteor（已归 fx_shooting_stars）。
+
+NIGHT_GLOW = [
+    # (rx, ry, 色, 不透明度)
+    (780, 580, (0.20, 0.28, 0.55), 30),
+    (540, 420, (0.30, 0.42, 0.72), 22),
+    (320, 260, (0.42, 0.56, 0.86), 16),
+]
+
+STARS = [
+    # (x, y, r, delay)
+    (140, 210, 6, 0), (300, 120, 4, 18), (430, 330, 5, 6), (560, 90, 4, 30),
+    (680, 260, 6, 12), (820, 150, 4, 24), (930, 340, 5, 40), (1020, 210, 4, 8),
+    (210, 460, 4, 34), (500, 520, 5, 44), (760, 440, 4, 16), (980, 560, 4, 50),
+    (360, 640, 5, 26), (640, 700, 4, 36),
+]
+
+SKY_FIREFLIES = [
+    # (x, y, r, delay, drift)
+    (200, 1180, 9, 0, 80), (420, 1420, 7, 14, 60),
+    (700, 1260, 10, 6, 95), (900, 1520, 7, 22, 70),
+]
+
+
+def sparkle_star(r):
+    """四角星（两条过心细线）+ 亮芯——星点比圆点更像星，仍只用 st/fl。"""
+    items = []
+    for i in range(2):
+        a = math.radians(90 * i)
+        dx, dy = r * math.cos(a), r * math.sin(a)
+        items.append(group([line_path(-dx, -dy, dx, dy), stroke((0.86, 0.94, 1.0), 2.5, 92)]))
+    items.append(group([ellipse_shape(r * 0.5, r * 0.5, (1.0, 1.0, 1.0), 95)]))
+    return items
+
+
+def fx_starry_sky():
+    dur = 210
+    layers = []
+    # 星点：两峰闪烁，周期错开（同一盏灯会看出是程序）。
+    for ind, (x, y, r, delay) in enumerate(STARS, start=1):
+        end = delay + 96
+        layers.append(shape_layer(
+            "star-%d" % ind, sparkle_star(r),
+            transform(
+                p=static([x, y], 2),
+                o=anim([delay, delay + 8, delay + 26, delay + 38,
+                        delay + 60, delay + 72, end],
+                       [0, 92, 34, 88, 28, 80, 0]),
+                s=anim([delay, delay + 48, end], [[92, 92], [108, 108], [94, 94]], 2),
+            ),
+            ip=delay, op=end, ind=ind))
+    # 内含萤火：夜景套装的主体（与 fx_fireflies 同一画法，四条不是十二条——
+    # 星空已经有 14 个星点，再满就糊）。
+    for ind, (x, y, r, delay, drift) in enumerate(SKY_FIREFLIES, start=1):
+        end = min(delay + 120, dur)
+        layers.append(shape_layer(
+            "fly-%d" % ind,
+            [group(ellipse_items(r * 2.4, r * 2.4, (0.80, 0.98, 0.52), 24)),
+             group(ellipse_items(r, r, (0.95, 1.0, 0.66), 92))],
+            transform(
+                p=anim([delay, delay + 30, delay + 60, delay + 90, end],
+                       [[x, y], [x + drift, y - 52], [x - drift * 0.4, y + 64],
+                        [x + drift * 0.7, y - 26], [x, y + 34]], 2),
+                o=anim([delay, delay + 8, delay + 24, delay + 36, delay + 54,
+                        delay + 66, delay + 84, end],
+                       [0, 90, 28, 88, 22, 84, 30, 0]),
+                r=anim([delay, end], [0, 18 if drift > 70 else -18]),
+                s=anim([delay, delay + 46, end], [[92, 92], [112, 112], [96, 96]], 2),
+            ),
+            ip=delay, op=end, ind=len(STARS) + ind))
+    # 银河主体：一道斜置低透长椭圆，呼吸式显现（首尾同态：0→满→0）。
+    layers.append(shape_layer(
+        "milky",
+        [group(ellipse_items(920, 150, (0.52, 0.62, 0.92), 18))],
+        transform(
+            p=static([540, 520], 2),
+            r=static(-24),
+            o=anim([0, 34, dur - 34, dur], [0, 100, 96, 0]),
+            s=anim([0, dur // 2, dur], [[94, 94], [106, 106], [94, 94]], 2),
+        ),
+        ip=0, op=dur, ind=len(STARS) + len(SKY_FIREFLIES) + 1))
+    # 夜空辉光最后画=垫底（三层嵌套低透椭圆）。
+    for k, (rx, ry, hue, op) in enumerate(NIGHT_GLOW):
+        layers.append(shape_layer(
+            "glow-%d" % (k + 1),
+            [group(ellipse_items(rx, ry, hue, op))],
+            transform(
+                p=static([540, 820], 2),
+                o=anim([0, 30, dur - 30, dur], [0, 100, 96, 0]),
+                s=anim([0, dur // 2, dur], [[96, 96], [104, 104], [96, 96]], 2),
+            ),
+            ip=0, op=dur, ind=len(STARS) + len(SKY_FIREFLIES) + 2 + k))
+    return comp(1080, 1920, 0, dur, layers, "fx_starry_sky")
+
+
 ASSETS = {
     "fx_pat_head": fx_pat_head,
     "fx_wave": fx_wave,
@@ -1156,6 +1304,10 @@ ASSETS = {
     "fx_rainbow": fx_rainbow,
     "fx_shooting_stars": fx_shooting_stars,
     "fx_fireflies": fx_fireflies,
+    # 2026-11-30 W1（产品结合报告 §4）：樱花=雪通道变体；星空银河=夜景套装，
+    # 萤火**烤在本资产内**（氛围循环是单槽，不为套装扩渲染层）。
+    "fx_sakura": fx_sakura,
+    "fx_starry_sky": fx_starry_sky,
 }
 
 

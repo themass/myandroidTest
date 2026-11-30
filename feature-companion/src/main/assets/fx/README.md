@@ -26,6 +26,13 @@
 | `fx_rainbow.json` | FULL | 氛围 | `rainbow` | 彩虹 | 1080×1920 | 同上 |
 | `fx_shooting_stars.json` | FULL | 氛围 | `shooting_stars` / `meteor`,`meteors` | 流星坠落 | 1080×1920 | 同上 |
 | `fx_fireflies.json` | FULL | 氛围 | `fireflies` / `firefly` | 萤火虫 | 1080×1920 | 同上 |
+| `fx_sakura.json` | FULL | 氛围 | `sakura` / `cherry_blossom`,`cherry_blossoms` | 樱花飘落 | 1080×1920 | 同上 |
+| `fx_starry_sky.json` | FULL | 氛围 | `starry_sky` / `night_sky`,`galaxy` | 星空银河 | 1080×1920 | 同上 |
+
+**星空银河内含萤火**（2026-11-30 裁决）：氛围循环是**单槽**（`LottieFxLayer.loopAssetId`，
+「循环 1 条 + 一次性 1 条」），所以星空与 `fx_fireflies` 不可能同屏。夜景套装的做法是把萤火烤进
+`fx_starry_sky` 资产内，而不是给渲染层扩槽；`fx_fireflies` 保留作独立选项。
+「渐变」用嵌套低透椭圆实现，生成器不引 Lottie `gf` 渐变原语（避免在 lottie-android 支持面上踩新坑）。
 
 类别决定降级行为（`FxRenderPolicy`，测试钉死在 `FxWordTableTest`）：
 

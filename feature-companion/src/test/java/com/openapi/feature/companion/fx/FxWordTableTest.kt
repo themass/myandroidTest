@@ -59,6 +59,11 @@ class FxWordTableTest {
         FxAssets.RAINBOW to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
         FxAssets.SHOOTING_STARS to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
         FxAssets.FIREFLIES to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        // 2026-11-30 W1（产品结合报告）：樱花/星空银河都是全屏氛围——particles 关必须停、
+        // 减弱动态下不播、放大态照播，全部自动继承上面那批的降级判据。
+        // 星空银河内含萤火（氛围循环是单槽），所以它与 fx_fireflies 不会同屏。
+        FxAssets.SAKURA to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
+        FxAssets.STARRY_SKY to (StageEffect.Anchor.FULL to FxCategory.AMBIENCE),
     )
 
     @Test
