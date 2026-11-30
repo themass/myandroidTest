@@ -4,6 +4,31 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * her ↔ 角色（`ca_character_her`）绑定字段 `role` 的**三态**。
+ *
+ * 三态必须分开，混起来就是「两个来源同字段不同值」（§3.1a / §3.5 的精确口径）：
+ * - [BOUND]：键在、值是角色 id → 权威绑定，只用它，id 长什么样都不再看；
+ * - [UNBOUND]：键在、值 null（或空串）→ **权威「没绑」**，绝不回退 id 桥——否则绑定表
+ *   永远解释不了任何一行，只要 her_id 恰好按 `<renderer>-<role>-vN` 命名就又被救回来；
+ * - [MISSING]：根本没有这个键（旧服务端 / **104 未部署**）→ 才允许 `roleKeyFromHerId` 兜底，
+ *   线上行为与绑定字段上线前逐字节相同。
+ *
+ * 所以判据是 `has("role")`，不是「值是不是空」。
+ */
+enum class HerRoleBinding { BOUND, UNBOUND, MISSING }
+
+/**
+ * 读 `role` 的三态（list 与 detail 同一份，别写两处）。
+ * `isNull` 与 `has` 都用真实 org.json 的语义，由 HerRoleBindingTest 钉。
+ */
+internal fun parseHerRole(json: JSONObject): Pair<HerRoleBinding, String?> {
+    if (!json.has("role")) return HerRoleBinding.MISSING to null
+    val value = if (json.isNull("role")) null
+    else json.optString("role").trim().takeIf { it.isNotEmpty() }
+    return if (value == null) HerRoleBinding.UNBOUND to null else HerRoleBinding.BOUND to value
+}
+
+/**
  * her 注册表摘要（服务端第一刀 `ca_her_pack`，`GET /v1/hers`）。
  * 呈现实体（renderer + 模型包），不是 persona——见 2026-11-28 persona/her 分层架构 §2。
  * 解析与 [CharacterSummary] 同款纪律：opt* 读取，缺省字段退化成空值，绝不抛。
@@ -30,6 +55,12 @@ data class HerSummary(
     /** 上面那个 URL 的有效期（秒）；0 = 服务端没给，按「很快就过期」处理。 */
     val urlExpiresIn: Int = 0,
     /**
+     * `role`（`ca_character_her` 绑定）的三态；[roleId] 只在 [HerRoleBinding.BOUND] 时非空。
+     * 配对判据走 [com.openapi.ks.myapp.dh.herRoleKey]，不要在消费点各自判三态。
+     */
+    val roleBinding: HerRoleBinding = HerRoleBinding.MISSING,
+    val roleId: String? = null,
+    /**
      * 服务端 payload 的 `touch_zones`（§3.1b 定稿形状）**原文**；空串 = 服务端没给这个字段。
      *
      * 存原文而不是端侧结构：触摸区要在**包旁**才能校验完（cue 的槽位词表与 `HitAreas[].Id`
@@ -39,21 +70,26 @@ data class HerSummary(
     val touchZonesJson: String = "",
 ) {
     companion object {
-        fun from(json: JSONObject) = HerSummary(
-            id = json.optString("id"),
-            name = json.optString("name"),
-            tagline = json.optString("tagline"),
-            renderer = json.optString("renderer"),
-            status = json.optString("status"),
-            packVersion = json.optInt("pack_version"),
-            effectCount = json.optInt("effect_count"),
-            stickerCount = json.optInt("sticker_count"),
-            voiceId = json.optJSONObject("voice_ref")
-                ?.optString("voice_id")?.trim()?.takeIf { it.isNotEmpty() },
-            thumbnailUrl = json.optString("thumbnail_url"),
-            urlExpiresIn = json.optInt("url_expires_in"),
-            touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
-        )
+        fun from(json: JSONObject): HerSummary {
+            val (roleBinding, roleId) = parseHerRole(json)
+            return HerSummary(
+                id = json.optString("id"),
+                name = json.optString("name"),
+                tagline = json.optString("tagline"),
+                renderer = json.optString("renderer"),
+                status = json.optString("status"),
+                packVersion = json.optInt("pack_version"),
+                effectCount = json.optInt("effect_count"),
+                stickerCount = json.optInt("sticker_count"),
+                voiceId = json.optJSONObject("voice_ref")
+                    ?.optString("voice_id")?.trim()?.takeIf { it.isNotEmpty() },
+                thumbnailUrl = json.optString("thumbnail_url"),
+                urlExpiresIn = json.optInt("url_expires_in"),
+                roleBinding = roleBinding,
+                roleId = roleId,
+                touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
+            )
+        }
     }
 }
 
@@ -198,6 +234,9 @@ data class HerDetail(
     val stickers: List<HerAssetItem> = emptyList(),
     val voiceRef: HerVoiceRef? = null,
     val persona: HerPersona? = null,
+    /** `role`（绑定）三态 + 绑定值；与 [HerSummary.roleBinding] 同源（[parseHerRole]）。 */
+    val roleBinding: HerRoleBinding = HerRoleBinding.MISSING,
+    val roleId: String? = null,
     /** `touch_zones` 原文（§3.1b）；空串 = 服务端没给（旧服务端）。见 [HerSummary.touchZonesJson]。 */
     val touchZonesJson: String = "",
 ) {
@@ -217,28 +256,35 @@ data class HerDetail(
         voiceId = voiceRef?.voiceId?.trim()?.takeIf { it.isNotEmpty() },
         thumbnailUrl = thumbnailUrl,
         urlExpiresIn = urlExpiresIn,
+        roleBinding = roleBinding,
+        roleId = roleId,
         touchZonesJson = touchZonesJson,
     )
 
     companion object {
-        fun from(json: JSONObject) = HerDetail(
-            id = json.optString("id"),
-            name = json.optString("name"),
-            tagline = json.optString("tagline"),
-            renderer = json.optString("renderer"),
-            status = json.optString("status"),
-            packVersion = json.optInt("pack_version"),
-            source = json.optString("source"),
-            thumbnailUrl = json.optString("thumbnail_url"),
-            portraitUrl = json.optString("portrait_url"),
-            urlExpiresIn = json.optInt("url_expires_in"),
-            model = json.optJSONObject("model_ref")?.let { HerModelRef.from(it) } ?: HerModelRef.EMPTY,
-            effects = json.optJSONArray("effects").toItemList(),
-            stickers = json.optJSONArray("stickers").toItemList(),
-            voiceRef = json.optJSONObject("voice_ref")?.let { HerVoiceRef.from(it) },
-            persona = json.optJSONObject("persona")?.let { HerPersona.from(it) },
-            touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
-        )
+        fun from(json: JSONObject): HerDetail {
+            val (roleBinding, roleId) = parseHerRole(json)
+            return HerDetail(
+                id = json.optString("id"),
+                name = json.optString("name"),
+                tagline = json.optString("tagline"),
+                renderer = json.optString("renderer"),
+                status = json.optString("status"),
+                packVersion = json.optInt("pack_version"),
+                source = json.optString("source"),
+                thumbnailUrl = json.optString("thumbnail_url"),
+                portraitUrl = json.optString("portrait_url"),
+                urlExpiresIn = json.optInt("url_expires_in"),
+                model = json.optJSONObject("model_ref")?.let { HerModelRef.from(it) } ?: HerModelRef.EMPTY,
+                effects = json.optJSONArray("effects").toItemList(),
+                stickers = json.optJSONArray("stickers").toItemList(),
+                voiceRef = json.optJSONObject("voice_ref")?.let { HerVoiceRef.from(it) },
+                persona = json.optJSONObject("persona")?.let { HerPersona.from(it) },
+                roleBinding = roleBinding,
+                roleId = roleId,
+                touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
+            )
+        }
     }
 }
 

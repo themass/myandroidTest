@@ -2,7 +2,7 @@ package com.openapi.ks.myapp.companion
 
 import com.openapi.ks.myapp.dh.StageChoice
 import com.openapi.ks.myapp.dh.engineIdForRenderer
-import com.openapi.ks.myapp.dh.roleKeyFromHerId
+import com.openapi.ks.myapp.dh.herRoleKey
 
 /**
  * her 列表页（OpenDesign 稿 02「她长什么样」）的纯决策层。UI 只做两件事：画这里给的
@@ -11,9 +11,9 @@ import com.openapi.ks.myapp.dh.roleKeyFromHerId
  * 生效点（persona/her 分层架构 §4「进房」her 半）。
  *
  * 三条不能松的口径：
- * 1. 只列**能证明属于这个角色**的 her：id 桥约定 `<renderer>-<role>-vN`（见
- *    [roleKeyFromHerId]）。端上不维护角色↔her 对照表，证明不了就不列——把别人的形象
- *    列给用户点，比列表空着更糟；
+ * 1. 只列**能证明属于这个角色**的 her：判据是 [herRoleKey]（服务端 `role` 绑定字段权威；
+ *    响应缺这个键时才退回 id 桥约定 `<renderer>-<role>-vN`）。端上不维护角色↔her 对照表，
+ *    证明不了就不列——把别人的形象列给用户点，比列表空着更糟；
  * 2. 卡片可不可点 = 点了能不能兑现：只有发布态、且 renderer 在这端映射得出舞台，才写选择
  *    （草稿与未接入的 renderer 显示出来但不可选，不假装能换）；
  * 3. 高亮没有独立真源：`StageChoice` 里只存「原形象 / 某引擎」，不存 her id，所以
@@ -45,7 +45,7 @@ data class HerListSelection(
 fun hersForRole(hers: List<HerSummary>, roleId: String?): List<HerSummary> {
     if (roleId.isNullOrBlank()) return emptyList()
     return hers
-        .filter { roleKeyFromHerId(it.id, it.renderer) == roleId }
+        .filter { herRoleKey(it) == roleId }
         .sortedByDescending { it.status == STATUS_PUBLISHED }
 }
 
@@ -85,7 +85,7 @@ fun herListSelection(choice: StageChoice, roleId: String?, hers: List<HerSummary
     return when (choice) {
         StageChoice.Unset -> {
             val target = hers.firstOrNull {
-                it.status == STATUS_PUBLISHED && roleKeyFromHerId(it.id, it.renderer) == roleId
+                it.status == STATUS_PUBLISHED && herRoleKey(it) == roleId
             }
             HerListSelection(selectedHerId = target?.id, followingDefault = target != null)
         }

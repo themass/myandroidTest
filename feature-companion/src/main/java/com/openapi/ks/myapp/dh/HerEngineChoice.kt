@@ -1,5 +1,6 @@
 package com.openapi.ks.myapp.dh
 
+import com.openapi.ks.myapp.companion.HerRoleBinding
 import com.openapi.ks.myapp.companion.HerSummary
 
 /**
@@ -36,6 +37,26 @@ fun roleKeyFromHerId(herId: String, renderer: String): String? {
 
 private val VERSIONED_ROLE = Regex("""(.+)-v\d+""")
 
+/**
+ * 这个 her 绑到哪个角色（role_id）——**配对只走这一条**（§3.1a / §3.5）。
+ *
+ * 三态口径（判据是 `has("role")`，不是「值是不是空」）：
+ * - [HerRoleBinding.BOUND] → 用服务端绑定值，**id 长什么样都不再看**（绑定表是权威，
+ *   id 是不透明串：§3.1a 钉死不得从中解析任何东西）；
+ * - [HerRoleBinding.UNBOUND]（键在、值 null）→ **权威「没绑」**，回 null，**绝不走桥**：
+ *   否则只要 her_id 恰好按 `<renderer>-<role>-vN` 命名就会被救回来，绑定表永远解释不了任何一行；
+ * - [HerRoleBinding.MISSING]（旧服务端 / **104 未部署**）→ 才允许 [roleKeyFromHerId] 兜底，
+ *   线上行为与绑定字段上线前逐字节相同。
+ *
+ * 桥的删除触发器 = 104 部署完成（届时连带 `HerEngineChoiceTest` 的三条护栏与服务端播种的
+ * `_bridged()` 过渡警告一起清）。本轮不删、也不扩展它。
+ */
+fun herRoleKey(her: HerSummary): String? = when (her.roleBinding) {
+    HerRoleBinding.BOUND -> her.roleId
+    HerRoleBinding.UNBOUND -> null
+    HerRoleBinding.MISSING -> roleKeyFromHerId(her.id, her.renderer)
+}
+
 /** 只有发布态的包能驱动舞台；draft/retired 视同无 her。 */
 private const val STATUS_PUBLISHED = "published"
 
@@ -62,14 +83,14 @@ fun resolveCallStage(
  * 只是收成一份，让「用哪个引擎」与「用谁的触摸声明」指向同一个 her（两处各写一遍就是
  * 「两个来源同字段不同值」的温床）。
  *
- * 过渡实现（§3.1a）：仍只按 `roleKeyFromHerId` 的命名约定配对。**没有扩展**它：不从 id
- * 推 renderer / version / asset，也不推触摸之外的任何东西。`ca_character_her` 绑定 API
- * 落地时，这条与 `roleKeyFromHerId` 一起删，改读显式绑定字段。
+ * 配对判据是 [herRoleKey]（服务端 `role` 绑定字段优先，桥只在缺键时兜底）——
+ * 三处消费点（这里、`HerListChoice.hersForRole`、`HerListChoice.herListSelection`）
+ * 必须用同一条，否则列表页高亮的那张和通话页生效的那张会分裂。
  */
 internal fun publishedHerForRole(roleId: String?, hers: List<HerSummary>): HerSummary? {
     if (roleId.isNullOrBlank()) return null
     return hers.firstOrNull {
-        it.status == STATUS_PUBLISHED && roleKeyFromHerId(it.id, it.renderer) == roleId
+        it.status == STATUS_PUBLISHED && herRoleKey(it) == roleId
     }
 }
 
