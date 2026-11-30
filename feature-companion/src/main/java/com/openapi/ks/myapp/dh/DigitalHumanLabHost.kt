@@ -166,6 +166,12 @@ fun DigitalHumanLabHost(
      * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
      */
     faceCameraPipActive: Boolean = false,
+    /**
+     * 小窗自带「×」的关闭回调（用户 2026-11-30 真机报障：菜单钮被 Lab 浮层压住，
+     * 小窗开着没有任何关闸，相机常开关不掉）。null = 不显示 ×（保持现行为）。
+     * Route 接到与菜单同一份偏好的关闭链（faceCameraOn=false + faceCamPrefs.enabled=false）。
+     */
+    onFaceCameraClose: (() -> Unit)? = null,
     /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
     onCameraStageGesture: ((String) -> Unit)? = null,
     /**
@@ -595,7 +601,11 @@ fun DigitalHumanLabHost(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 96.dp, end = 16.dp),
+                    // 起点 96→184dp：真机 V2279A（1256×2760px @density 3，≈419dp 宽）上
+                    // header 菜单钮占 y≈52-122dp（bounds [1107,148][1256,310]），旧 96dp
+                    // 起点整块压住它——adb 连点菜单 4 次不弹的取证。让开菜单触达区
+                    // （用户 2026-11-30 报障：右上角菜单找不到 → 小窗没有关闸）。
+                    .padding(top = 184.dp, end = 16.dp),
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
@@ -755,7 +765,7 @@ fun DigitalHumanLabHost(
                 PackageManager.PERMISSION_GRANTED
             if (camOk) {
                 if (faceCameraPipContent != null) {
-                    DraggableCameraPreview { previewModifier ->
+                    DraggableCameraPreview(onClose = onFaceCameraClose) { previewModifier ->
                         faceCameraPipContent(previewModifier, onCameraStageGesture ?: {}, selectedUserSticker)
                     }
                 }
