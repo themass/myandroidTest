@@ -769,8 +769,6 @@ fun CompanionRoute(
                 },
                 loginRequired = uiState.callLoginRequired,
             ),
-            // 摄像头目前不支持；由按钮显示不可用状态，不注入点击回调。
-            cameraAvailable = false,
             previewState = preview,
             // 试听按钮只是调试工具：正式包不显示（onPreviewAudio == null 时整行不渲染）。
             onPreviewAudio = if (
@@ -815,7 +813,6 @@ fun CompanionRoute(
                     chatViewModel.toggleMute()
                 }
             },
-            onToggleCamera = {},
             onSendText = { text ->
                 chatViewModel.onInputChange(text)
                 chatViewModel.send()

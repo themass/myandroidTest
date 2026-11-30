@@ -50,8 +50,6 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -352,9 +350,7 @@ private const val WAVE_BAR_COUNT = 23
  * @param onRetryConnect 连接失败时重试建会话；null 则不显示重试条。
  * @param onHangUp 挂断。
  * @param onToggleMute 切换静音。
- * @param onToggleCamera 切换摄像头。切到开时会同时让调用方去开本地视频轨。
  * @param onSendText 通话中发出的文字。本页负责清空输入框和关闭浮层，不负责别的。
- * @param cameraAvailable 摄像头能力是否可用。false 时按钮显示「即将支持」，不可点击且暴露 disabled 语义。
  * @param modifier 外部布局约束。
  * @param avatarContent 头像插槽。**优先于** [CompanionCallState.avatarEmoji]，
  *   给了就整块渲染在圆形裁剪里（单张立绘、字标这类「头像」从这儿接）。
@@ -370,7 +366,6 @@ fun CompanionCallScreen(
     onRetryConnect: (() -> Unit)? = null,
     onHangUp: () -> Unit,
     onToggleMute: () -> Unit,
-    onToggleCamera: () -> Unit,
     onSendText: (String) -> Unit,
     /**
      * 举手键（C7 一键两义）：她在说=打断，空闲=催她主动说话。
@@ -378,7 +373,6 @@ fun CompanionCallScreen(
      */
     onRaiseHand: () -> Unit = {},
     modifier: Modifier = Modifier,
-    cameraAvailable: Boolean = true,
     avatarContent: (@Composable () -> Unit)? = null,
     avatarStage: (@Composable () -> Unit)? = null,
     remoteVideoContent: (@Composable () -> Unit)? = null,
@@ -591,12 +585,9 @@ fun CompanionCallScreen(
             }
             CallControlBar(
                 isMuted = state.isMuted,
-                cameraActive = state.cameraActive,
-                cameraAvailable = cameraAvailable,
                 composerOpen = composerOpen,
                 agentSpeaking = state.isAgentSpeaking,
                 onToggleMute = onToggleMute,
-                onToggleCamera = onToggleCamera,
                 onOpenComposer = { composerOpen = true },
                 onRaiseHand = onRaiseHand,
                 onHangUp = onHangUp,
@@ -2768,12 +2759,9 @@ private fun CallDisconnectedBanner(
  */
 fun CallControlBar(
     isMuted: Boolean,
-    cameraActive: Boolean,
-    cameraAvailable: Boolean,
     composerOpen: Boolean,
     agentSpeaking: Boolean,
     onToggleMute: () -> Unit,
-    onToggleCamera: () -> Unit,
     onOpenComposer: () -> Unit,
     onRaiseHand: () -> Unit,
     onHangUp: () -> Unit,
@@ -2790,17 +2778,6 @@ fun CallControlBar(
             label = if (isMuted) "取消静音" else "静音",
             active = isMuted,
             onClick = onToggleMute,
-        )
-        ControlButton(
-            icon = if (cameraActive) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
-            label = if (cameraAvailable) {
-                if (cameraActive) "关摄像头" else "摄像头"
-            } else {
-                "即将支持"
-            },
-            active = cameraActive,
-            enabled = cameraAvailable,
-            onClick = onToggleCamera,
         )
         // 一键两义举手键（C7）：她在说=打断，空闲=催她开口。放在静音与文字之间——
         // 它是「关于她」的动作，不该离静音键太远（拇指区同一个）。
