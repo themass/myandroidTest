@@ -4,28 +4,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * her ↔ 角色（`ca_character_her`）绑定字段 `role` 的**三态**。
+ * 读 her ↔ 角色（`ca_character_her`）的绑定字段 `role`（服务端 `14342912`：list 与 detail 都带）。
  *
- * 三态必须分开，混起来就是「两个来源同字段不同值」（§3.1a / §3.5 的精确口径）：
- * - [BOUND]：键在、值是角色 id → 权威绑定，只用它，id 长什么样都不再看；
- * - [UNBOUND]：键在、值 null（或空串）→ **权威「没绑」**，绝不回退 id 桥——否则绑定表
- *   永远解释不了任何一行，只要 her_id 恰好按 `<renderer>-<role>-vN` 命名就又被救回来；
- * - [MISSING]：根本没有这个键（旧服务端 / **104 未部署**）→ 才允许 `roleKeyFromHerId` 兜底，
- *   线上行为与绑定字段上线前逐字节相同。
+ * **端上唯一的配对判据**——id 桥 `roleKeyFromHerId` 已删（§3.1a：104 部署 `0fa20e6c` 后
+ * 删除触发器成立，2026-12-01），所以这里不存在「缺键兜底」那条分支：三种响应形状
+ * （值是角色 id / 值 null / 没有这个键）都收敛成「绑定，或没绑」，回 null 就是「没绑」，
+ * 不抛、不猜、不从 id 反推。
  *
- * 所以判据是 `has("role")`，不是「值是不是空」。
+ * `isNull` 一并挡住「缺键」与「显式 null」——`optString` 对 JSON null 会回字面量 `"null"`
+ * （org.json 语义），所以判空必须在取字符串之前。由 HerRoleBindingTest 钉。
  */
-enum class HerRoleBinding { BOUND, UNBOUND, MISSING }
-
-/**
- * 读 `role` 的三态（list 与 detail 同一份，别写两处）。
- * `isNull` 与 `has` 都用真实 org.json 的语义，由 HerRoleBindingTest 钉。
- */
-internal fun parseHerRole(json: JSONObject): Pair<HerRoleBinding, String?> {
-    if (!json.has("role")) return HerRoleBinding.MISSING to null
-    val value = if (json.isNull("role")) null
-    else json.optString("role").trim().takeIf { it.isNotEmpty() }
-    return if (value == null) HerRoleBinding.UNBOUND to null else HerRoleBinding.BOUND to value
+internal fun parseRoleId(json: JSONObject): String? {
+    if (json.isNull("role")) return null
+    return json.optString("role").trim().takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -55,10 +46,10 @@ data class HerSummary(
     /** 上面那个 URL 的有效期（秒）；0 = 服务端没给，按「很快就过期」处理。 */
     val urlExpiresIn: Int = 0,
     /**
-     * `role`（`ca_character_her` 绑定）的三态；[roleId] 只在 [HerRoleBinding.BOUND] 时非空。
-     * 配对判据走 [com.openapi.ks.myapp.dh.herRoleKey]，不要在消费点各自判三态。
+     * `ca_character_her` 绑定：这个 her 属于哪个角色（role_id）。null = **没绑**
+     * （服务端权威 null、空串，或旧服务端缺键——三者同义，端上一律不列不驱动）。
+     * 这是配对的**唯一**判据：id 是不透明串，绝不从中反推（§3.1a）。
      */
-    val roleBinding: HerRoleBinding = HerRoleBinding.MISSING,
     val roleId: String? = null,
     /**
      * 服务端 payload 的 `touch_zones`（§3.1b 定稿形状）**原文**；空串 = 服务端没给这个字段。
@@ -71,7 +62,6 @@ data class HerSummary(
 ) {
     companion object {
         fun from(json: JSONObject): HerSummary {
-            val (roleBinding, roleId) = parseHerRole(json)
             return HerSummary(
                 id = json.optString("id"),
                 name = json.optString("name"),
@@ -85,8 +75,7 @@ data class HerSummary(
                     ?.optString("voice_id")?.trim()?.takeIf { it.isNotEmpty() },
                 thumbnailUrl = json.optString("thumbnail_url"),
                 urlExpiresIn = json.optInt("url_expires_in"),
-                roleBinding = roleBinding,
-                roleId = roleId,
+                roleId = parseRoleId(json),
                 touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
             )
         }
@@ -234,8 +223,7 @@ data class HerDetail(
     val stickers: List<HerAssetItem> = emptyList(),
     val voiceRef: HerVoiceRef? = null,
     val persona: HerPersona? = null,
-    /** `role`（绑定）三态 + 绑定值；与 [HerSummary.roleBinding] 同源（[parseHerRole]）。 */
-    val roleBinding: HerRoleBinding = HerRoleBinding.MISSING,
+    /** `ca_character_her` 绑定；与 [HerSummary.roleId] 同源（[parseRoleId]）。null = 没绑。 */
     val roleId: String? = null,
     /** `touch_zones` 原文（§3.1b）；空串 = 服务端没给（旧服务端）。见 [HerSummary.touchZonesJson]。 */
     val touchZonesJson: String = "",
@@ -256,14 +244,12 @@ data class HerDetail(
         voiceId = voiceRef?.voiceId?.trim()?.takeIf { it.isNotEmpty() },
         thumbnailUrl = thumbnailUrl,
         urlExpiresIn = urlExpiresIn,
-        roleBinding = roleBinding,
         roleId = roleId,
         touchZonesJson = touchZonesJson,
     )
 
     companion object {
         fun from(json: JSONObject): HerDetail {
-            val (roleBinding, roleId) = parseHerRole(json)
             return HerDetail(
                 id = json.optString("id"),
                 name = json.optString("name"),
@@ -280,8 +266,7 @@ data class HerDetail(
                 stickers = json.optJSONArray("stickers").toItemList(),
                 voiceRef = json.optJSONObject("voice_ref")?.let { HerVoiceRef.from(it) },
                 persona = json.optJSONObject("persona")?.let { HerPersona.from(it) },
-                roleBinding = roleBinding,
-                roleId = roleId,
+                roleId = parseRoleId(json),
                 touchZonesJson = json.optJSONArray("touch_zones")?.toString().orEmpty(),
             )
         }

@@ -79,8 +79,8 @@ class HerListViewModelTest {
         override suspend fun inbox() = error("unused")
     }
 
-    private fun her(id: String, renderer: String, status: String = "published") =
-        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status)
+    private fun her(id: String, renderer: String, status: String = "published", roleId: String? = null) =
+        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status, roleId = roleId)
 
     /** 在 [runTest] 内部建 VM 并等首次载入落地（`advanceUntilIdle` 驱动 init 里那条 launch）。 */
     private fun TestScope.loaded(vararg hers: HerSummary): Pair<HerListViewModel, DhLabPreferences> {
@@ -95,11 +95,11 @@ class HerListViewModelTest {
     @Test
     fun `loading lists only this role's hers and names the role`() = runTest(dispatcher) {
         val (vm, _) = loaded(
-            her("simple-linche-v1", "simple"),
-            her("simple-sudai-v1", "simple"),
+            her("her-pack-11", "simple", roleId = "linche"),
+            her("her-pack-12", "simple", roleId = "sudai"),
         )
         val st = vm.state.value
-        assertEquals(listOf("simple-linche-v1"), st.items.map { it.id })
+        assertEquals(listOf("her-pack-11"), st.items.map { it.id })
         assertEquals("林澈", st.roleName)
         assertFalse(st.loading)
     }
@@ -108,11 +108,11 @@ class HerListViewModelTest {
     fun `picking a live2d her writes the engine choice and the call stage follows`() = runTest(dispatcher) {
         val prefs = DhLabPreferences(ApplicationProvider.getApplicationContext<Context>())
         prefs.callStageChoice = StageChoice.Unset
-        val api = FakeApi(listOf(her("simple-linche-v1", "simple"), her("live2d-linche-v2", "live2d")))
+        val api = FakeApi(listOf(her("her-pack-11", "simple", roleId = "linche"), her("her-pack-14", "live2d", roleId = "linche")))
         val vm = HerListViewModel(HerRegistryStore(api), api, prefs, roleId = "linche")
         advanceUntilIdle()
 
-        val card = vm.state.value.items.first { it.id == "live2d-linche-v2" }
+        val card = vm.state.value.items.first { it.id == "her-pack-14" }
         assertTrue(vm.pick(card))
         assertEquals(StageChoice.Engine(DhEngineId.LIVE2D), prefs.callStageChoice)
         // 通话页那条单一选择点用同一条偏好解出新引擎——「回通话页即用新引擎」的实据。
@@ -126,7 +126,7 @@ class HerListViewModelTest {
     fun `picking the simple her picks the original look explicitly`() = runTest(dispatcher) {
         val prefs = DhLabPreferences(ApplicationProvider.getApplicationContext<Context>())
         prefs.callStageChoice = StageChoice.Unset
-        val api = FakeApi(listOf(her("simple-linche-v1", "simple")))
+        val api = FakeApi(listOf(her("her-pack-11", "simple", roleId = "linche")))
         val vm = HerListViewModel(HerRegistryStore(api), api, prefs, roleId = "linche")
         advanceUntilIdle()
 
@@ -141,8 +141,8 @@ class HerListViewModelTest {
         prefs.callStageChoice = StageChoice.Unset
         val api = FakeApi(
             listOf(
-                her("live2d-linche-v2", "live2d", status = "draft"),
-                her("talkinghead-linche-v1", "talkinghead"),
+                her("her-pack-14", "live2d", status = "draft", roleId = "linche"),
+                her("her-pack-16", "talkinghead", roleId = "linche"),
             ),
         )
         val vm = HerListViewModel(HerRegistryStore(api), api, prefs, roleId = "linche")
@@ -160,7 +160,7 @@ class HerListViewModelTest {
     fun `followServerDefault clears the choice back to unset`() = runTest(dispatcher) {
         val prefs = DhLabPreferences(ApplicationProvider.getApplicationContext<Context>())
         prefs.callStageChoice = StageChoice.Unset
-        val api = FakeApi(listOf(her("live2d-linche-v2", "live2d")))
+        val api = FakeApi(listOf(her("her-pack-14", "live2d", roleId = "linche")))
         val vm = HerListViewModel(HerRegistryStore(api), api, prefs, roleId = "linche")
         advanceUntilIdle()
 

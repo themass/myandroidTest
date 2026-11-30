@@ -14,6 +14,11 @@ import org.junit.Test
  *    生产两行 her 都是 simple，落地后线上行为逐字节不变；
  * 2. 未知 / 空 renderer 一律回 null（回落默认，不猜）——这是「不能因为拉取失败白屏」的另一半；
  * 3. 用户在引擎菜单里手动选过（callStage 非 null）时**不被服务端覆盖**。
+ *
+ * 配对判据（2026-12-01 起）：服务端绑定字段 `role`（`ca_character_her`，list+detail 都带）。
+ * id 桥 `roleKeyFromHerId` **已删**（删除触发器 = 104 部署 `0fa20e6c` 成立）：这里的 fixture
+ * 因此显式带 `roleId`，且 id 长得像不像旧约定都不影响配对——「id 长得像但不匹配 → 按 role 走」
+ * 由 `HerRoleBindingTest` 钉同一语义（服务端 `test_her_id_contract` 的端侧镜像）。
  */
 class HerEngineChoiceTest {
 
@@ -40,59 +45,61 @@ class HerEngineChoiceTest {
         assertNull(engineIdForRenderer(null))
     }
 
-    @Test
-    fun `seed her_id yields the role it is bound to`() {
-        // 播种规则：her_id = <renderer>-<role>-v<N>（服务端第一刀）。
-        assertEquals("linche", roleKeyFromHerId("simple-linche-v1", "simple"))
-        assertEquals("sudai", roleKeyFromHerId("simple-sudai-v1", "simple"))
-    }
-
-    @Test
-    fun `her_id not following the seed convention maps to no role`() {
-        assertNull(roleKeyFromHerId("simple-linche", "live2d"))
-        assertNull(roleKeyFromHerId("linche-v1", "simple"))
-        assertNull(roleKeyFromHerId("simple--v1", "simple"))
-    }
-
-    private fun her(id: String, renderer: String, status: String = "published") =
-        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status)
+    private fun her(
+        id: String,
+        renderer: String,
+        status: String = "published",
+        roleId: String? = null,
+    ) = HerSummary(
+        id = id, name = "", tagline = "", renderer = renderer, status = status, roleId = roleId,
+    )
 
     @Test
     fun `the role's default her picks the engine when the user chose nothing`() {
-        val hers = listOf(her("simple-linche-v1", "simple"), her("live2d-sudai-v1", "live2d"))
+        val hers = listOf(
+            her("her-pack-11", "simple", roleId = "linche"),
+            her("her-pack-12", "live2d", roleId = "sudai"),
+        )
         assertEquals(DhEngineId.LIVE2D, resolveCallStage(StageChoice.Unset, roleId = "sudai", hers = hers))
     }
 
     @Test
     fun `a simple her leaves the stage as it is`() {
-        val hers = listOf(her("simple-linche-v1", "simple"))
+        val hers = listOf(her("her-pack-11", "simple", roleId = "linche"))
         assertNull(resolveCallStage(StageChoice.Unset, roleId = "linche", hers = hers))
     }
 
     @Test
     fun `a role with no her falls back to the current default`() {
-        val hers = listOf(her("simple-linche-v1", "simple"))
+        val hers = listOf(her("her-pack-11", "simple", roleId = "linche"))
         assertNull(resolveCallStage(StageChoice.Unset, roleId = "someone-else", hers = hers))
         assertNull(resolveCallStage(StageChoice.Unset, roleId = null, hers = hers))
         assertNull(resolveCallStage(StageChoice.Unset, roleId = "linche", hers = emptyList()))
     }
 
     @Test
+    fun `an unbound her drives nothing whoever its id looks like`() {
+        // 桥已删的守卫：id 恰好是旧播种约定的样子，但 role=null（权威未绑定）→ 不驱动舞台。
+        val hers = listOf(her("live2d-sudai-v1", "live2d", roleId = null))
+        assertNull(resolveCallStage(StageChoice.Unset, roleId = "sudai", hers = hers))
+    }
+
+    @Test
     fun `the user's explicit engine choice is never overridden by the server`() {
-        val hers = listOf(her("live2d-linche-v1", "live2d"))
+        val hers = listOf(her("her-pack-13", "live2d", roleId = "linche"))
         assertEquals(DhEngineId.VRM, resolveCallStage(StageChoice.Engine(DhEngineId.VRM), roleId = "linche", hers = hers))
     }
 
     @Test
     fun `an explicit choice of the original image is never overridden either`() {
         // 用户显式点过「原来的形象」：将来服务端给 linche 挂 live2d her，也不许换她的脸。
-        val hers = listOf(her("live2d-linche-v1", "live2d"))
+        val hers = listOf(her("her-pack-13", "live2d", roleId = "linche"))
         assertNull(resolveCallStage(StageChoice.Original, roleId = "linche", hers = hers))
     }
 
     @Test
     fun `only published her packs drive the stage`() {
-        val hers = listOf(her("live2d-linche-v1", "live2d", status = "draft"))
+        val hers = listOf(her("her-pack-13", "live2d", status = "draft", roleId = "linche"))
         assertNull(resolveCallStage(StageChoice.Unset, roleId = "linche", hers = hers))
     }
 }

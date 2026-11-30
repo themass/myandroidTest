@@ -254,9 +254,9 @@ class Live2dDigitalHumanEngine(
      * 只存原文：槽位词表与 `HitAreas[].Id` 都在模型包里，声明要贴着包事实才能校验完
      * （[HerTouchPayload.parse]）。设进来即让包事实缓存失效——生效声明可能换源。
      *
-     * **调用侧的「选哪个 her」这一步还没有**：her→角色的绑定字段在服务端 `ca_character_her`，
-     * 而 §3.1a 钉死 `roleKeyFromHerId()` 不得再扩展去推别的。所以这条入口先接好，
-     * 绑定 API 出到客户端后再由组合根喂进来。
+     * **选哪个 her 由调用侧定**：her→角色的绑定字段 `role` 已在服务端 `ca_character_her`
+     * 出到客户端（list+detail 都带），组合根用 `herTouchPayloadForRole` 按它取（§3.1a：
+     * her_id 是不透明串，端上绝不从 id 反推——旧的 id 桥已删）。
      */
     fun setTouchPayload(touchZonesJson: String?) {
         val next = touchZonesJson?.trim()?.takeIf { it.isNotEmpty() }

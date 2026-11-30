@@ -32,19 +32,25 @@ class CallPresentationHeaderTest {
 
     // ---- 底排版本 pill ----
 
-    private fun her(id: String, renderer: String, status: String = "published") =
-        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status)
+    private fun her(id: String, renderer: String, status: String = "published", roleId: String? = null) =
+        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status, roleId = roleId)
 
     @Test
     fun `unset pill shows the server default her id`() {
-        val hers = listOf(her("simple-linche-v1", "simple"), her("simple-sudai-v1", "simple"))
-        assertEquals("simple-linche-v1", callHerVersionPill(StageChoice.Unset, "linche", hers))
+        val hers = listOf(
+            her("her-pack-11", "simple", roleId = "linche"),
+            her("her-pack-12", "simple", roleId = "sudai"),
+        )
+        assertEquals("her-pack-11", callHerVersionPill(StageChoice.Unset, "linche", hers))
     }
 
     @Test
     fun `explicit engine choice pills the server card that can deliver it`() {
-        val hers = listOf(her("simple-linche-v1", "simple"), her("live2d-linche-v2", "live2d"))
-        assertEquals("live2d-linche-v2", callHerVersionPill(StageChoice.Engine(DhEngineId.LIVE2D), "linche", hers))
+        val hers = listOf(
+            her("her-pack-11", "simple", roleId = "linche"),
+            her("her-pack-14", "live2d", roleId = "linche"),
+        )
+        assertEquals("her-pack-14", callHerVersionPill(StageChoice.Engine(DhEngineId.LIVE2D), "linche", hers))
     }
 
     @Test
@@ -52,6 +58,6 @@ class CallPresentationHeaderTest {
         assertNull(callHerVersionPill(StageChoice.Unset, "linche", emptyList()))
         assertNull(callHerVersionPill(StageChoice.Engine(DhEngineId.LIVE2D), "linche", emptyList()))
         // 选了「原来的形象」而没有任何 simple 卡：同样回 null。
-        assertNull(callHerVersionPill(StageChoice.Original, "linche", listOf(her("live2d-linche-v2", "live2d"))))
+        assertNull(callHerVersionPill(StageChoice.Original, "linche", listOf(her("her-pack-14", "live2d", roleId = "linche"))))
     }
 }
