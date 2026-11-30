@@ -45,12 +45,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.openapi.feature.companion.fx.LottieFxLayer
 import com.openapi.feature.companion.fx.FxTarget
+import com.openapi.feature.companion.fx.FxStageTransform
 import com.openapi.feature.companion.fx.StageFxOptions
 import com.openapi.feature.companion.fx.particles.FxParticleSim
 import com.openapi.feature.companion.fx.particles.ParticleFxLayer
@@ -380,7 +383,31 @@ fun DigitalHumanLabHost(
         lastStageArgb = engine to push
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // 视口尺寸：特效叠加层跟随舞台变换要用**分数**平移（引擎的 offset 是 px），
+    // 而 fx 层内部按 Dp 换算——两边不共享单位，所以由宿主在同一个 Box 上量一次 px。
+    // 引擎视口与两条 fx 层都是这个 Box 的 fillMaxSize 兄弟，量到的就是同一个矩形。
+    var stageViewport by remember { mutableStateOf(IntSize.Zero) }
+    val fxStageSnapshot = remember(stage.scale, stage.offsetX, stage.offsetY, stageViewport) {
+        FxStageTransform.Snapshot(
+            scale = stage.scale,
+            offsetXFraction = if (stageViewport.width > 0) {
+                stage.offsetX / stageViewport.width.toFloat()
+            } else {
+                0f
+            },
+            offsetYFraction = if (stageViewport.height > 0) {
+                stage.offsetY / stageViewport.height.toFloat()
+            } else {
+                0f
+            },
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { stageViewport = it },
+    ) {
         when (val e = engine) {
             is SimpleDigitalHumanEngine -> {
                 if (simpleFallback != null && spec == null) {
@@ -523,7 +550,8 @@ fun DigitalHumanLabHost(
             gestureSeq = gestureSeq,
             reducedMotion = reducedMotion,
             particles = particles,
-            stageZoomed = stage.isZoomed,
+            // 跟随舞台捏合/平移（真机缺陷 2026-11-30：默认 1.22 下锚点特效被静默挡掉）。
+            stage = fxStageSnapshot,
             loopAssetId = fxLoopAssetId,
             modifier = Modifier.fillMaxSize(),
         )
@@ -553,7 +581,8 @@ fun DigitalHumanLabHost(
                 gestureSeq = gestureSeq,
                 reducedMotion = reducedMotion,
                 particles = particles,
-                stageZoomed = stage.isZoomed,
+                // 蝴蝶群跟人物一起缩放（默认 1.22 档下以前被 ZOOMED_ANCHOR 整条挡掉）。
+                stage = fxStageSnapshot,
                 pointOverride = particleScale,
                 modifier = Modifier.fillMaxSize(),
             )

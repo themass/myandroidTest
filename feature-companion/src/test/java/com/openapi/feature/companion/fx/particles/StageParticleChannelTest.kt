@@ -76,7 +76,7 @@ class StageParticleChannelTest {
 
     @Test
     fun `particles off stops the particle channel whatever the category`() {
-        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = false, stageZoomed = false)
+        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = false)
         assertEquals(FxRenderPolicy.Mode.SKIP, d.mode)
         // 注意：不是普通事件类的 PASS——CPU 通道在 particles 关时必须全停。
         assertEquals(FxRenderPolicy.SkipReason.PARTICLE_CHANNEL_DISABLED, d.reason)
@@ -84,21 +84,27 @@ class StageParticleChannelTest {
 
     @Test
     fun `reduced motion never plays the particle channel - no static frame to fall back to`() {
-        val d = FxRenderPolicy.decide(butterfly, reducedMotion = true, particles = true, stageZoomed = false)
+        val d = FxRenderPolicy.decide(butterfly, reducedMotion = true, particles = true)
         assertEquals(FxRenderPolicy.Mode.SKIP, d.mode)
         assertEquals(FxRenderPolicy.SkipReason.PARTICLE_CHANNEL_REDUCED_MOTION, d.reason)
     }
 
+    /**
+     * 断言**反转**过的旧钉子（真机 2026-11-30，方案 a）：旧断言是放大态 SKIP(ZOOMED_ANCHOR)，
+     * 而 LabHost 对 LIVE2D 默认 `scale = 1.22f` ——于是蝴蝶在默认态下永远不画，perf 取数三轮
+     * 全是空转读数。现在叠加层跟随舞台变换（[com.openapi.feature.companion.fx.FxStageTransform]），
+     * 放大不再是判据；缩放下的对齐由 FxStageTransformTest 钉。
+     */
     @Test
-    fun `zoomed stage skips the body anchored swarm`() {
-        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = true, stageZoomed = true)
-        assertEquals(FxRenderPolicy.Mode.SKIP, d.mode)
-        assertEquals(FxRenderPolicy.SkipReason.ZOOMED_ANCHOR, d.reason)
+    fun `a zoomed stage still plays the swarm because the layer now follows the stage`() {
+        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = true)
+        assertEquals(FxRenderPolicy.Mode.PLAY, d.mode)
+        assertNull(d.reason)
     }
 
     @Test
     fun `all three inputs open plays it`() {
-        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = true, stageZoomed = false)
+        val d = FxRenderPolicy.decide(butterfly, reducedMotion = false, particles = true)
         assertEquals(FxRenderPolicy.Mode.PLAY, d.mode)
         assertNull(d.reason)
     }

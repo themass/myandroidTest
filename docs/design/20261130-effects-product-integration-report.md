@@ -188,6 +188,40 @@ CPU +5pts、SF fps ≥55）。
 > （补点若仍按出厂 96 补，「512 的读数」其实只有 96 点在跑——差分会好看但数字是假的）。
 
 
+> **产品缺陷 D1（真机 2026-11-30，装机走查抓到；已修=方案 a）**
+>
+> 现象：V2279A 通话页 LIVE2D 档下，蝴蝶粒子群不可见（BodyColor `FFC966` ±12 紧匹配逐像素计数
+> 全程平坦 ±35），而同页同触发链的 `fireworks` 可见。**根因**：`DigitalHumanLabHost` 对 LIVE2D
+> 无条件 `stage.scale = 1.22f`（默认略放大才看得清唇形，`776de067`）→ `isZoomed = scale > 1.01f`
+> 恒真 → `FxRenderPolicy` 的 `ZOOMED_ANCHOR` 把全部非 FULL 锚点特效**静默** SKIP。
+> 两条规则同日（11-23）落地、互不测试：`faa2911e` 引入闸，`776de067` 引入默认放大。
+>
+> **波及面（记入验收账，修完必须「眼见为实」）**：29 条资产里 19 条 FULL、**10 条非 FULL**
+> ——`fx_pat_head`(HEAD) `fx_wave`(HAND) `fx_cat_ears` `fx_star_eyes` `fx_blush`(HEAD)
+> `fx_bubbles`(BODY) `fx_halo`(BODY) `fx_sparkle`(HAND) `fx_music_notes`(HEAD) `fx_butterfly`(BODY)。
+> LIVE2D 默认态下这 10 条一条都不画，含猫耳/星星眼/脸红这类贴脸反馈——**用户现在根本看不到**。
+> 附带损失：6a 粒子通道的 b 段 perf 取数三轮全是空转读数（policy SKIP → sim 根本不构造），
+> 已作废重跑。SIMPLE 档走 `reset()`=1x，所以这条以前不暴露。
+>
+> **修法（方案 a：叠加层跟随舞台变换）**：新增纯函数 `FxStageTransform`
+> （`screen = C + (p−C)·scale + offsetFraction·viewport`，原点=视口中心，与引擎 View /
+> `graphicsLayer` 的默认 pivot 同一个；偏移用视口分数，因为 fx 层按 Dp、宿主按 px，两边不共享单位）。
+> 两条渲染层的 `stageZoomed: Boolean` → `stage: FxStageTransform.Snapshot`（默认 `IDENTITY`=不跟随，
+> 无舞台的 Lab 对比页不必传）；宿主在外层 Box `onSizeChanged` 量一次视口 px 换算进快照。
+> **`ZOOMED_ANCHOR` SKIP 分支退役**（枚举值保留只为旧日志可读，不再有代码返回它，
+> 由 `FxRenderPolicyTest.retired_reason_is_never_returned` 扫全表×全降级组合钉住）。
+> `FULL` 仍不跟随——全屏氛围是视口构图，放大看人时雨雪该铺满（这条语义没动，有钉子）。
+>
+> 为什么不选 b/c：b 的阈值是魔法数且 2x 捏合时锚点真会飘；c（取数时先复位 1x）测的是用户不在的
+> 状态，判据作废。a 和「特效走叠加层、决策层单一事实源」一致——闸的本意就是防锚点漂移，
+> 跟随变换后这层顾虑从根上消掉。
+>
+> 钉子（TDD 红→绿）：新增 `FxStageTransformTest` 8 条（**1x 与旧口径逐位相同**——不放大时行为
+> 不许变 / 1.22 BODY 随人物向外推 / 2x 的 HEAD、HAND 仍落在人物上 / offset 等量平移不改尺寸 /
+> FULL 在 1、1.22、4x 下都铺满 / IDENTITY 口径）。三处旧 `ZOOMED_ANCHOR` 钉子**保留但断言反转**
+> （语义变更留在测试里，不删），其中全表那条顺带把「10 条」量化成断言 = 走查清单。
+> 诊断日志（`7a2daea8`）原样保留，SKIP 仍带 reason 打日志。
+
 ### W4 —— 条件周：AGSL 6b（拿得到 API33+ 设备才做）
 - **若 33+ 设备到位**：Lab 4 条 shader 资产挪进生产 `res/raw`，作为氛围「发光」替代接词表
   （JVM 口径复用 `AgslAlphaProbe`：真算 alpha 断言四角/边缘=0）；真机正向渲染+摄像头场景合成=验收主体。

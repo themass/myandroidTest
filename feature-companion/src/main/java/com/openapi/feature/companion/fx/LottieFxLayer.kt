@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.airbnb.lottie.LottieComposition
 import com.airbnb.lottie.LottieCompositionFactory
 import com.airbnb.lottie.compose.LottieAnimation
@@ -32,13 +33,14 @@ import kotlinx.coroutines.withContext
  * 每次 gestureSeq 递增，本层用 StageEffectMapper.fromGesture 翻成 StageEffect 再播。
  *
  * 架构红线（验收 grep）：本文件只 import fx 包自己的类型、lottie、Compose。
- * 没有 DhEngineId、没有任何引擎符号；舞台状态以布尔快照（stageZoomed）进来。
+ * 没有 DhEngineId、没有任何引擎符号；舞台状态以**不可变浮点快照**（[FxStageTransform.Snapshot]）
+ * 进来——本层不认识引擎，只按仿射换算跟随捏合/平移。
  *
  * **绝不加 pointerInput/clickable**：手势仲裁只有 AvatarStageTransform 一处
  * （2026-11-23「捏合必死」教训），本层天然触摸穿透。
  *
  * 预缓存：进入组合即在 IO 把白名单 fromAssetSync 一遍（LottieCompositionFactory
- * 进程级缓存），触发时零解析。未命中 → 丢弃 + 日志（只有 assetId），fail-silent。
+ * 进程级缓存），触发时零解析。未命中 → 丢弃 + **带原因**的日志（见 prewarm 那段教训）。
  */
 @Composable
 fun LottieFxLayer(
@@ -48,7 +50,13 @@ fun LottieFxLayer(
     gestureSeq: Long,
     reducedMotion: Boolean,
     particles: Boolean,
-    stageZoomed: Boolean,
+    /**
+     * 舞台捏合/平移快照（宿主从 `AvatarStageTransformState` 换算进来）。
+     * 默认 [FxStageTransform.Snapshot.IDENTITY] = 不跟随——Lab 对比页这类没有舞台变换的
+     * 调用方不必传。**真机教训（2026-11-30）**：这里曾经只有一个 `stageZoomed: Boolean`，
+     * 于是 LIVE2D 默认 1.22 放大态下所有锚点特效被静默 SKIP，用户看不到猫耳/星星眼/脸红。
+     */
+    stage: FxStageTransform.Snapshot = FxStageTransform.Snapshot.IDENTITY,
     /**
      * 氛围循环槽（OpenDesign 03 FX 面板的「开/关」语义；用户 2026-11-29 投诉
      * 「再点一次不消失」）。非 null = 该氛围资产循环播放；null = 没有循环。
@@ -95,7 +103,7 @@ fun LottieFxLayer(
             }
         }
         if (loopEffect != null) {
-            val loopDecision = FxRenderPolicy.decide(loopEffect, reducedMotion, particles, stageZoomed)
+            val loopDecision = FxRenderPolicy.decide(loopEffect, reducedMotion, particles)
             val loopComposition = preloaded[loop]
             // 只有 PLAY 才循环：氛围在减弱动态/粒子关时被策略挡掉，这里绝不偷播。
             if (loopDecision.mode == FxRenderPolicy.Mode.PLAY && loopComposition != null) {
@@ -104,7 +112,7 @@ fun LottieFxLayer(
                         composition = loopComposition,
                         iterations = Int.MAX_VALUE,
                     )
-                    RenderFx(loopEffect, loopComposition, modifier) { loopAnim }
+                    RenderFx(loopEffect, loopComposition, stage, modifier) { loopAnim }
                 }
             }
         }
@@ -131,7 +139,7 @@ fun LottieFxLayer(
     val current = active ?: return
     val effect = current.first
     val tick = current.second
-    val decision = FxRenderPolicy.decide(effect, reducedMotion, particles, stageZoomed)
+    val decision = FxRenderPolicy.decide(effect, reducedMotion, particles)
     if (decision.mode == FxRenderPolicy.Mode.SKIP) {
         LaunchedEffect(effect, tick) { active = null }
         return
@@ -148,7 +156,7 @@ fun LottieFxLayer(
     // key(tick)：同资产再触发时整段重组合，animate 从头播。
     key(tick) {
         if (decision.mode == FxRenderPolicy.Mode.STATIC_FRAME) {
-            RenderFx(effect, composition, modifier) { STATIC_FRAME_PROGRESS }
+            RenderFx(effect, composition, stage, modifier) { STATIC_FRAME_PROGRESS }
         } else {
             val animation = animateLottieCompositionAsState(
                 composition = composition,
@@ -168,32 +176,38 @@ fun LottieFxLayer(
                     if (active?.second == tick) active = null
                 }
             }
-            RenderFx(effect, composition, modifier) { animation.progress }
+            RenderFx(effect, composition, stage, modifier) { animation.progress }
         }
     }
 }
 
+/**
+ * 落位换算走 [FxStageTransform]（纯函数，JVM 钉）：Dp 进 Dp 出，与引擎视口用同一个仿射
+ * （以视口中心为原点缩放 + 平移分数）。锚点在捏合/拖图后仍落在人物身上——这正是
+ * 旧 `ZOOMED_ANCHOR` 闸想防而防不住的漂移。
+ */
 @Composable
 private fun RenderFx(
     effect: StageEffect.Play,
     composition: LottieComposition,
+    stage: FxStageTransform.Snapshot,
     modifier: Modifier,
     progressProvider: () -> Float,
 ) {
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-        val anchor = effect.anchor
-        val width = maxWidth * FxAnchors.widthFraction(anchor)
-        val height = if (anchor == StageEffect.Anchor.FULL) maxHeight else width
-        val point = FxAnchors.point(anchor)
-        val left = (maxWidth * point.x) - width / 2f
-        val top = (maxHeight * point.y) - height / 2f
+        val box = FxStageTransform.layout(
+            effect.anchor,
+            stage,
+            maxWidth.value,
+            maxHeight.value,
+        )
 
         LottieAnimation(
             composition = composition,
             progress = progressProvider,
             modifier = Modifier
-                .size(width = width, height = height)
-                .offset(x = left, y = top),
+                .size(width = box.width.dp, height = box.height.dp)
+                .offset(x = box.left.dp, y = box.top.dp),
         )
     }
 }

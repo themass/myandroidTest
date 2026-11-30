@@ -18,19 +18,29 @@ object FxRenderPolicy {
 
     data class Decision(val mode: Mode, val reason: SkipReason? = null)
 
+    /**
+     * `ZOOMED_ANCHOR` **已退役**（真机缺陷 2026-11-30，协调线拍板方案 a）。
+     *
+     * 原口径是「舞台放大 → 锚点特效不播」，因为叠加层只拿到一个布尔、锚点对不上人物。
+     * 现在叠加层吃 [FxStageTransform.Snapshot] 跟随变换，锚点在任意缩放/平移下都落在人物
+     * 真实位置，这条顾虑从根上消掉。当时的代价很实在：LabHost 对 LIVE2D 默认
+     * `scale = 1.22f`，于是 10 条非 FULL 锚点特效（猫耳/星星眼/脸红/气泡/光环/指尖闪光/
+     * 音乐音符/摸头爱心/挥手光弧/蝴蝶）在默认态下一条都不画，且全部**静默**。
+     * 枚举值保留是为了让旧日志/旧文档里的 reason 串仍能解读，不再有代码返回它。
+     */
     enum class SkipReason { REDUCED_MOTION_AMBIENCE, PARTICLES_OFF, ZOOMED_ANCHOR, PARTICLE_CHANNEL_DISABLED, PARTICLE_CHANNEL_REDUCED_MOTION }
 
     /**
      * @param reducedMotion 系统「移除动画」（ANIMATOR_DURATION_SCALE=0），与舞台脉冲同源。
      * @param particles     通话页飘散粒子开关（options.particles）。
-     * @param stageZoomed   舞台捏合是否处于放大态（AvatarStageTransformState.isZoomed）。
-     *                      传入的是布尔快照——特效层读判定器状态，不认识引擎。
+     *
+     * 舞台捏合**不再是判据**：它曾以 `stageZoomed: Boolean` 进来并 SKIP 锚点类，现已由
+     * 「叠加层跟随变换」取代（见 [FxStageTransform]）。判据只剩降级两类。
      */
     fun decide(
         effect: StageEffect.Play,
         reducedMotion: Boolean,
         particles: Boolean,
-        stageZoomed: Boolean,
     ): Decision {
         val spec = FxAssets.lookup(effect.assetId) ?: return Decision(Mode.SKIP, null)
         val ambience = spec.category == FxCategory.AMBIENCE
@@ -49,11 +59,8 @@ object FxRenderPolicy {
         // particles 关：只禁粒子/氛围类；事件响应类是动作反馈，不是装饰。
         if (!particles && ambience) return Decision(Mode.SKIP, SkipReason.PARTICLES_OFF)
 
-        // 放大态：锚点类基准点失效。全屏氛围类不受影响；事件响应类也退不播——
-        // 放大看的是人物本身，弹个对不上位置的爱心比不弹更糟（v1 拍板）。
-        if (stageZoomed && effect.anchor != StageEffect.Anchor.FULL) {
-            return Decision(Mode.SKIP, SkipReason.ZOOMED_ANCHOR)
-        }
+        // 放大态**不再 SKIP**：锚点跟随舞台变换（FxStageTransform），放大看人物时
+        // 爱心仍落在人物身上。旧分支把 10 条特效在 LIVE2D 默认 1.22 下静默吃掉。
 
         return if (reducedMotion) Decision(Mode.STATIC_FRAME) else Decision(Mode.PLAY)
     }

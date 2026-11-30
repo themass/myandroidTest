@@ -42,12 +42,14 @@ class ParticleChannelInstrumentationTest {
         val src = readMainSource("fx/particles/ParticleFxLayer.kt")
         // 触发：证明 gesture 到了通道层。
         assertTrue("缺触发日志", src.contains("\"trigger \$gestureId seq=\$gestureSeq"))
-        // 闸：SKIP 必须带 reason 与三条入参，否则「被挡」与「没画」还是分不开。
+        // 闸：SKIP 必须带 reason 与降级入参，否则「被挡」与「没画」还是分不开。
+        // 入参只剩 particles/reducedMotion 两条——zoomed 已随「叠加层跟随舞台变换」退役
+        // （真机 2026-11-30：LIVE2D 默认 1.22 把蝴蝶整条静默挡掉，三轮取数全空转）。
         assertTrue("SKIP 不打日志", src.contains("skip \${effect.assetId} mode="))
         assertTrue("SKIP 少了 reason", src.contains("reason=\${decision.reason}"))
         assertTrue(
-            "SKIP 少了入参快照（particles/reducedMotion/zoomed）",
-            src.contains("particles=\$particles reducedMotion=\$reducedMotion zoomed=\$stageZoomed"),
+            "SKIP 少了入参快照（particles/reducedMotion）",
+            src.contains("particles=\$particles reducedMotion=\$reducedMotion"),
         )
         // 心跳与起止：取数窗口里这条时间轴就是「真在画」的证据。
         assertTrue("缺心跳日志", src.contains("heartbeat \${effect.assetId}"))

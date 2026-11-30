@@ -118,7 +118,7 @@ class FxWordTableTest {
         for (spec in FxAssets.all) {
             val d = FxRenderPolicy.decide(
                 StageEffect.Play(spec.assetId, spec.anchor),
-                reducedMotion = false, particles = false, stageZoomed = false,
+                reducedMotion = false, particles = false,
             )
             if (spec.particleChannel) {
                 // 通道本身就是粒子：particles 关必须全停，类别在此让位（口径见
@@ -139,7 +139,7 @@ class FxWordTableTest {
         for (spec in FxAssets.all) {
             val d = FxRenderPolicy.decide(
                 StageEffect.Play(spec.assetId, spec.anchor),
-                reducedMotion = true, particles = true, stageZoomed = false,
+                reducedMotion = true, particles = true,
             )
             if (spec.particleChannel) {
                 // 点数图没有可退的静态帧——通道在减弱动态下不播（显式分支见上）。
@@ -153,20 +153,34 @@ class FxWordTableTest {
         }
     }
 
+    /**
+     * 断言**反转**过的旧钉子（真机 2026-11-30，方案 a）。
+     *
+     * 旧版：`stageZoomed = true` 时非 FULL 锚点一律 SKIP(ZOOMED_ANCHOR)。真机后果——LabHost
+     * 对 LIVE2D 默认 `stage.scale = 1.22f`，于是这张表里 10 条非 FULL 特效（猫耳/星星眼/脸红/
+     * 气泡/光环/指尖闪光/音乐音符/摸头爱心/挥手光弧/蝴蝶）在默认通话页**一条都不画**，
+     * 而且不打日志——蝴蝶的 perf 取数三轮因此全是空转读数。
+     *
+     * 现在叠加层跟随舞台变换（[FxStageTransform]），放大不再是判据：全表在任意降级组合下
+     * 都不该出现 ZOOMED_ANCHOR。锚点缩放下是否真的对齐由 FxStageTransformTest 钉（1x/1.22/2x）。
+     */
     @Test
-    fun `anchor classes skip when zoomed and full classes survive`() {
+    fun `no asset is skipped for being zoomed - anchors follow the stage now`() {
         for (spec in FxAssets.all) {
             val d = FxRenderPolicy.decide(
                 StageEffect.Play(spec.assetId, spec.anchor),
-                reducedMotion = false, particles = true, stageZoomed = true,
+                reducedMotion = false, particles = true,
             )
-            if (spec.anchor == StageEffect.Anchor.FULL) {
-                assertEquals("${spec.assetId} 全屏类放大态照播", FxRenderPolicy.Mode.PLAY, d.mode)
-            } else {
-                assertEquals(FxRenderPolicy.Mode.SKIP, d.mode)
-                assertEquals(FxRenderPolicy.SkipReason.ZOOMED_ANCHOR, d.reason)
-            }
+            org.junit.Assert.assertNotEquals(
+                "${spec.assetId}（${spec.anchor}）仍因放大被挡",
+                FxRenderPolicy.SkipReason.ZOOMED_ANCHOR,
+                d.reason,
+            )
+            assertEquals("${spec.assetId} 默认降级组合下必须照播", FxRenderPolicy.Mode.PLAY, d.mode)
         }
+        // 波及面的量化记录：这 10 条就是修完必须「眼见为实」的走查清单。
+        val nonFull = FxAssets.all.filter { it.anchor != StageEffect.Anchor.FULL }
+        assertEquals(10, nonFull.size)
     }
 
     @Test

@@ -17,10 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import java.util.concurrent.atomic.AtomicReference
 import com.openapi.feature.companion.fx.FxAnchors
 import com.openapi.feature.companion.fx.FxAssets
 import com.openapi.feature.companion.fx.FxRenderPolicy
+import com.openapi.feature.companion.fx.FxStageTransform
 import com.openapi.feature.companion.fx.StageEffect
 import com.openapi.feature.companion.fx.StageEffectMapper
 import kotlinx.coroutines.delay
@@ -46,7 +48,9 @@ fun ParticleFxLayer(
     gestureSeq: Long,
     reducedMotion: Boolean,
     particles: Boolean,
-    stageZoomed: Boolean,
+    /** 舞台捏合/平移快照（与 [com.openapi.feature.companion.fx.LottieFxLayer] 同一类型）：
+     *  蝴蝶群跟随人物缩放与平移，锚点在任何档位都对得上。默认 IDENTITY = 不跟随。 */
+    stage: FxStageTransform.Snapshot = FxStageTransform.Snapshot.IDENTITY,
     /**
      * b 段取数规模（[StageParticleChannel.pointOverride]）：0 = 出厂蝴蝶 64 点。
      * 由调用方（Lab host）读 pref 传进来——本层不自己碰 prefs，保持渲染层无状态副作用。
@@ -72,7 +76,7 @@ fun ParticleFxLayer(
     val current = active ?: return
     val effect = current.first
     val tick = current.second
-    val decision = FxRenderPolicy.decide(effect, reducedMotion, particles, stageZoomed)
+    val decision = FxRenderPolicy.decide(effect, reducedMotion, particles)
     if (decision.mode != FxRenderPolicy.Mode.PLAY) {
         // SKIP/STATIC_FRAME（通道没有静态帧）都不画：立刻清场，不留糊帧。
         // **闸必须自报原因**：particles/reducedMotion/zoomed 三条都可能把蝴蝶静默挡掉，
@@ -80,7 +84,7 @@ fun ParticleFxLayer(
         Log.w(
             TAG,
             "skip ${effect.assetId} mode=${decision.mode} reason=${decision.reason} " +
-                "particles=$particles reducedMotion=$reducedMotion zoomed=$stageZoomed",
+                "particles=$particles reducedMotion=$reducedMotion",
         )
         LaunchedEffect(effect, tick) { active = null }
         return
@@ -92,6 +96,7 @@ fun ParticleFxLayer(
         pointOverride = pointOverride,
         // 换 tick 整段重建：同 cue 再触发从头飞。
         key = tick,
+        stage = stage,
         modifier = modifier,
         // 清场按 tick 判：新 cue 已经换过 active 时，旧群的退出回调不能把它抹掉。
         onDone = { if (active?.second == tick) active = null },
@@ -104,6 +109,7 @@ private fun ParticleSwarm(
     seed: Long,
     pointOverride: Int,
     key: Long,
+    stage: FxStageTransform.Snapshot,
     modifier: Modifier,
     onDone: () -> Unit,
 ) {
@@ -149,18 +155,19 @@ private fun ParticleSwarm(
             onDone()
         }
         BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-            // 锚点盒换算直接用 fx 包的 FxAnchors（与 LottieFxLayer 同一组基准点/尺寸——
-            // 词表改画位，两条通道一起改，不留第二套事实源）。
-            val anchor = effect.anchor
-            val width = maxWidth * FxAnchors.widthFraction(anchor)
-            val height = if (anchor == StageEffect.Anchor.FULL) maxHeight else width
-            val point = FxAnchors.point(anchor)
-            val left = (maxWidth * point.x) - width / 2f
-            val top = (maxHeight * point.y) - height / 2f
+            // 落位走 FxStageTransform（与 LottieFxLayer 同一个纯函数、同一组基准点/尺寸）：
+            // 蝴蝶群跟人物一起缩放平移，捏合后锚点仍对得上——旧口径在这里只用 FxAnchors
+            // 直算，放大态必然飘，于是整条通道被 ZOOMED_ANCHOR 挡掉（真机 2026-11-30）。
+            val box = FxStageTransform.layout(
+                effect.anchor,
+                stage,
+                maxWidth.value,
+                maxHeight.value,
+            )
             Canvas(
                 modifier = Modifier
-                    .size(width = width, height = height)
-                    .offset(x = left, y = top),
+                    .size(width = box.width.dp, height = box.height.dp)
+                    .offset(x = box.left.dp, y = box.top.dp),
                 onDraw = {
                     if (probe.get() == null) {
                         val dot = minOf(size.width, size.height) * DOT_FRACTION

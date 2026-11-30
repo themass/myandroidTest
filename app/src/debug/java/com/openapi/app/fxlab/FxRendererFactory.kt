@@ -111,7 +111,8 @@ fun LabEffectLayer(state: LabUiState, modifier: Modifier = Modifier) {
             gestureSeq = state.gestureSeq,
             reducedMotion = false,
             particles = true,
-            stageZoomed = false,
+            // 不传 stage：这页没有舞台捏合，默认 IDENTITY（不跟随）就是它该有的语义。
+            // （旧参数 stageZoomed 已随「叠加层跟随舞台变换」退役，见 FxRenderPolicy。）
             modifier = modifier,
         )
         // 停之后四个自研后端全部不渲染：待机循环（ambient GL / 呼吸 AGSL / rAF Three）
