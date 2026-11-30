@@ -2,6 +2,7 @@ package com.openapi.ks.myapp.companion
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.openapi.ks.myapp.dh.DhEngineId
 import com.openapi.ks.myapp.dh.DhLabPreferences
 import com.openapi.ks.myapp.dh.StageChoice
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +26,22 @@ data class HerListState(
      * 不是服务端上架的，卡片标「本机」。
      */
     val localCards: List<LocalHerCard> = emptyList(),
-    /** 当前在岗的 Live2D 模型（读自 [DhLabPreferences.live2dModel]，本机卡的高亮要用）。 */
+    /**
+     * **试验形象**（用户 2026-11-30：「把我找给你的以及我们原来有的都要集成」，看各 renderer
+     * 的效果天花板；模型本身测试态、不进生产）。名单是端上那一份
+     * [com.openapi.ks.myapp.dh.TrialModels.ALL]（按 renderer 分节），**不来自服务端**——
+     * 注册表返回什么都不改变这里列谁（钉在 HerTrialCardsTest）。
+     * 只有 debug 构建有（release 包里没这些字节），非 debug 由调用方关掉。
+     */
+    val trialCards: List<TrialHerCard> = emptyList(),
+    /** 正在安装的试验模型 id（null = 没在装）。安装是点一次发生一次，不跨页存。 */
+    val trialInstalling: String? = null,
+    /** 上一次试验安装失败的原因（直接可展示）；成功或重新点时清空。 */
+    val trialFailure: String = "",
+    /** 当前在岗的 Live2D 模型（读自 [DhLabPreferences.live2dModel]，本机/试验卡的高亮要用）。 */
     val currentLocalModel: String = "",
+    /** VRM 槽位里现装的是哪个试验模型（VRM 卡高亮用）；没装就 null。 */
+    val vrmSlotModel: String? = null,
     /** 当前舞台选择——读自 [DhLabPreferences.callStageChoice]，不是列表页自己的一份。 */
     val choice: StageChoice = StageChoice.Unset,
     val loading: Boolean = false,
@@ -35,8 +50,13 @@ data class HerListState(
     val selection: HerListSelection
         get() = herListSelection(choice = choice, roleId = roleId, hers = items)
 
-    /** 注册表对这个角色为空（服务端没上架任何 her），与「拉取失败」是两件事。 */
-    val registryEmpty: Boolean get() = !loading && items.isEmpty() && localCards.isEmpty()
+    /**
+     * 注册表对这个角色为空（服务端没上架任何 her），与「拉取失败」是两件事。
+     * 两档非服务端卡任一有内容就不算空——否则 debug 构建里试验形象明明列得出来，
+     * 页面却整块换成「她还没有可选的形象」。
+     */
+    val registryEmpty: Boolean
+        get() = !loading && items.isEmpty() && localCards.isEmpty() && trialCards.isEmpty()
 }
 
 /**
@@ -61,6 +81,22 @@ class HerListViewModel(
      * 由调用方注入 `live2dPresentModels(context)`。VM 不碰文件系统，也不新造第二份白名单。
      */
     private val presentModels: () -> List<String> = { emptyList() },
+    /**
+     * 试验形象名单能不能列（release 包给 false：APK 里根本没有这些字节，列出来就是画饼）。
+     * 名单内容本身在 [com.openapi.ks.myapp.dh.TrialModels.ALL]，这里只决定显不显示。
+     */
+    private val trialAvailable: Boolean = false,
+    /**
+     * VRM 槽位里现装的是哪个试验模型（高亮 + 「已就绪」角标用）。注入
+     * `TrialVrmModels.readyIds(context)`——VM 不碰文件系统。
+     */
+    private val vrmReady: () -> List<String> = { emptyList() },
+    /**
+     * 把一个试验模型装进引擎缓存（live2d：debug 资产 → `cacheRoot(LIVE2D)/<id>/`；
+     * VRM：debug 资产 → 槽位文件）。注入而不是让 VM 碰文件系统；
+     * null = 不具备安装能力（卡点了不兑现）。
+     */
+    private val trialInstaller: (suspend (String) -> Result<Unit>)? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HerListState(roleId = roleId))
@@ -82,12 +118,18 @@ class HerListViewModel(
             // 与通话页托盘同一调用口径）。这里**不**再套一层 withContext：套了真实 IO
             // 就让 VM 的首载在测试的 advanceUntilIdle 下不确定（真实回归 2026-11-30）。
             val present = runCatching(presentModels).getOrDefault(emptyList())
+            presentSnapshot = present.toSet()
+            val vrmReadyIds = runCatching(vrmReady).getOrDefault(emptyList()).toSet()
+            vrmReadySnapshot = vrmReadyIds
             _state.update {
                 it.copy(
                     roleName = name,
                     items = hersForRole(hers, roleId),
                     localCards = localHerCards(present),
+                    // 试验档与注册表那条链完全无关：服务端返回什么都不改变这里列谁。
+                    trialCards = if (trialAvailable) trialHerCards((present + vrmReadyIds).toSet()) else emptyList(),
                     currentLocalModel = prefs.live2dModel,
+                    vrmSlotModel = vrmReadyIds.firstOrNull(),
                     choice = prefs.callStageChoice,
                     loading = false,
                 )
@@ -122,6 +164,73 @@ class HerListViewModel(
             )
         }
     }
+
+    /**
+     * 点一张试验卡 = **同一份偏好**（[StageChoice]，live2d 另加 `live2dModel`，不新造键），
+     * 外加一次「还没就位就先装」：试验模型的字节在 debug 资产里，第一次点要把它落进引擎缓存
+     * （live2d → `cacheRoot(LIVE2D)/<id>/`；VRM → 那个单槽 `.vrm` 文件），通话页才渲染得出来。
+     * 已经在位的（VRM 走已装引擎素材包也算）直接写偏好。
+     *
+     * 安装失败**不写偏好**（[onResult] 回 false）：偏好指向一个不存在的模型，通话页就是白屏，
+     * 而不是「点了没反应」。成功才写，并把该卡的角标改成「已就绪」。
+     */
+    fun pickTrial(card: TrialHerCard, onResult: (Boolean) -> Unit = {}) {
+        val isVrm = card.sectionKey == HerSectionKeys.TRIAL_VRM
+        val readyNow = if (isVrm) card.modelDir in vrmReadySnapshot else card.modelDir in presentSnapshot
+        if (readyNow) {
+            applyTrialChoice(card)
+            onResult(true)
+            return
+        }
+        val installer = trialInstaller ?: run { onResult(false); return }
+        _state.update { it.copy(trialInstalling = card.modelDir, trialFailure = "") }
+        viewModelScope.launch {
+            val result = runCatching { installer(card.modelDir) }.getOrElse { Result.failure(it) }
+            if (result.isSuccess) {
+                if (isVrm) vrmReadySnapshot = setOf(card.modelDir) else presentSnapshot += card.modelDir
+                applyTrialChoice(card)
+            }
+            _state.update { st ->
+                st.copy(
+                    trialInstalling = null,
+                    trialCards = if (result.isSuccess) {
+                        trialHerCards(presentSnapshot + vrmReadySnapshot)
+                    } else {
+                        st.trialCards
+                    },
+                    vrmSlotModel = if (isVrm && result.isSuccess) card.modelDir else st.vrmSlotModel,
+                    trialFailure = if (result.isSuccess) "" else result.exceptionOrNull()?.message.orEmpty(),
+                )
+            }
+            onResult(result.isSuccess)
+        }
+    }
+
+    /**
+     * 试验卡落地的偏好：Live2D 写 `Engine(LIVE2D)` + `live2dModel`，VRM 只写 `Engine(VRM)`
+     * （槽位里就是刚装的那份）。与 [pickLocal] / 服务端 [pick] 完全同路，不新造键。
+     */
+    private fun applyTrialChoice(card: TrialHerCard) {
+        val engine = if (card.sectionKey == HerSectionKeys.TRIAL_VRM) {
+            DhEngineId.VRM
+        } else {
+            DhEngineId.LIVE2D
+        }
+        prefs.callStageChoice = StageChoice.Engine(engine)
+        if (engine == DhEngineId.LIVE2D) prefs.live2dModel = card.modelDir
+        _state.update {
+            it.copy(
+                choice = StageChoice.Engine(engine),
+                currentLocalModel = if (engine == DhEngineId.LIVE2D) card.modelDir else it.currentLocalModel,
+            )
+        }
+    }
+
+    /** 最近一次扫到的「设备上真实存在」的模型——试验卡的角标由它现算，不另存安装状态。 */
+    private var presentSnapshot: Set<String> = emptySet()
+
+    /** 最近一次扫到的 VRM 槽位模型 id（同上，VRM 只有一个槽）。 */
+    private var vrmReadySnapshot: Set<String> = emptySet()
 
     /** 回到「跟随服务端默认」：三态清回 [StageChoice.Unset]（键删掉），服务端重新有权决定。 */
     fun followServerDefault() {
