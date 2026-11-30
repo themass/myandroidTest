@@ -634,6 +634,10 @@ fun DigitalHumanLabHost(
                             ) {
                                 listOf(
                                     "出厂" to 0,
+                                    // 减半复测档（破线处置的第一步，真机 2026-11-30：512 的
+                                    // ΔCPU 在判据线上边缘）。没有这一档，处置就得改常量重打包
+                                    // ——基线包与实测包不是同一份代码，那组差分当场作废。
+                                    "256" to FxParticleSim.MAX_COUNT / 2,
                                     "512" to FxParticleSim.MAX_COUNT,
                                 ).forEach { (label, points) ->
                                     Text(

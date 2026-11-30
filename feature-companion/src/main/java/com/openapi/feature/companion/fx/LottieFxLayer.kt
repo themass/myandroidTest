@@ -74,6 +74,8 @@ fun LottieFxLayer(
     LaunchedEffect(Unit) {
         // 6a 粒子通道的条目没有 json（由 ParticleFxLayer 画）——不预热它们，
         // 否则日志里永远挂着一条注定失败的 "prewarm failed"。
+        var failed = 0
+        val total = FxAssets.all.count { !it.particleChannel }
         FxAssets.all.filter { !it.particleChannel }.forEach { spec ->
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -83,6 +85,7 @@ fun LottieFxLayer(
             }
             val composition = result.getOrNull()?.value
             if (composition == null) {
+                failed++
                 // **别只打 "prewarm failed"**：2026-11-30 真机 fx_sakura/fx_sunlight 就是这么
                 // 悄悄挂了一整个验收轮——日志没有原因，本地 Gson 校验又是绿的，只能靠装机走查抓。
                 // 现在把 parser 的异常打出来（JVM 侧同一份原因钉在 FxLottieParsableTest）。
@@ -92,6 +95,9 @@ fun LottieFxLayer(
             }
             preloaded[spec.assetId] = composition
         }
+        // 汇总一行：走查时「27/28 就绪」这条是判断「这条特效到底有没有素材可用」的起点，
+        // 没有它，某条不显示就只能是「素材没加载 vs 策略挡了 vs 画了看不见」三选一猜。
+        Log.i(TAG, "prewarm done: ${total - failed}/$total ready")
     }
 
     // 氛围循环：先画（垫底），一次性特效画在它上面。槽位清空 = 立刻消失（面板再点就是停）。
@@ -133,6 +139,10 @@ fun LottieFxLayer(
             return@LaunchedEffect
         }
         lastSeen[effect.assetId] = now
+        // 触发留痕（与 ParticleFxLayer 同一口径，2026-11-30 协调线走查指出：粒子层有仪器、
+        // 这条层没有，于是 10 条非 FULL 特效的可见性只能靠像素差分猜——「素材没加载 vs 策略挡了
+        // vs 画了看不见」三选一。成功路径也必须能自证）。
+        Log.i(TAG, "trigger $gestureId seq=$gestureSeq → ${effect.assetId}")
         active = effect to gestureSeq
     }
 
@@ -141,6 +151,12 @@ fun LottieFxLayer(
     val tick = current.second
     val decision = FxRenderPolicy.decide(effect, reducedMotion, particles)
     if (decision.mode == FxRenderPolicy.Mode.SKIP) {
+        // 闸必须自报原因（粒子层已补，这条层同样不能静默）。
+        Log.w(
+            TAG,
+            "skip ${effect.assetId} mode=${decision.mode} reason=${decision.reason} " +
+                "particles=$particles reducedMotion=$reducedMotion",
+        )
         LaunchedEffect(effect, tick) { active = null }
         return
     }
@@ -201,6 +217,19 @@ private fun RenderFx(
             maxWidth.value,
             maxHeight.value,
         )
+        // **成功路径也要自证**（2026-11-30 协调线走查指出：粒子层有心跳/探针，这条层只有失败
+        // 日志——于是「这条特效没显示」只能是「素材没加载 / 策略挡了 / 画了看不见」三选一猜）。
+        // 落位按 Dp 报出：跟随变换后它随档位变，走查据此知道该盯屏幕哪一块（cat_ears 这种
+        // 贴头部的，浮层遮挡与看错区域会造成假阴性）。
+        LaunchedEffect(effect, composition) {
+            Log.i(
+                TAG,
+                "render ${effect.assetId} anchor=${effect.anchor} " +
+                    "box=[${box.left.toInt()},${box.top.toInt()} " +
+                    "${box.width.toInt()}x${box.height.toInt()}]dp " +
+                    "stage=${stage.scale}x/off=${stage.offsetXFraction},${stage.offsetYFraction}",
+            )
+        }
 
         LottieAnimation(
             composition = composition,
