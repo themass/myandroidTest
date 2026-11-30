@@ -1,0 +1,162 @@
+# 效果技术 × 产品结合报告（2026-11-30）
+
+调研收敛文档。前一份（`2026-11-29-effects-style-integration.md`，下称「调研文」）负责「能不能拿、许可能不能过」；
+本报告只回答**「放进产品的哪个面、走哪条渲染层、按什么顺序、怎么验收」**。不改任何 UI 代码——排期文档。
+
+基线：`weifu-refactor` tip `c36d5ab3`（含 `e26ec3a0` OpenDesign 03 通话页生产化）。
+文中每条「现状」都给文件路径；每条「判定」标 P0/P1/P2/不做；每条「未证」明写 BLOCKED，不猜。
+
+## 0. 一页结论
+
+1. **FX 词表是唯一入口，加特效是 5 触点配方，成本恒定**——`assets/fx/README.md` 已写明配方，
+   `e26ec3a0` 把第 4 步从 `StageFxOptions.labels` 改成 string 资源（`values/`+`values-zh/`，
+   `FxLabelResourcesTest` 钉一致性）。24 条资产全部 `tools/gen_lottie_fx.py` 自制，**零第三方素材面**。
+   本报告新增的 5 条候选全部走同一配方——**不需要任何新渲染代码就能上词表**。
+2. **纠正一个预设**：「5 条新特效大概率 6a CPU 粒子通道才能收口」不成立。现有生成器已经产出
+   snow/rain/fireflies/coins 这类粒子风格 Lottie，樱花/红包雨/音符/蝴蝶 = 现成生成器的变体，
+   星空 = 渐变+粒子也在 Lottie 规格内。**6a 粒子通道不是这 5 条的前置，是后续「重氛围/大点数」
+   场景的性能升级道**（§4 W3 才排它）。
+3. **单槽循环的硬约束会咬「夜景套装」**：`LottieFxLayer` 叠帽约束=「循环 1 条 + 一次性 1 条」
+   （`fxLoopAssetId` 单槽，面板与画面同一份状态）。星空银河与萤火虫**不能同时开**。
+   建议把萤火烤进 `fx_starry_sky` 资产内（首尾同态循环），而不是等渲染层扩槽。
+4. **触发词冲突要先审计再报名**——`gestureAliases` 纪律：两个特效抢一个词会被 `FxWordTableTest` 钉红，
+   但那是事后红。本报告 §3 已对 5 条新候选做完预审计（`stars`/`flowers`/`coin` 等已被占用）。
+5. AGSL 线（6b）维持 **BLOCKED**：验收机 ADY-AL00=API31，Lab 三条新特效正向渲染从未真机验过
+   （fxlab README 白纸黑字）。W4 是条件周，拿不到 33+ 设备就不排产出不报 PASS。
+
+## 1. 接点盘点（全部是仓库事实，排期只在这些接点上动）
+
+| 接点 | 现状（位置） | 对本报告的约束 |
+|---|---|---|
+| **cue 管线** | `cmp.cue → PresentationCue → AvatarJson → AvatarEventMapper → AvatarCommand.Gesture → uiState.gesture/gestureSeq → StageEffectMapper`；特效层只订阅这条 StateFlow 镜像，**无第二总线**（`StageEffect.kt`/`StageEffectMapper.kt` 顶部注释） | 新特效=新资产+新词，**不动管线**；cue 驱动=她的行为，面板只是替服务端发主词 |
+| **词表** | `FxAssets` 24 条（13 事件响应 / 11 氛围）；主词=资产 id 去 `fx_` 前缀；别名只收同义说法（`gestureAliases`） | 新词必须过冲突审计；面板列白名单全量（加一行就进面板） |
+| **循环槽** | `LottieFxLayer(loopAssetId=…)`：氛围单槽循环垫底 + 一次性 1 条画其上；槽在 `CompanionRoute.fxLoopAssetId`；停止=清槽不发 gesture（`FxPanelActions` 注释） | 氛围类全屏常驻最多 1 条；「套装」必须烤进单资产 |
+| **降级** | `FxRenderPolicy`：reducedMotion→氛围 SKIP/事件静态帧；particles 关→氛围 SKIP；放大态→锚点类 SKIP | 每条新特效只需**选类别**，降级自动继承，测试钉死 |
+| **锚点** | `Anchor{HEAD,BODY,HAND,FULL}`，HEAD=`Norm(0.5,0.28)`；`FxAnchorKind` 封闭二选一，**今天 24 条全是 SCREEN**，MESH 无一条在用 | 「停肩/贴脸」类特效 v1 仍是视口固定点，不跟随部件——文案不许承诺跟随 |
+| **面板** | ModalBottomSheet 两节（特效 HER / 贴纸 USER），点击语义全在 `FxPanelActions` 纯决策层；文案走 string 资源 | 新条目自动进面板；置灰四态已有，不需新交互设计 |
+| **相机小窗** | 贴纸节数据源=服务端 her 详情 stickers；`CameraFxOverlayPolicy.require(∈StickerAssetIds.ALLOWED)`；镜像 `StickerPanelMirrorTest` | USER 侧只走相机贴纸白名单，**舞台特效词不通用**；相机面本期不加新特效通道 |
+| **状态芯片** | `CALL_STATE_CHIPS`=idle/listening/thinking/speaking（`PresentationCue.STATES` 子集，`CallPresentationHeader.kt`） | 芯片微动效是纯 UI 决策，可挂 ui-moments 移植件（§2 表 R 行） |
+| **chat 消息面** | `chatkit MessageFooter`：ThumbUp/Down、Copy、Refresh、Volume 芯片 + `Reaction` 模型已存在 | Like Burst/Copy morph 是**芯片的动效升级**，不是新交互；接 feedback 契约（共享笔记 `message-feedback-20261126.md`）前先确认服务端 0003 迁移部署态 |
+| **着陆页** | `PersonaGridScreen`/`PersonaLandingContent` 四态 | 进场 stagger 只允许 translation/alpha（低端帧率红线，调研文 §6 P1-C） |
+| **性能线** | perf §4b：LIVE2D+特效全进程 CPU **146.1%/150%**；Lottie 连发 ΔPSS −1KB、+5 CPU pts；SIMPLE 档 CPU P95 26ms 无余量 | 任何**新渲染层**（粒子/AGSL）都要独立 p03 窗口取数才许转正；纯 Lottie 词条按「已证廉价」处理 |
+| **Lab 区** | fxlab 五引擎全在 `app/src/debug`；AGSL 4 条 API33+ | 转正=从 debug 挪进 `feature-companion/…/fx/`，受 RenderPolicy 管辖 |
+
+## 2. 映射总表（效果/技法 → 产品面 × 渲染层 × 工作量 × 优先级 × 风险 × 许可）
+
+工作量=预计触碰文件面（TDD=纯决策层可 JVM 钉死）。许可列「自制」=进 `gen_lottie_fx.py` 零第三方面。
+
+| # | 效果/技法 | 产品面 | 渲染层 | 优先级 | 工作量 | 风险 | 许可结论 |
+|---|---|---|---|---|---|---|---|
+| S1 | 樱花飘落 `fx_sakura`（氛围, FULL） | FX 词表+循环槽 | Lottie（生成器变体：snow/rain 通道） | **P0** | 5 触点配方，0 新渲染代码 | 循环槽占用（见 S2） | 自制 |
+| S2 | 星空银河 `fx_starry_sky`（氛围, FULL） | FX 词表+循环槽；**萤火烤进同资产** | Lottie（渐变层+粒子层两层） | **P0** | 同上 | 与 fx_fireflies 抢循环槽=产品要裁决的「套装」语义 | 自制 |
+| S3 | 红包雨 `fx_red_envelope`（事件响应, FULL） | FX 词表；春节运营位第一发 | Lottie（coins 生成器变体） | **P0** | 同上 | 运营日历依赖服务端 cue 词下发 | 自制 |
+| S4 | 音乐音符 `fx_music_notes`（事件响应, HEAD） | FX 词表；「她唱歌」cue 的视觉锚点 | Lottie | **P0** | 同上 | sfx 层不存在（README 对雷声同样声明「不假造音频」）——**视觉先行，音频不承诺** | 自制 |
+| S5 | 蝴蝶停肩 `fx_butterfly`（事件响应, HEAD→BODY 之间） | FX 词表；锚点管线压测件 | Lottie | **P0** | 同上 + 决定锚点（`Anchor` 无 SHOULDER，v1 用 HEAD 或 BODY） | SCREEN 锚点不跟随部件（24 条同样诚实说明）；文案禁「停在肩上」类跟随承诺 | 自制 |
+| C1 | MotionSpec 令牌层（easing/spring/stagger 单一事实源） | 全局（chat/芯片/进场共用） | 纯数据 | **P0**（W1 内） | 1 新文件+测试 | 无 | ui-moments 令牌表移植：文件头留 MIT 一行 |
+| C2 | Like Burst（心+8 火花+计数滚动, ui-moments #26） | chat `MessageFooter` ThumbUp 芯片 | Compose Canvas（火花几何纯函数） | **P0** | chatkit ~40 行 | 先确认服务端 feedback 0003 部署态（共享笔记） | 移植手法，MIT 头 |
+| C3 | Copy morph（check dash 揭示, #25） | chat Copy 芯片 | PathMeasure dash 动画 | **P0** | ~30 行 | 无 | 同上 |
+| R1 | 状态芯片微动效（idle=Breath Orb #24 / listening=Level Bars / thinking=Tide Ring #39 drawArc / speaking=Line Mask） | 通话页头部右卡（03 已上生产） | Compose Canvas | **P1** | ~60 行，选亮逻辑已是纯函数 | 芯片只有 4 枚，`interrupted` 故意不亮——不加位 | 移植手法，MIT 头 |
+| R2 | 字幕 Line Mask Reveal + 流式 shimmer | 通话页字幕叠层 + chat 流式 | Compose clip | **P1** | 2 文件 | 无 | 技法无版权 |
+| R3 | 通话计时 odometer / Split-Flap | 通话页头部左卡（03 已上生产） | Compose `graphicsLayer` | **P1** | 复用 R2 组件 | 透视翻牌是真 3D 手法，v1 用平面 odometer 变体 | 参数取自 react-bits 目录=**只取参数不取码**（Commons Clause，调研文 §7.2） |
+| L1 | Persona 网格进场 stagger + Scroll-Velocity ticker | 着陆页 | Compose（translation/alpha only） | **P1** | 2 文件 | 低端帧率：禁 blur/scale 大图 | 移植手法（anime stagger 词汇），MIT 头 |
+| P1 | CPU 粒子通道 6a（`FxParticleSim` 纯函数转正 + `Canvas.drawPoints`） | 舞台氛围重场景（樱花/萤火试点） | Compose Canvas（API21+） | **P1**（W3） | 新 fx 子包 ~150 行 + 测试 | **新渲染层**：p03 独立窗口取数才许转正；≤512 点起步 | 自研；参数表来自 particles.js/tsParticles（MIT，文件头一行） |
+| G1 | AGSL 4 条转正（halo/aurora/rim/ripple, Lab→词表氛围替代） | 舞台氛围（发光/极光带/内缘/涟漪） | AGSL RuntimeShader **API33+** | **P2/BLOCKED** | shader 资产挪 `res/raw` + 词表接入 | 验收机 API31：正向渲染从未验过=BLOCKED，见 §4 W4 | 自写 shader（未取 Book of Shaders/Shadertoy 任何片段） |
+| X1 | 液态 metaball 拖尾（Particleify Velvet / Merge Drops） | 舞台发光拖尾 | AGSL 33+ / Path-union <33 | P2 | — | 同 G1 设备门槛 | 只取参数（Particleify 闭源黑盒，调研文 §7.4） |
+| X2 | 电弧/Electric（粒子沿线导通） | fx_lightning 升级 | 粒子通道 | P2 | — | 等 P1 稳定 | 只取参数 |
+| N1 | WebView/three.js 渲染 | 任何正式面 | — | **不做** | — | 调研文 §9.4：验收机出画只能 toDataURL 帧搬运 + CPU 顶线 | — |
+| N2 | Filament/真 3D 舞台 | 未来形象 | — | 不排期 | — | VRMC 扩展 Filament 零支持（检索 total=0），成本>收益 | Apache-2.0（将来再议） |
+
+## 3. 5 条新候选的触发词预审计（先审后报，避免 W1 撞词才红）
+
+已占用的词（`gestureAliases` 现表）：`stars`/`star`→star_eyes，`meteor(s)`→shooting_stars，
+`flowers`/`gift_flowers`→give_flowers，`hearts`→heart_rain，`coin`→coins，`spot`→spotlight，
+`sun*`→sunlight，`storm/thunder`→thunder（注意 `lightning` 归事件闪电——W4 之前别再收 thunderbolt 类别名）。
+
+| 候选 | 主词 | 别名（只收同义说法） | 冲突结论 |
+|---|---|---|---|
+| 樱花飘落 | `sakura` | `cherry_blossom`, `cherry_blossoms` | ✅（**不收** `flowers`——已被送花占用） |
+| 星空银河 | `starry_sky` | `night_sky`, `galaxy` | ✅（**不收** `stars`/`meteor`——已占用） |
+| 红包雨 | `red_envelope` | `hongbao`, `lucky_money` | ✅（与 `coin` 分家：金币=事件雨，红包=春节事件） |
+| 音乐音符 | `music_notes` | `notes`, `singing` | ✅（服务端「她唱歌」cue 词需服务端加；面板可先直发主词） |
+| 蝴蝶停肩 | `butterfly` | `butterflies` | ✅ |
+
+类别判定：樱花=氛围（particles 关必须停）、星空=氛围、红包雨=**事件响应**（运营触发的一次爆发，
+particles 关仍播——与金币雨同类）、音符=事件响应、蝴蝶=事件响应。
+循环槽语义：星空与萤火虫互斥（单槽）→ **产品裁决：W1 把萤火并入 fx_starry_sky 资产**，fx_fireflies 保留作独立选项。
+
+## 4. 下 4 周落地序列
+
+通用验收（每周都跑，缺一不可）：
+`:feature-companion:testDebugUnitTest` 全绿（`FxWordTableTest` 词表/类别/降级/资产结构、
+`FxLabelResourcesTest` 文案资源、`StickerPanelMirrorTest` 镜像）+ `:app:assembleChatDebug` 通过 +
+生成脚本自检（≤100KB、无 `tx/tt/img/ddd`、氛围首尾同态）+ **只 build 不装机**（装机=协调会话纪律）。
+真机判据走 `scripts/perf/p03_budget.py stage` 独占窗口，对照 perf §4b 基线数字（连发 ΔPSS −1KB、
+CPU +5pts、SF fps ≥55）。
+
+### W1 —— 词表扩容，零新渲染代码（S1 S2 + C1）
+- 进词表：`fx_sakura`（氛围）、`fx_starry_sky`（氛围，**含萤火层**）；触发词按 §3 表。
+- 渲染层：既有 Lottie 循环槽。生成器加两个函数（snow/rain 通道的花瓣/星点变体 + 渐变底层）。
+- 并行动工：C1 `MotionSpec.kt`（纯数据+测试）——W2 的前置，不碰任何页面。
+- 验收判据：新词全组钉子绿；面板出现两行新氛围且互斥切换正确（`fxActiveAmbienceAfterTap` 已有语义，加参数化用例）；
+  p03 窗口：单条氛围循环 ΔCPU ≤ +5pts、SF fps ≥55（对照 4b 基线）；prewarm 时长增长 ≤ 可忽略
+  （`LottieFxLayer` 启动全量 prewarm，词条 +2 的 IO 成本要读数不猜）。
+
+### W2 —— 事件类两条 + chat 微交互（S3 S4 + C2 C3）
+- 进词表：`fx_red_envelope`（事件/FULL，coins 生成器变体）、`fx_music_notes`（事件/HEAD）。
+- chat 面：`MessageFooter` ThumbUp→Like Burst（#26：8 火花极坐标 `i/8·2π+0.2` + 计数滚动）、
+  Copy→morph（#25 check dashoffset→PathMeasure）。消费 W1 的 MotionSpec 令牌。
+- **前置检查**：feedback PUT 契约服务端 0003 迁移部署态（共享笔记 `message-feedback-20261126.md`）——
+  未部署则 C2 只落 UI 态+幂等本地态，标注等待，不假接服务端。
+- 验收判据：`fxRowAction` REPLAY 用例；Burst 几何/滚动纯函数 TDD（红→绿+变异检查）；
+  chatkit 测试全绿；p03 chat 页窗口无帧时回归（对照无特效基线 P95 ≤28ms）。
+
+### W3 —— 粒子通道 6a 转正 + 锚点压测（P1 + S5）
+- `FxParticleSim` 纯函数从 debug 挪进 `feature-companion/…/fx/particles/`（词表不动，渲染层新增），
+  Compose `Canvas.drawPoints/drawCircle` 出图，≤512 点起步；挂进 `FxRenderPolicy`（particles 关必须全停）。
+- 进词表：`fx_butterfly`（事件，锚点选 BODY 并注明 SCREEN 不跟随）。
+- **转正判据（不达标就退回 Lab，不硬上）**：p03 独占窗口 LIVE2D 档 + 512 点粒子
+  ΔCPU ≤ +8pts、ΔPSS ≤ +10MB、SF fps ≥55；SIMPLE 档另测一组（P95 26ms 无余量是最先破的一档）——
+  任一项破线=点数减半复测，仍破=6a 只服务 LIVE2D 档或继续留 Lab。**这条是「转正」二字的全部含义。**
+- 降级路径同周实现：`reducedMotion`→静态帧或 SKIP（按类别），低端机点数上限进 `FxRenderPolicy` 新参数。
+
+### W4 —— 条件周：AGSL 6b（拿得到 API33+ 设备才做）
+- **若 33+ 设备到位**：Lab 4 条 shader 资产挪进生产 `res/raw`，作为氛围「发光」替代接词表
+  （JVM 口径复用 `AgslAlphaProbe`：真算 alpha 断言四角/边缘=0）；真机正向渲染+摄像头场景合成=验收主体。
+- **若设备未到**：本周改收 R2（字幕 Line Mask + shimmer）与 R3（odometer 计时）——两者零设备门槛。
+  AGSL 保持 **BLOCKED 记录在案**，不许用 JVM 测试冒充真机 PASS（fxlab README 已定这条口径）。
+
+## 5. 渲染层路线（一句话版）
+
+**W1-W2 全部走既有 Lottie 通道（已证廉价）→ W3 才把 CPU 粒子通道转正（性能升级道，不是新特效的前置）
+→ AGSL 在无 33+ 设备前不存在于排期正文。** 叠帽约束（循环 1+一次性 1）意味着词表从 24 涨到 29
+**不增加**任何稳态合成成本——成本只在「谁占循环槽」，这是产品语义问题不是渲染问题。
+
+## 6. 许可结论汇总
+
+- 本报告所有词表条目（含 5 条新候选）走 `gen_lottie_fx.py` 自制——**零第三方素材/代码面**，
+  与现有 24 条同一结论（`assets/fx/README.md` 许可列逐条已登记）。
+- 移植件（C1-C3、R1-R3、L1、P1 参数表）来自 ui-moments/particles.js 系——**全部 MIT**，
+  衍生 Kotlin 文件头保留一行版权注释即可（写法见调研文 §7.7）。
+- 参数词汇来自 react-bits 目录 = **只取参数不取码**（Commons Clause 禁「ported version」再分发）。
+- Book of Shaders / Shadertoy / Particleify / Mobbin 的禁抄条款继续生效（调研文 §7.12-7.14）——
+  本报告未从这些来源取任何片段，AGSL 线全部自写。
+- 未审即禁的旧规不变：GSAP 不进依赖清单与 brief；WebView 资产（spine-webgl 进 release 一条）
+  是**待处置项**（调研文 §9.4），与本报告排期无交集。
+
+## 7. 明确不做 / 阻塞项
+
+| 项 | 状态 | 解锁条件 |
+|---|---|---|
+| AGSL 转正（G1） | **BLOCKED** | 任意 API33+ 验收设备（协调会话装机口径） |
+| 特效音频/sfx 层 | 不在本报告范围 | 产品立项（音符特效只是视觉锚点，不承诺音频） |
+| MESH 锚点（跟随部件） | 词表字段已备好，实现未排 | 触摸换源线（`af0e16a1` 契约已并主线）之后 |
+| 星空+萤火同开 | 单槽不支持 | 烤资产（W1 建议）或渲染层扩槽（先有真实需求再动 `LottieFxLayer`） |
+| 服务端 cue 词下发（红包/唱歌） | 端侧可先行（面板直发） | 服务端在 `ca` 侧加 gesture 词；主词已定（§3 表） |
+| WebView 引擎无闸 + spine-webgl 进 release | 待处置（调研文 §9.4/§7.14） | 协调会话派 worker，与特效排期并行不冲突 |
+
+## 附 · 交接
+
+- 素材底座：调研文 §9（three.js 粒子生态 + VRM + 转正清单）；本文只做产品化收敛，未扩调研面。
+- worker 可并行的安全面（互不碰文件）：W1 生成器+词表（1 个 worker）、W1 MotionSpec（另 1 个）、
+  W2 chatkit（第 3 个）——三个并行安全；W3 粒子通道等 W1 合入后开。
+- 本会话未装机、未改任何 UI 代码。
