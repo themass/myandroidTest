@@ -8,6 +8,7 @@
     <string name="her_status_local">本机</string>
     <string name="her_status_trial">试验</string>
     <string name="her_status_trial_ready">试验 · 已就绪</string>
+    <string name="her_status_trial_needs_engine_assets">试验 · 缺引擎素材</string>
 
     <string name="her_local_hint">点一下就让她用这个形象，之后随时可换回。</string>
     <string name="her_trial_hint">点一下把这个测试模型装到本机，之后她就用它。</string>

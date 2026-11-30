@@ -18,6 +18,7 @@ object HerCardLabels {
         HerStatusKeys.LOCAL -> R.string.her_status_local
         HerStatusKeys.TRIAL_READY -> R.string.her_status_trial_ready
         HerStatusKeys.TRIAL_NOT_INSTALLED -> R.string.her_status_trial
+        HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS -> R.string.her_status_trial_needs_engine_assets
         else -> null
     }
 

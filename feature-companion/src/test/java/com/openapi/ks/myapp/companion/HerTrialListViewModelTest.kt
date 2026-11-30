@@ -90,6 +90,7 @@ class HerTrialListViewModelTest {
         trialAvailable: Boolean = true,
         present: List<String> = emptyList(),
         vrmReadyIds: List<String> = emptyList(),
+        vrmUsable: Boolean = true,
         installer: (suspend (String) -> Result<Unit>)? = { Result.success(Unit) },
     ): Pair<HerListViewModel, DhLabPreferences> {
         val prefs = DhLabPreferences(ApplicationProvider.getApplicationContext<Context>())
@@ -103,6 +104,7 @@ class HerTrialListViewModelTest {
             presentModels = { present },
             trialAvailable = trialAvailable,
             vrmReady = { vrmReadyIds },
+            vrmSlotUsable = { vrmUsable },
             trialInstaller = installer,
         )
         advanceUntilIdle()
@@ -211,5 +213,58 @@ class HerTrialListViewModelTest {
 
         assertFalse(ok)
         assertEquals(StageChoice.Unset, prefs.callStageChoice)
+    }
+
+    /**
+     * 走查口径（协调会话 2026-11-30）：vrm 引擎素材包状态变了（未下载/被清理）时，
+     * TwistSample 那张卡要**当场给出原因**——不假装能换、不写偏好、不去撞安装器，
+     * 免得偏好指向一个引擎认为不存在的模型（= 通话页无画面的死卡）。
+     */
+    @Test
+    fun `a VRM card whose engine pack is gone says so instead of dead-ending`() = runTest(dispatcher) {
+        val installed = mutableListOf<String>()
+        val (vm, prefs) = loaded(
+            emptyList(),
+            vrmUsable = false,
+            installer = { id -> installed += id; Result.success(Unit) },
+        )
+        val card = vm.state.value.trialCards.first { it.modelDir == "TwistSample" }
+        assertEquals(
+            "素材包不在时角标要先说不清不可用",
+            HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS,
+            card.statusKey,
+        )
+
+        var ok = true
+        vm.pickTrial(card) { ok = it }
+        advanceUntilIdle()
+
+        assertFalse(ok)
+        assertEquals(StageChoice.Unset, prefs.callStageChoice)
+        assertTrue("拦下点击就不该去撞安装器", installed.isEmpty())
+        assertTrue(
+            "给出的原因要说清是引擎素材包缺失",
+            vm.state.value.trialFailure.contains("VRM 引擎素材包"),
+        )
+        // 状态没被这次失败点击改动：仍是「缺引擎素材」，不是「已就绪」。
+        assertEquals(
+            HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS,
+            vm.state.value.trialCards.first { it.modelDir == "TwistSample" }.statusKey,
+        )
+    }
+
+    /** 素材包在位但槽里是别的模型时，那张卡就是普通的「点一下换过来」，不该误报缺素材。 */
+    @Test
+    fun `an intact engine pack keeps the pack-backed card tappable`() = runTest(dispatcher) {
+        val (vm, prefs) = loaded(emptyList(), vrmReadyIds = listOf("HairSample"), vrmUsable = true)
+        val card = vm.state.value.trialCards.first { it.modelDir == "TwistSample" }
+        assertEquals(HerStatusKeys.TRIAL_NOT_INSTALLED, card.statusKey)
+
+        var ok = false
+        vm.pickTrial(card) { ok = it }
+        advanceUntilIdle()
+
+        assertTrue(ok)
+        assertEquals(StageChoice.Engine(DhEngineId.VRM), prefs.callStageChoice)
     }
 }

@@ -39,7 +39,8 @@ class HerTrialCardsTest {
             assertTrue(
                 "${card.modelDir} 状态标识必须是试验语义",
                 card.statusKey == HerStatusKeys.TRIAL_NOT_INSTALLED ||
-                    card.statusKey == HerStatusKeys.TRIAL_READY,
+                    card.statusKey == HerStatusKeys.TRIAL_READY ||
+                    card.statusKey == HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS,
             )
         }
     }
@@ -66,6 +67,43 @@ class HerTrialCardsTest {
             HerStatusKeys.TRIAL_NOT_INSTALLED,
             cards.first { it.modelDir == "Mao" }.statusKey,
         )
+    }
+
+    /**
+     * 走查口径（协调会话 2026-11-30）：vrm 引擎素材包在设备上状态变化（未下载/被清理）时，
+     * 靠素材包的那张卡要说「缺引擎素材」，不能显示成「点一下就能换」——那是点了没画面的死卡。
+     */
+    @Test
+    fun `a card backed by the engine pack flags missing assets instead of promising a tap`() {
+        val packBacked = TrialModels.ALL.filter { it.renderer == DhEngineId.VRM && it.assetPath == null }
+        assertTrue("名单里应有靠引擎素材包的 VRM 条目", packBacked.isNotEmpty())
+
+        val withoutPack = trialHerCards(ready = emptySet(), needsEngineAssets = packBacked.map { it.id }.toSet())
+        packBacked.forEach { entry ->
+            assertEquals(
+                "${entry.id} 素材包不在时要给诚实不可用状态",
+                HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS,
+                withoutPack.first { it.modelDir == entry.id }.statusKey,
+            )
+        }
+
+        // 素材包在位（needsEngineAssets 空）时同一张卡回到普通「试验」态。
+        val withPack = trialHerCards(ready = emptySet())
+        packBacked.forEach { entry ->
+            assertEquals(
+                HerStatusKeys.TRIAL_NOT_INSTALLED,
+                withPack.first { it.modelDir == entry.id }.statusKey,
+            )
+        }
+    }
+
+    @Test
+    fun `ready beats needs-engine-assets when both apply`() {
+        val cards = trialHerCards(
+            ready = setOf("TwistSample"),
+            needsEngineAssets = setOf("TwistSample"),
+        )
+        assertEquals(HerStatusKeys.TRIAL_READY, cards.first { it.modelDir == "TwistSample" }.statusKey)
     }
 
     @Test

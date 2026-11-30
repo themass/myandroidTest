@@ -58,6 +58,13 @@ object HerStatusKeys {
 
     /** 试验模型还没就位：点一下先装（debug 资产 → 引擎缓存）再用。 */
     const val TRIAL_NOT_INSTALLED = "trial_not_installed"
+
+    /**
+     * 这张卡靠**引擎素材包**（APK 里没有它的字节），而素材包现在不在设备上
+     * （没下载 / 被清理）。点了不硬撞——卡片把原因写在脸上（协调会话 2026-11-30 走查
+     * 口径：素材状态变化时要给诚实不可用原因，不是白屏死卡）。
+     */
+    const val TRIAL_NEEDS_ENGINE_ASSETS = "trial_needs_engine_assets"
 }
 
 /** 分节键。加一节必须同步 `values/` 与 `values-zh/` 的 `her_list_section_*`。 */
@@ -76,11 +83,13 @@ fun localHerCards(present: List<String>): List<LocalHerCard> =
 /**
  * **试验形象**卡（[TrialModels.ALL] 全量列出——还没装的也列，点了先装再用）。
  * [ready] = 已在引擎缓存里就位（live2d ∩ present；VRM 槽位现装的那个），决定角标
- * 「已就绪 / 试验」。名单**一条也不经过服务端**：注册表里有几条 her、状态是什么，
- * 都不改变这里列谁（钉在 [HerTrialCardsTest]）。没有「已发布」这种服务端语义的角标，
- * 也进不了 her 详情抽屉（它没有 her id）。
+ * 「已就绪 / 试验」。[needsEngineAssets] = 这张卡靠**引擎素材包**（APK 里没它的字节）而
+ * 素材包现在不在设备上 → 角标改成「要先有引擎素材」，点了不假装能换。
+ * 名单**一条也不经过服务端**：注册表里有几条 her、状态是什么，都不改变这里列谁
+ * （钉在 [HerTrialCardsTest]）。没有「已发布」这种服务端语义的角标，也进不了 her
+ * 详情抽屉（它没有 her id）。
  */
-fun trialHerCards(ready: Set<String>): List<TrialHerCard> =
+fun trialHerCards(ready: Set<String>, needsEngineAssets: Set<String> = emptySet()): List<TrialHerCard> =
     TrialModels.ALL.map { entry ->
         TrialHerCard(
             modelDir = entry.id,
@@ -90,8 +99,11 @@ fun trialHerCards(ready: Set<String>): List<TrialHerCard> =
                 DhEngineId.VRM -> HerSectionKeys.TRIAL_VRM
                 else -> HerSectionKeys.TRIAL_LIVE2D
             },
-            statusKey = if (entry.id in ready) HerStatusKeys.TRIAL_READY
-                        else HerStatusKeys.TRIAL_NOT_INSTALLED,
+            statusKey = when {
+                entry.id in ready -> HerStatusKeys.TRIAL_READY
+                entry.id in needsEngineAssets -> HerStatusKeys.TRIAL_NEEDS_ENGINE_ASSETS
+                else -> HerStatusKeys.TRIAL_NOT_INSTALLED
+            },
         )
     }
 

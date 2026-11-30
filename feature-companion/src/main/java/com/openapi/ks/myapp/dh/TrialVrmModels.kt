@@ -29,12 +29,31 @@ object TrialVrmModels {
 
     private const val RECORD_FILE = ".trial-vrm-id"
 
+    /**
+     * 「VRM 引擎素材包不在设备上」这条原因的**唯一**措辞：卡片拦下点击时用这条，
+     * 真去装失败了也说这条——同一件事不能有两套话（列表那侧直接复用，不再自己写一遍）。
+     */
+    const val ENGINE_ASSETS_MISSING = "这台设备上还没有 VRM 引擎素材包（未下载或被清理），这张卡现在换不了。"
+
     /** 槽位文件与完成标记（与 [AssetManifest.vrm] 那条 spec 逐字同源，不另写一份路径）。 */
     private class Slot(root: File) {
         val spec: AssetSpec = AssetManifest.assetsFor(EngineAssets.VRM).first()
         val model: File = File(root, spec.relativePath)
         val marker: File = File(root, AssetStore.markerRelativePath(spec))
         val record: File = File(root, "models/$RECORD_FILE")
+    }
+
+    /**
+     * 槽位本身可用吗（模型文件 + 完成标记都在），**不管里面装的是谁**。
+     *
+     * 与 [readyIds] 分开是必要的：`readyIds` 空有两种意思——槽里装的是别人，或者整个
+     * 引擎素材包不在（被清理 / 还没下载）。前者卡片该显示「点一下换过来」，后者该显示
+     * 「要先有引擎素材」。混成一个状态，走查时就会看见一张点了没反应/白屏的死卡。
+     */
+    fun slotUsable(context: Context): Boolean {
+        val root = DhLabBootstrap.assetStore(context).cacheRoot(EngineAssets.VRM)
+        val slot = Slot(root)
+        return slot.model.isFile && slot.marker.isFile
     }
 
     /**
@@ -116,7 +135,7 @@ object TrialVrmModels {
     private fun restoreFromBackup(slot: Slot): File {
         val backup = backupFile(slot)
         if (!backup.isFile) {
-            if (!slot.model.isFile) throw IOException("引擎素材包里的 VRM 模型不在设备上")
+            if (!slot.model.isFile) throw IOException(ENGINE_ASSETS_MISSING)
             return slot.model
         }
         val staging = File(slot.model.parentFile, ".${slot.model.name}.trial-restoring")
@@ -125,6 +144,11 @@ object TrialVrmModels {
             backup.inputStream().use { input -> staging.outputStream().use { input.copyTo(it) } }
             if (slot.model.isFile && !slot.model.delete()) throw IOException("无法替换现有 VRM 模型")
             if (!staging.renameTo(slot.model)) throw IOException("无法还原 VRM 模型")
+            // 完成标记与模型必须一起回来：素材被清理后标记也没了，只补文件不补标记的话
+            // install 会回成功、偏好也写了，而引擎 availability 仍说「未下载」——
+            // 结果就是通话页 VRM 无画面（走查要抓的正是这种「点了没画面」的死卡）。
+            slot.marker.parentFile?.mkdirs()
+            if (!slot.marker.isFile) slot.marker.createNewFile()
             slot.record.parentFile?.mkdirs()
             slot.record.writeText(
                 TrialModels.ALL.firstOrNull { it.renderer == DhEngineId.VRM && it.assetPath == null }?.id.orEmpty(),

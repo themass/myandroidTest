@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.openapi.ks.dh.AssetManifest
 import com.openapi.ks.dh.AssetStore
 import com.openapi.ks.dh.EngineAssets
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -99,5 +100,79 @@ class TrialVrmModelsTest {
         seedSlot()
         writeRecord("whatever-dir")
         assertTrue(TrialVrmModels.readyIds(context).isEmpty())
+    }
+
+    /**
+     * 走查口径（协调会话 2026-11-30）：素材包状态变化时要给**诚实不可用原因**，
+     * 不是白屏死卡。所以「槽位可用吗」与「槽里是谁」必须是两个问题——
+     * `readyIds` 空既可能是「里面是别人」也可能是「整个素材包没了」，列表要靠前者
+     * 决定卡片显示「点一下换过来」还是「缺引擎素材」。
+     */
+    @Test
+    fun `slot usability is a separate answer from who occupies it`() {
+        assertTrue("空槽位就是不可用", !TrialVrmModels.slotUsable(context))
+
+        seedSlot()
+        writeRecord("HairSample")
+        assertTrue("槽里有别人也算素材包在位", TrialVrmModels.slotUsable(context))
+        assertTrue("但 TwistSample 不算就位", !TrialVrmModels.readyIds(context).contains("TwistSample"))
+    }
+
+    /**
+     * 换过一次再换回引擎素材包那份时，**完成标记必须跟着回来**。标记可能单独丢
+     * （[AssetStore] 是在下载完成后才写标记的：半途失败或被清理就没标记而文件还在），
+     * 这时 `slotUsable` 说不可用、卡片亮「缺引擎素材」；用户点它走还原路径——
+     * 只把文件放回、不补标记的话，还原会「成功」而 `readyIds` 仍然为空，
+     * 那张卡永远亮着不可用 = 走查要抓的死卡。
+     *
+     * debug 闸把 Robolectric 挡在外面（库模块合成的 manifest 不带 FLAG_DEBUGGABLE），
+     * 所以这里**显式打开那个 flag**（Robolectric 的 ApplicationInfo.flags 是可写字段），
+     * 再用手摆的备份态走公开的 [TrialVrmModels.install] 还原路径——不把生产可见性
+     * 为了测试放宽。
+     */
+    @Test
+    fun `restoring the engine-pack model also restores the completion marker`() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        app.applicationInfo.flags = app.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
+
+        seedSlot()
+        val model = File(root, spec.relativePath)
+        val marker = File(root, AssetStore.markerRelativePath(spec))
+        val packId = TrialModels.ALL.first { it.renderer == DhEngineId.VRM && it.assetPath == null }.id
+        val packBytes = model.readBytes()
+
+        // 用户之前换过一次：备份里有素材包那份，槽位现在是别人的模型。
+        val backup = File(model.parentFile, ".trial-vrm-backup/${model.name}")
+        backup.parentFile!!.mkdirs()
+        backup.writeBytes(packBytes)
+        writeRecord("HairSample")
+        model.writeBytes(ByteArray(2048) { 7 })
+        assertEquals("HairSample", TrialVrmModels.slotModel(context))
+
+        // 标记单独丢失（模型还在）：槽位不算可用。
+        marker.delete()
+        assertTrue("标记没了就不可用", !TrialVrmModels.slotUsable(context))
+
+        val restored = TrialVrmModels.install(context, packId)
+        assertTrue("还原应成功：${restored.exceptionOrNull()?.message}", restored.isSuccess)
+        assertArrayEquals("换回来的是素材包那份字节", packBytes, model.readBytes())
+        assertTrue("完成标记必须一起回来（否则引擎仍说未下载）", marker.isFile)
+        assertTrue("槽位重新可用", TrialVrmModels.slotUsable(context))
+        assertEquals(packId, TrialVrmModels.slotModel(context))
+    }
+
+    /**
+     * 素材包整个不在设备上的诚实失败：话要说清是缺引擎素材（与卡片拦下点击时**同一句**，
+     * 同一件事不能两套措辞），且偏好一个字节都不动（调用方拿到 failure 就不写）。
+     */
+    @Test
+    fun `a missing engine pack fails with the same honest reason the card shows`() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        app.applicationInfo.flags = app.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
+        val packId = TrialModels.ALL.first { it.renderer == DhEngineId.VRM && it.assetPath == null }.id
+
+        val result = TrialVrmModels.install(context, packId)
+        assertTrue("槽里什么都没有时必须失败", result.isFailure)
+        assertEquals(TrialVrmModels.ENGINE_ASSETS_MISSING, result.exceptionOrNull()?.message)
     }
 }
