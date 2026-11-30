@@ -32,7 +32,25 @@ object StageParticleChannel {
             .edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
+    // ---- b 段取数旋钮：规模（协调线 2026-11-30 补充 1）-------------------------
+    //
+    // 判据要 512 点的读数，出厂蝴蝶是 64 点——那是真正要给用户的那个数。两个规模都测，
+    // 就必须**同一个包**能跑两个规模：改代码常量再打包，差分的基线包与实测包就不是同一份了。
+    // 0 = 出厂规模（正式行为）；>0 = 取数抬规模（钳到 [FxParticleSim.MAX_COUNT] 在 sim 里做）。
+    // 这也是将来「低端机点数上限档」的落点：数字出来后，这个值从手填 pref 变成按机型档位算。
+
+    /** 当前取数规模；0 = 出厂。纯读取，不做判定（判定钳位在 sim 内）。 */
+    fun pointOverride(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_POINT_OVERRIDE, 0)
+
+    /** 只在 debug 门内提供写入口——正式包没有 UI 能改它，pref 默认 0。 */
+    fun setPointOverrideForTesting(context: Context, points: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_POINT_OVERRIDE, points.coerceAtLeast(0)).apply()
+    }
+
     /** 独立 prefs 文件：通道开关不是 dh-lab 的子状态（fx 包不 import ks.myapp.dh——架构红线）。 */
     private const val PREFS = "companion_fx"
     private const val KEY_ENABLED = "particle_channel"
+    private const val KEY_POINT_OVERRIDE = "particle_points"
 }

@@ -81,6 +81,57 @@ class FxParticleSimTest {
         assertTrue("arc should end in <10s, ended at ${t}s", t < 10f)
     }
 
+    // ---- b 段取数旋钮（协调线 2026-11-30：512 与 64 两个规模都要读）----------
+
+    @Test
+    fun factoryScaleIsWhatShipsAndWhatPerfNotesMustCite() {
+        // 出厂规模是唯一事实源：取数笔记里「给用户的那个数」按这些读，不在测试里改。
+        assertEquals(64, FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 1L).step(0.016f).count)
+        assertEquals(96, FxParticleSim(ParticleKind.AMBIENT_LOOP, 1L).step(0.016f).count)
+        assertEquals(64, FxParticleSim.BUTTERFLY_COUNT)
+        assertEquals(512, FxParticleSim.MAX_COUNT)
+    }
+
+    @Test
+    fun pointOverrideScalesTheSameShapeWithoutTouchingFactoryConstants() {
+        // 测 512 不需要改代码重打包：同一个包上把规模抬到判据边界。
+        val big = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 1L, pointOverride = 512)
+        assertEquals(512, big.step(0.016f).count)
+        // 出厂那份不受影响（同一个类，参数不同）。
+        assertEquals(64, FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 1L).step(0.016f).count)
+    }
+
+    @Test
+    fun pointOverrideIsClampedToTheChannelCap() {
+        // 抬过上限不越界：缓冲区只有 MAX_COUNT，越界就是崩或脏读。
+        val sim = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 3L, pointOverride = 4096)
+        repeat(10) { assertTrue(sim.step(0.016f).count <= FxParticleSim.MAX_COUNT) }
+        assertEquals(FxParticleSim.MAX_COUNT, sim.step(0.016f).count)
+    }
+
+    @Test
+    fun ambientLoopHoldsTheOverrideScaleInsteadOfDriftingBackToFactoryCount() {
+        // 这条是取数正确性的钉子：refill 若仍按出厂 96 补，「512 点的读数」其实只有
+        // 96 个点活着——差分会好看但读数作废。
+        val sim = FxParticleSim(ParticleKind.AMBIENT_LOOP, 2L, pointOverride = 512)
+        repeat(200) {
+            val frame = sim.step(0.016f)
+            assertTrue("count must stay <= 512", frame.count <= 512)
+            if (frame.count < 512) {
+                org.junit.Assert.fail("ambient loop dropped below the requested 512 at some step")
+            }
+        }
+    }
+
+    @Test
+    fun overriddenScaleIsStillDeterministicSoBothRunsOfOneScaleAreComparable() {
+        val a = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 55L, pointOverride = 512)
+        val b = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 55L, pointOverride = 512)
+        repeat(30) {
+            assertEquals(a.step(0.016f).positions.toList(), b.step(0.016f).positions.toList())
+        }
+    }
+
     @Test
     fun burstEndsAtCapSoSmallWindowCannotSpike() {
         val sim = FxParticleSim(ParticleKind.PAT_HEAD_BURST, seed = 9L)

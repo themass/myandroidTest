@@ -45,6 +45,12 @@ fun ParticleFxLayer(
     reducedMotion: Boolean,
     particles: Boolean,
     stageZoomed: Boolean,
+    /**
+     * b 段取数规模（[StageParticleChannel.pointOverride]）：0 = 出厂蝴蝶 64 点。
+     * 由调用方（Lab host）读 pref 传进来——本层不自己碰 prefs，保持渲染层无状态副作用。
+     * 改这个值只影响**下一次触发**（sim 按 tick 重建），所以取数流程是「设值 → 触发 → 读数」。
+     */
+    pointOverride: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var active by remember { mutableStateOf<Pair<StageEffect.Play, Long>?>(null) }
@@ -71,6 +77,7 @@ fun ParticleFxLayer(
     ParticleSwarm(
         effect = effect,
         seed = tick,
+        pointOverride = pointOverride,
         // 换 tick 整段重建：同 cue 再触发从头飞。
         key = tick,
         modifier = modifier,
@@ -83,6 +90,7 @@ fun ParticleFxLayer(
 private fun ParticleSwarm(
     effect: StageEffect.Play,
     seed: Long,
+    pointOverride: Int,
     key: Long,
     modifier: Modifier,
     onDone: () -> Unit,
@@ -91,7 +99,7 @@ private fun ParticleSwarm(
     androidx.compose.runtime.key(key) {
         var frame by remember { mutableStateOf(ParticleFrame(FloatArray(0), 0)) }
         LaunchedEffect(Unit) {
-            val sim = FxParticleSim(kind, seed)
+            val sim = FxParticleSim(kind, seed, pointOverride)
             while (isActive) {
                 frame = sim.step(1f / 60f)
                 if (!sim.alive()) break

@@ -13,8 +13,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -50,6 +52,7 @@ import androidx.core.content.ContextCompat
 import com.openapi.feature.companion.fx.LottieFxLayer
 import com.openapi.feature.companion.fx.FxTarget
 import com.openapi.feature.companion.fx.StageFxOptions
+import com.openapi.feature.companion.fx.particles.FxParticleSim
 import com.openapi.feature.companion.fx.particles.ParticleFxLayer
 import com.openapi.feature.companion.fx.particles.StageParticleChannel
 import com.openapi.ks.myapp.avatar.AvatarSpec
@@ -529,6 +532,11 @@ fun DigitalHumanLabHost(
         // Spec.particleChannel 分流，两层各画各的。门=p03 真机取数过线前只在 debug 包开
         // （见 StageParticleChannel 的 KDoc）——release 上这个门恒 false，通道一行代码都不跑。
         val particleChannelOn = remember(context) { StageParticleChannel.isEnabled(context) }
+        // 规模读一次 pref 进 state，之后面板与渲染层共用这一份：prefs 在组合里读不是可观察源，
+        // 面板改完必须有个 state 才能让**已经挂在树上的**粒子层换规模（不靠下一次触发侥幸）。
+        var particleScale by remember(context) {
+            mutableStateOf(StageParticleChannel.pointOverride(context))
+        }
         if (particleChannelOn) {
             ParticleFxLayer(
                 gestureId = gestureId,
@@ -536,6 +544,7 @@ fun DigitalHumanLabHost(
                 reducedMotion = reducedMotion,
                 particles = particles,
                 stageZoomed = stage.isZoomed,
+                pointOverride = particleScale,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -575,6 +584,50 @@ fun DigitalHumanLabHost(
                             fontSize = 11.sp,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                        // ==== b 段取数：粒子规模臂（只在通道门内出现）================
+                        // 判据要 512 点的读数，出厂蝴蝶是 64 点。两个规模都在**同一个包**上测
+                        // ——改常量重打包会让基线包与实测包不是同一份，差分就不可信。
+                        // particleScale 是与渲染层共用的那份 state：设完再触发蝴蝶即生效。
+                        if (particleChannelOn) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(top = 6.dp),
+                            ) {
+                                listOf(
+                                    "出厂" to 0,
+                                    "512" to FxParticleSim.MAX_COUNT,
+                                ).forEach { (label, points) ->
+                                    Text(
+                                        text = label,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            .background(
+                                                Color.White.copy(
+                                                    alpha = if (particleScale == points) 0.42f else 0.14f,
+                                                ),
+                                            )
+                                            .clickable {
+                                                StageParticleChannel.setPointOverrideForTesting(context, points)
+                                                particleScale = points
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "规模 " +
+                                        if (particleScale == 0) {
+                                            "出厂（蝴蝶 ${FxParticleSim.BUTTERFLY_COUNT}）"
+                                        } else {
+                                            particleScale.toString()
+                                        },
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(start = 2.dp),
+                                )
+                            }
+                        }
                         StageFxOptions
                             .options(
                                 FxTarget.HER,
