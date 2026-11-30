@@ -22,8 +22,8 @@ class CompanionHeroHeaderTest {
     }
 
     @Test
-    fun muted_is_appended_after_voice() {
-        assertEquals("声音 · 贴心女友 · 已静音", heroHeaderMeta(voiceLabel = "贴心女友", isMuted = true))
+    fun muted_precedes_voice() {
+        assertEquals("已静音 · 声音 · 贴心女友", heroHeaderMeta(voiceLabel = "贴心女友", isMuted = true))
     }
 
     @Test

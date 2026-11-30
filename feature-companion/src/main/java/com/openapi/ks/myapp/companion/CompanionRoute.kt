@@ -782,9 +782,7 @@ fun CompanionRoute(
             ),
             previewState = preview,
             // 试听按钮只是调试工具：正式包不显示（onPreviewAudio == null 时整行不渲染）。
-            onPreviewAudio = if (
-                context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-            ) audioPreview::toggle else null,
+            onPreviewAudio = if (dhPrefs.labForced) audioPreview::toggle else null,
             waveOptions = waveOptions,
             onWaveOptionsChange = { next ->
                 waveOptions = next
@@ -863,6 +861,18 @@ fun CompanionRoute(
                 }
             } else null,
             live2dModelLabel = stageModel,
+            localModels = remember(context, stageModel) {
+                localHerCards(com.openapi.ks.myapp.dh.live2dPresentModels(context)).map { it.modelDir }
+            },
+            onPickLocalModel = if (callStage == com.openapi.ks.myapp.dh.DhEngineId.LIVE2D) {
+                { model ->
+                    if (model in com.openapi.ks.myapp.dh.live2dPresentModels(context)) {
+                        live2dModel = model
+                        dhPrefs.live2dModel = model
+                        wardrobeTick++
+                    }
+                }
+            } else null,
             onLive2dModelSwitch = if (callStage != null) {
                 val present = com.openapi.ks.myapp.dh.live2dPresentModels(context)
                 val model = stageModel

@@ -1,9 +1,16 @@
 package com.openapi.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertTrue
 import com.openapi.ks.myapp.companion.CallControlBar
 import org.junit.Rule
 import org.junit.Test
@@ -11,28 +18,23 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * 通话页底栏**不再有**灰掉的「即将支持」摄像头钮（用户裁决：整钮删除）。
- *
- * 摄像头开关（LiveKit 视频流）能力还没上，之前渲染成一个 disabled 的 Videocam 键
- * 占位。用户裁决整个去掉——底排只留静音 / 举手 / 文字 / 挂断四键。
- * 渲染方式与 [CompanionHandKeyRenderTest] 相同：只组合 [CallControlBar] 本身
- * （整页有常开动画，Robolectric 等不到 idle），按**新签名**（无 cameraActive /
- * cameraAvailable / onToggleCamera 三参）调用。
- */
+/** 底栏相机使用人脸小窗回调，五个操作均可见。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [34],
     application = android.app.Application::class,
-    qualifiers = "zh-rCN-w411dp-h891dp",
+    qualifiers = "zh-rCN-w320dp-h640dp",
 )
 class CallBarNoCameraKeyTest {
 
     @get:Rule
     val compose = createComposeRule()
 
+    private var cameraClicked = false
+
     private fun render() {
         compose.setContent {
+            Box(Modifier.width(280.dp)) {
             CallControlBar(
                 isMuted = false,
                 composerOpen = false,
@@ -41,7 +43,9 @@ class CallBarNoCameraKeyTest {
                 onOpenComposer = {},
                 onRaiseHand = {},
                 onHangUp = {},
+                onToggleCamera = { cameraClicked = true },
             )
+            }
         }
     }
 
@@ -54,12 +58,14 @@ class CallBarNoCameraKeyTest {
     }
 
     @Test
-    fun `the four remaining keys stay on the bar`() {
+    fun `all five keys stay on the bar and camera responds`() {
         render()
-        compose.onNodeWithText("静音").assertIsDisplayed()
-        compose.onNodeWithText("叫她说话").assertIsDisplayed()
-        compose.onNodeWithText("文字").assertIsDisplayed()
+        compose.onNodeWithText("静音").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("叫她说话").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("文字").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("相机").assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick()
+        assertTrue(cameraClicked)
         // 挂断是二次确认按钮，初始态文案是「挂断」。
-        compose.onNodeWithText("挂断").assertIsDisplayed()
+        compose.onNodeWithText("挂断").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
     }
 }

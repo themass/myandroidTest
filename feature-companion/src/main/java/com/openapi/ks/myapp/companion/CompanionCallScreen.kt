@@ -13,6 +13,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -207,7 +210,7 @@ data class CompanionCallState(
     /**
      * 她此刻在做什么（OpenDesign 稿 03 的状态芯片组数据源）。取值 = `PresentationCue.STATES`
      * 词汇（idle/listening/thinking/speaking/interrupted），读自 `CompanionUiState.avatarState`
-     * ——状态流只有那一条，这里不新造状态。不认识的值芯片上谁都不亮（[callStateChipActive]）。
+     * ——状态流只有那一条，这里不新造状态。不认识的值不显示状态标签。
      */
     val presentationState: String = "idle",
     /** 底排的 her 版本 pill（稿 03 `simple-linche-v1` 那枚）。null = 没有任何 her 可显示。 */
@@ -460,6 +463,8 @@ fun CompanionCallScreen(
     onWardrobeAxisClick: ((com.openapi.ks.myapp.dh.Live2dWardrobeAxis) -> Unit)? = null,
     live2dModelLabel: String? = null,
     onLive2dModelSwitch: (() -> Unit)? = null,
+    localModels: List<String> = emptyList(),
+    onPickLocalModel: ((String) -> Unit)? = null,
     live2dModelSwitchHint: String? = null,
     onLoginRequired: (() -> Unit)? = null,
     /**
@@ -521,6 +526,7 @@ fun CompanionCallScreen(
     var composerOpen by rememberSaveable { mutableStateOf(false) }
     // 主角模式右侧收纳盒：展开状态与字幕显隐（旋转后保留；默认字幕显示）。
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var localModelsOpen by rememberSaveable { mutableStateOf(false) }
     var captionsVisible by rememberSaveable { mutableStateOf(true) }
     val wardrobeRowsForDrawer = remember(wardrobeRows, wardrobeRefreshTick) { wardrobeRows }
 
@@ -594,20 +600,15 @@ fun CompanionCallScreen(
                 Spacer(Modifier.height(12.dp))
             }
             // 常用入口直接放在底部，保留相机权限流和形象工具盒的现有行为。
-            if (onFaceCameraChange != null || fullBleed || onFxPanel != null) {
+            if (fullBleed || onFxPanel != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (onFaceCameraChange != null) {
-                        TextButton(onClick = { onFaceCameraChange(!faceCameraEnabled) }) {
-                            Text(if (faceCameraEnabled) "关闭相机" else "相机", color = CallColors.TextPrimary)
-                        }
-                    }
                     if (fullBleed) {
-                        TextButton(onClick = { drawerOpen = !drawerOpen }) {
+                        TextButton(onClick = { localModelsOpen = true }) {
                             Text("形象", color = CallColors.TextPrimary)
                         }
                     }
@@ -633,6 +634,8 @@ fun CompanionCallScreen(
                 isMuted = state.isMuted,
                 composerOpen = composerOpen,
                 agentSpeaking = state.isAgentSpeaking,
+                cameraEnabled = faceCameraEnabled,
+                onToggleCamera = onFaceCameraChange?.let { change -> { change(!faceCameraEnabled) } },
                 onToggleMute = onToggleMute,
                 onOpenComposer = {
                     // 入口纪律（§3.3）：composer 是整页浮层，开它之前先关掉在场的一切型 A/B。
@@ -818,6 +821,25 @@ fun CompanionCallScreen(
         // 入口有两个：hero = 工具盒「关于画面」两行；非 hero = 顶栏那枚 Chip 钮
         // （非 hero 没有右缘工具盒）。lab 的引擎段在非 hero 下也进这张 sheet——
         // 那条入口原本挂在三点下拉里，菜单退场后不能连功能一起消失。
+        if (localModelsOpen) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { localModelsOpen = false },
+                title = { Text("本机形象") },
+                text = {
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        if (localModels.isEmpty()) Text("没有通过兼容性检查的本机形象")
+                        if (onPickLocalModel == null && localModels.isNotEmpty()) Text("请先切换到 Live2D 舞台")
+                        localModels.forEach { model ->
+                            TextButton(
+                                onClick = { onPickLocalModel?.invoke(model); localModelsOpen = false },
+                                enabled = onPickLocalModel != null,
+                            ) { Text(if (model == live2dModelLabel) "$model · 当前" else model) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { localModelsOpen = false }) { Text("关闭") } },
+            )
+        }
         if (pictureSheetOpen) {
             CallPictureSheet(
                 waveOptions = waveOptions,
@@ -1042,17 +1064,14 @@ private fun CallHeader(
 /** 主角模式顶栏的副信息：「声音 · X」与「已静音」。都没有时返回 null。 */
 internal fun heroHeaderMeta(voiceLabel: String?, isMuted: Boolean): String? {
     val parts = buildList {
-        if (voiceLabel != null) add("声音 · $voiceLabel")
         if (isMuted) add("已静音")
+        if (voiceLabel != null) add("声音 · $voiceLabel")
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 /**
- * 主角模式（形象铺满）的顶栏——OpenDesign 稿 03 的两块 glass 卡：
- * **左 = 名字 + 计时**，**右 = 状态芯片组**（idle/listening/thinking/speaking，
- * 数据源 = [CompanionCallState.presentationState]，即 `CompanionUiState.avatarState`
- * 那一条既有状态流，不新造状态；不认识的值谁都不亮——见 [callStateChipActive]）。
+ * 主角模式顶栏：左侧显示名字、连接及静音，右侧仅显示当前已知的中文状态。
  *
  * 右上角三点钮已退场（§3.2/§4.1）：样式/引擎/试听/贴纸全部收进右缘工具盒，
  * 「调画面」的入口就是把手本身——header 里不留第二处（同一功能不出现在两个地方）。
@@ -1077,6 +1096,7 @@ private fun HeroCallHeader(
         // 左 Chip：名字 + 计时（连接状态仍由状态点表达——重连时计时不清零但要点出来）。
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .clip(RoundedCornerShape(14.dp))
                 .background(CallColors.Chip)
                 .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(14.dp))
@@ -1112,49 +1132,31 @@ private fun HeroCallHeader(
                     fontSize = 12.sp,
                     maxLines = 1,
                 )
-                val meta = heroHeaderMeta(voiceLabel, isMuted)
-                if (meta != null) {
-                    Text(
-                        text = "  ·  $meta",
-                        color = CallColors.TextSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-        }
-        Spacer(Modifier.width(10.dp))
-        // 右 Chip：状态芯片组。点亮与否全部走 [callStateChipActive]（词表钉在
-        // PresentationCue.STATES 的四枚子集；interrupted/未知值谁都不亮）。
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(CallColors.Chip)
-                .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CALL_STATE_CHIPS.forEach { chip ->
-                val active = callStateChipActive(chip, presentationState)
+            heroHeaderMeta(voiceLabel, isMuted)?.let { meta ->
                 Text(
-                    text = chip,
-                    color = if (active) CallColors.Violet else CallColors.TextSecondary,
-                    fontSize = 9.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) CallColors.ChipOn else Color.Transparent)
-                        .border(
-                            1.dp,
-                            if (active) CallColors.Violet.copy(alpha = 0.6f) else CallColors.GlassBorder,
-                            RoundedCornerShape(8.dp),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    text = meta,
+                    color = CallColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        callPresentationLabel(presentationState)?.let { label ->
+            Text(
+                text = label,
+                color = CallColors.TextPrimary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CallColors.Chip)
+                    .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+        }
         // 三点钮退场（§3.2）：hero 模式下样式/引擎/贴纸/试听全部收进右缘工具盒，
         // 入口就是把手本身（把手收起时显示「⋮」，见 HeroSideDrawer）——header 里不再留第二处。
     }
@@ -2634,6 +2636,8 @@ fun CallControlBar(
     onOpenComposer: () -> Unit,
     onRaiseHand: () -> Unit,
     onHangUp: () -> Unit,
+    cameraEnabled: Boolean = false,
+    onToggleCamera: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -2662,6 +2666,13 @@ fun CallControlBar(
             active = composerOpen,
             onClick = onOpenComposer,
         )
+        ControlButton(
+            icon = Icons.Filled.Videocam,
+            label = if (cameraEnabled) "关闭相机" else "相机",
+            active = cameraEnabled,
+            enabled = onToggleCamera != null,
+            onClick = { onToggleCamera?.invoke() },
+        )
         HangUpButton(onClick = onHangUp)
     }
 }
@@ -2677,7 +2688,7 @@ internal fun callHandActionLabel(isAgentSpeaking: Boolean): String =
     if (isAgentSpeaking) "打断" else "叫她说话"
 
 /**
- * 普通操作按钮：56dp 圆 + 下方文字标签。
+ * 普通操作按钮：48dp 圆 + 下方文字标签。
  *
  * 标签不是装饰：只有图标的静音/摄像头在纯图标状态下有歧义（"点了是开还是关"），
  * 中文字标签直接写当前**动作**（"静音" = 点了会静音），配上图标本身的形态
@@ -2705,20 +2716,19 @@ private fun ControlButton(
             .clip(RoundedCornerShape(18.dp))
             .background(Color.Transparent)
             .then(
-                if (enabled) Modifier.pointerInput(onClick) {
-                    detectTapGestures(onTap = { onClick() })
-                } else {
+                if (enabled) Modifier.clickable(onClick = onClick) else {
                     Modifier.semantics(mergeDescendants = true) {
                         contentDescription = "$label，暂不可用"
                         disabled()
                     }
                 },
             )
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .width(52.dp)
+            .padding(vertical = 4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(
                     when {
@@ -2765,14 +2775,14 @@ private fun ControlButton(
 private const val HANGUP_CONFIRM_WINDOW_MS = 3_000L
 
 /**
- * 挂断：整页唯一的高饱和暖色，且比其它按钮大一圈（64dp vs 56dp）。
+ * 挂断：整页唯一的高饱和暖色，点击区域与其他按钮一致。
  *
  * 这符合"破坏性操作要显眼且易达"的常识：它是最不可能被误点的按钮（因为它最不像别的），
  * 也是用户最需要在慌乱时一眼找到的按钮。不放红色以外任何东西在它附近。
  *
  * 但「不可能误点」和「最易误触」只差一个位置：它就在拇指自然落点上。所以单击先进入
  * 待确认态（红圈 + 「再按一次挂断」），第二下才真的挂；3 秒无操作自动撤销。
- * 输入源用 `pointerInput(armed)`：`armed` 变了要重建手势块，否则回调里读到的是旧值。
+ * 两次点击都提供可访问的按钮语义。
  */
 @Composable
 private fun HangUpButton(onClick: () -> Unit) {
@@ -2790,16 +2800,13 @@ private fun HangUpButton(onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
             // 两下都以同一语义响应：第一下进入待确认，第二下才是挂断。
-            .pointerInput(armed) {
-                detectTapGestures(onTap = {
-                    if (armed) onClick() else armed = true
-                })
-            }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .clickable { if (armed) onClick() else armed = true }
+            .width(52.dp)
+            .padding(vertical = 4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
@@ -2825,7 +2832,7 @@ private fun HangUpButton(onClick: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             // 文案随状态变：只换个红圈而没有字，用户不知道「再按一下会怎样」。
-            text = if (armed) "再按一次挂断" else "挂断",
+            text = if (armed) "再按挂断" else "挂断",
             color = if (armed) Color(0xFFFFD7D9) else CallColors.TextSecondary,
             fontSize = 11.sp,
             maxLines = 1,
@@ -2904,7 +2911,7 @@ private fun TextComposerOverlay(
                 )
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,

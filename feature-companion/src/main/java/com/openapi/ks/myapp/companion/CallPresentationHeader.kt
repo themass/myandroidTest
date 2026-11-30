@@ -1,6 +1,5 @@
 package com.openapi.ks.myapp.companion
 
-import com.openapi.ks.myapp.companion.protocol.PresentationCue
 import com.openapi.ks.myapp.dh.StageChoice
 
 /**
@@ -8,17 +7,15 @@ import com.openapi.ks.myapp.dh.StageChoice
  * 给出的结果，不自己判断状态与选中。
  */
 
-/**
- * 状态芯片组的四枚词（稿 03 头部右卡：idle / listening / thinking / speaking）。
- *
- * 词表不另起一份：四枚全是 [PresentationCue.STATES] 的子集。协议里第五个词
- * `interrupted` 不在稿上——它是插话的瞬态，芯片上不为它加位（不认识 → 谁都不亮）。
- */
-val CALL_STATE_CHIPS: List<String> = listOf("idle", "listening", "thinking", "speaking")
-
-/** 当前状态点亮哪一枚；不认识的值（含 interrupted / 空串）谁都不亮，不谎报她在做什么。 */
-fun callStateChipActive(chip: String, state: String?): Boolean =
-    state?.trim()?.lowercase() == chip
+/** 只显示当前已知状态；未知值不推测。 */
+internal fun callPresentationLabel(state: String?): String? = when (state?.trim()?.lowercase()) {
+    "idle" -> "待机"
+    "listening" -> "倾听中"
+    "thinking" -> "思考中"
+    "speaking" -> "说话中"
+    "interrupted" -> "已打断"
+    else -> null
+}
 
 /**
  * 底排 her 版本 pill（稿 03 左下 `simple-linche-v1` 那枚）现在该显示哪个 her id。
