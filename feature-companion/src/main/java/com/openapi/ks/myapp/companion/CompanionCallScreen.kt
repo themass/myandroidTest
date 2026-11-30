@@ -331,8 +331,12 @@ private const val PHASE_CYCLE_MS = 1600
 /** 中央外圈 7 秒一轮，三圈错开扩散。 */
 private const val RIPPLE_CYCLE_MS = 7000
 
-/** 字幕淡入淡出时长。 */
-private const val CAPTION_FADE_MS = 260
+/**
+ * 字幕淡入淡出时长。
+ * internal 而不是 private：让位态的衬底动画（[YIELD_SCRIM_MS]）要和它钉成同一族——
+ * CaptionStageYieldTest 断言两者相差 ≤40ms，同一次让位里衬底与句子必须同一拍读完。
+ */
+internal const val CAPTION_FADE_MS = 260
 
 /**
  * 语音舞台的三种布局。纯数据 + [voiceStageMode] / [voiceStageHeightForMode] 两个纯函数，
@@ -676,7 +680,10 @@ fun CompanionCallScreen(
             // CompositionLocal，够不着本页内部状态——§2.4 键盘期冻结）。
             val density = androidx.compose.ui.platform.LocalDensity.current.density
             var toolColumnDp by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+            // stage 快照槽（§2.3 让位态的驱动源）：引擎宿主往里写，字幕/波形从这读。
+            val stageMotion = rememberStageMotionFeed()
             androidx.compose.runtime.CompositionLocalProvider(
+                LocalStageMotionFeed provides stageMotion,
                 com.openapi.ks.myapp.dh.LocalStageGestureGuard provides
                     com.openapi.ks.myapp.dh.StageGestureGuard(
                         composerOpen = composerOpen,
@@ -1487,6 +1494,11 @@ private fun VoiceStage(
     modifier: Modifier = Modifier,
     captionsVisible: Boolean = true,
 ) {
+    // 让位态（§2.3）：字幕/波形在 stage 变换进行中退让，只动 alpha/衬底（判据见
+    // CaptionStageYield，CaptionStageYieldTest 钉死）。快照 feed 由 fullBleed 分支
+    // provide 下来，Local 在**调用处**解析——Classic/Stacked 没有 provider = null = 常态。
+    // 位置永远不进这条通道（YieldVisuals 里没有位置字段），「拖她时字幕跟着晃」不可能发生。
+    val stageYield = rememberStageYield(LocalStageMotionFeed.current)
     BoxWithConstraints(modifier = modifier) {
         // 布局模式（纯函数 + JVM 测试钉住，见 CompanionCallStageLayoutTest）：
         // - Classic/Stacked 是原有分栏：形象区有确定高度，字幕列在它下面。
@@ -1496,6 +1508,21 @@ private fun VoiceStage(
         // 纯函数只吃 px 以外的纯数值方便 JVM 测试钉住，这里用 Dp.value（密度无关的 dp 数值）再转回 Dp。
         val stageHeight = voiceStageHeightForMode(mode, maxWidth.value, maxHeight.value).dp
         val hero = mode == VoiceStageMode.CharacterHero
+
+        // 让位态的三处视觉（§2.3）：只算 alpha，位置一律不动（YieldVisuals 里没有位置字段）。
+        // reduced-motion 语义：衬底是静态属性（加深/恢复的动画缩放为 0 时直开直关），
+        // animateFloatAsState 自动跟随系统动画缩放，无需特判。
+        val bandScrimAlpha by animateFloatAsState(
+            targetValue = yieldVisuals(stageYield).bandScrimAlpha,
+            animationSpec = tween(YIELD_SCRIM_MS, easing = LinearOutSlowInEasing),
+            label = "captionBandScrim",
+        )
+        // 波形在拖动中再乘 0.5（§2.3-4）：0.78 是它常态的柔化底，让位只在这个底上退让。
+        val waveAlpha by animateFloatAsState(
+            targetValue = 0.78f * yieldVisuals(stageYield).waveFactor,
+            animationSpec = tween(YIELD_SCRIM_MS, easing = LinearOutSlowInEasing),
+            label = "waveYieldAlpha",
+        )
 
         // 波形和声场两条分支共用，抽成局部 composable。align 这类作用域修饰符由调用方
         // 传入（BoxScope 作用域修饰符跨嵌套 Box 复用会在运行时抛 scope 不匹配）。
@@ -1511,7 +1538,7 @@ private fun VoiceStage(
                 modifier = mod
                     .fillMaxWidth()
                     .height(130.dp)
-                    .graphicsLayer { alpha = 0.78f }
+                    .graphicsLayer { alpha = waveAlpha }
                     .blur(2.dp),
             )
         }
@@ -1560,6 +1587,11 @@ private fun VoiceStage(
                                     1f to CallColors.CaptionScrim,
                                 ),
                             )
+                            // 让位态（§2.3-2）：变换进行中，阅读带内再压一层 ~60% 黑衬底，
+                            // 240ms（与字幕淡入同族）。常驻衬底保证对比度——不采样、不动态调色。
+                            if (bandScrimAlpha > 0f) {
+                                drawRect(color = Color(0xFF000000).copy(alpha = bandScrimAlpha))
+                            }
                         },
                 ) {
                     waveform(Modifier.align(Alignment.BottomCenter).padding(bottom = HERO_CONTROL_BAR_DP.dp))
@@ -1572,6 +1604,7 @@ private fun VoiceStage(
                     captions = state.captions,
                     speakerCaptions = state.speakerCaptions,
                     streaming = state.isAgentSpeaking,
+                    stageYield = stageYield,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -1866,6 +1899,11 @@ private fun CaptionStack(
     streaming: Boolean,
     modifier: Modifier = Modifier,
     speakerCaptions: List<CallCaption> = emptyList(),
+    /**
+     * 让位态（§2.3）：只改旧句 alpha（[captionTargetAlpha]），最新句保持全亮。
+     * 位置与 followTail/滚动完全不参与（§2.3-3「让位不改滚动状态」）。
+     */
+    stageYield: StageYield = StageYield.NORMAL,
 ) {
     // 带原始下标的非空句：下标当 key，追加新句时已有项的 key 不变。
     val visible = remember(captions, speakerCaptions) {
@@ -1931,11 +1969,9 @@ private fun CaptionStack(
             val fromNewest = visible.lastIndex - index
             CaptionLine(
                 text = "${line.speaker}：${line.text}",
-                targetAlpha = when {
-                    fromNewest <= 0 -> 1f
-                    fromNewest == 1 -> 0.82f
-                    else -> 0.68f
-                },
+                // 梯度本体提出为纯函数（captionTargetAlpha，CaptionStageYieldTest 钉）：
+                // 常态 1 / 0.82 / 0.68，让位态旧句再乘 0.6、最新句仍全亮。
+                targetAlpha = captionTargetAlpha(fromNewest, stageYield),
                 // 只有最新一句带流式光标，且必须真的在说话。
                 showCursor = line.streaming && fromNewest <= 0,
             )

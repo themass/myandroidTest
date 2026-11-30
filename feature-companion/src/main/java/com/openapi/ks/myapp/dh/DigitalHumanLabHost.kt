@@ -36,6 +36,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -210,6 +212,24 @@ fun DigitalHumanLabHost(
     // 双指缩放/拖动：Live2D 人物太小看不到唇形，所有引擎统一支持 1..4x 捏合放大，
     // 放大后单指拖动，1x 时单指事件原样透传给引擎（点击触发形象动画、Live2D 视线）。
     val stage = rememberAvatarStageTransform()
+    // 让位态快照上行（设计稿 §2.3）：通话页 fullBleed 会 provide 一枚 StageMotionFeed，
+    // 这里把 stage 的 scale/offset 流写进去（snapshotFlow 天然去重：画面停着就不再发帧）。
+    // 没有 provider（聊天页/教学页）= 什么都不写，旧语义逐字节不变。
+    val stageMotionFeed = com.openapi.ks.myapp.companion.LocalStageMotionFeed.current
+    LaunchedEffect(stage, stageMotionFeed) {
+        val feed = stageMotionFeed ?: return@LaunchedEffect
+        snapshotFlow { Triple(stage.scale, stage.offsetX, stage.offsetY) }
+            .collect { (s, x, y) ->
+                feed.publish(
+                    com.openapi.ks.myapp.companion.StageFrame(
+                        uptimeMs = android.os.SystemClock.uptimeMillis(),
+                        scale = s,
+                        offsetX = x,
+                        offsetY = y,
+                    ),
+                )
+            }
+    }
     LaunchedEffect(engine) {
         if (engine.id == DhEngineId.LIVE2D) {
             // 真机「人太小看不清唇形」：Live2D 默认略放大，其它引擎仍 1x。
