@@ -562,6 +562,17 @@ fun CompanionRoute(
         // 长按她 → 动作托盘（贴在舞台上的一层薄纱）。只在数字人引擎舞台生效，
         // 「原来的形象」分层立绘保持原样不受影响。
         var actionTrayOpen by rememberSaveable { mutableStateOf(false) }
+        // 「关于画面」型 A sheet（样式/粒子/中央特效/背景分段）——原三点 DropdownMenu 与
+        // 居中 theme Dialog 的落点（设计稿 2026-11-30 §3.2）。状态放在这里而不是通话页内部：
+        // 它和 FX 面板、长按托盘是同一批弹出物，**入口纪律**要在同一处收口（§3.3）。
+        var pictureSheetOpen by rememberSaveable { mutableStateOf(false) }
+        // §3.3 入口纪律：同一时刻只允许一个型 A/B 在场——规则不是一张互斥表，而是**每个入口
+        // 一行**关掉其余（工具盒「盒展开」不算型 A/B，可与它们共存）。
+        fun closeOtherPopups() {
+            fxPanelOpen = false
+            actionTrayOpen = false
+            pictureSheetOpen = false
+        }
         // Live2D 多形象（用户 2026-11-23「demo里有好几个形象，是否可以都集成建立可切换」）：
         // 偏好持久化，托盘「换形象」行在设备上真实存在的模型里循环。
         var live2dModel by remember { mutableStateOf(dhPrefs.live2dModel) }
@@ -780,7 +791,7 @@ fun CompanionRoute(
                 saveWaveOptions(context, next)
             },
             faceCameraEnabled = faceCameraOn,
-            onFaceCameraChange = if (labEnabled) {
+            onFaceCameraChange = if (faceCameraPipContent != null && callStage != null) {
                 { on ->
                     if (on && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         cameraLauncher.launch(Manifest.permission.CAMERA)
@@ -822,8 +833,21 @@ fun CompanionRoute(
             // 稿 03 的 FX 面板正式入口：只要特效能画在某个舞台上（数字人引擎或分层立绘）就给。
             // 不挂 DhLabGate（2026-11-29 生产口径）。
             onFxPanel = if (callStage != null || layeredPack != null) {
-                { fxPanelOpen = true }
+                {
+                    closeOtherPopups() // §3.3 入口纪律：开 FX 面板先关其余型 A/B
+                    fxPanelOpen = true
+                }
             } else null,
+            // 「关于画面」sheet（原三点下拉 + theme Dialog 的落点）。
+            pictureSheetOpen = pictureSheetOpen,
+            onPictureSheetOpenChange = { open ->
+                pictureSheetOpen = false
+                if (open) {
+                    closeOtherPopups()
+                    pictureSheetOpen = true
+                }
+            },
+            onComposerOpening = { closeOtherPopups() },
             avatarContent = avatarSlot,
             // 数字人引擎舞台 = 主角模式（人物铺满整块舞台）；「原来的形象」分层立绘
             // 与圆形头像保持原有分栏布局不变。
@@ -945,7 +969,12 @@ fun CompanionRoute(
                             // 点她一下：本地立刻有反馈（舞台脉冲），区域上报给 agent 决定回不回。
                             onTapped = chatViewModel::onAvatarTapped,
                             // 长按她：动作托盘弹出；选了可点动作 = 把文案当用户的话发出去。
-                            onLongPressed = { actionTrayOpen = true }, // 托盘仅保留聊天类动作；换装在收纳盒
+                            // 长按她：动作托盘（型 B）弹出；选了可点动作 = 把文案当用户的话发出去。
+                            // 托盘只剩聊天类动作——换装/换形象在工具盒「关于她」段（§4.3）。
+                            onLongPressed = {
+                                closeOtherPopups() // §3.3 入口纪律：开 tray 先关其余型 A/B
+                                actionTrayOpen = true
+                            },
                             // 测试语音 rig 走生产注入路径：PCM 从远端音频轨回调共用的
                             // 下游入口进 transport，下游电平→嘴型与真通话完全同路。
                             audioInjector = chatViewModel::injectLabAudioPcm16k,
@@ -1024,9 +1053,8 @@ fun CompanionRoute(
                             )
                         }
                         if (actionTrayOpen) {
-                            val wardrobe = stageEngine?.wardrobeRows().orEmpty()
-                            val model = stageModel
-                            val present = com.openapi.ks.myapp.dh.live2dPresentModels(context)
+                            // 型 B 内容 = 聊天类动作专属（§4.3）：换装/换形象行已删，
+                            // 组件签名里的 wardrobe/model 参数一并删——同一功能不在两处出现。
                             AvatarActionTray(
                                 actions = avatarActions(),
                                 onActionClick = { action ->
@@ -1035,22 +1063,6 @@ fun CompanionRoute(
                                     actionTrayOpen = false
                                 },
                                 onDismiss = { actionTrayOpen = false },
-                                wardrobeRows = wardrobe,
-                                onWardrobeClick = { axis ->
-                                    stageEngine?.advanceWardrobe(axis)
-                                    wardrobeTick++
-                                },
-                                modelLabel = model,
-                                onModelSwitch = if (present.size > 1 && model != null) {
-                                    {
-                                        val next = com.openapi.ks.myapp.dh.Live2dModels.next(model, present)
-                                        live2dModel = next
-                                        dhPrefs.live2dModel = next
-                                        wardrobeTick++
-                                    }
-                                } else null,
-                                modelSwitchHint = "只推了这一个形象",
-                                refreshTick = wardrobeTick,
                             )
                         }
                         }

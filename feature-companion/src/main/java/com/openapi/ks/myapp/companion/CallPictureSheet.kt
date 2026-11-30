@@ -1,0 +1,358 @@
+package com.openapi.ks.myapp.companion
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.openapi.ks.myapp.dh.menuLabel
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * 关于画面 sheet（型 A，设计稿 2026-11-30 §3.2/§3.5）：波形样式与背景调色**同 sheet 分段**。
+ *
+ * 它替掉两样东西（弹窗统一语言的收编点）：
+ * - `WaveStyleMenu`（M3 `DropdownMenu`）——通话页不再有任何下拉：向下弹的浅色系统弹窗压在
+ *   深色页上就是「各弹各的」的一半。样式四选 + 粒子改由工具盒两行进入这里。
+ * - `CallThemePickerDialog`（自绘居中 Dialog）——皮本来就是 Chip 族，但遮罩/圆角/按钮排布
+ *   与 sheet、tray 各写一份；降级成本 sheet 的「背景」段。
+ *
+ * 上方浮层保留底部舞台与波形，选择立即生效；取消、返回和外点恢复背景，完成保留背景。
+ */
+@Composable
+internal fun CallPictureSheet(
+    waveOptions: WaveOptions,
+    onWaveOptionsChange: ((WaveOptions) -> Unit)?,
+    theme: CallTheme,
+    onThemeChange: ((CallTheme) -> Unit)?,
+    onDismiss: () -> Unit,
+    /**
+     * 形象引擎段（lab 口径）。hero 模式走工具盒关于调试段，传空表；非 hero 没有工具盒，
+     * 原三点下拉的引擎/贴纸两段落在这里——菜单退场不能把功能一起带走。
+     */
+    engineRows: List<com.openapi.ks.myapp.dh.DhEngineMenuRow> = emptyList(),
+    selectedEngine: com.openapi.ks.myapp.dh.DhEngineId? = null,
+    onEngineMenuClick: ((com.openapi.ks.myapp.dh.DhEngineMenuRow) -> Unit)? = null,
+    /** 实验室·人脸贴纸（现生产口径不变，相机权限链没碰）；非 hero 的落点。 */
+    faceStickerAvailable: Boolean = false,
+    faceStickerOn: Boolean = false,
+    onFaceCameraChange: ((Boolean) -> Unit)? = null,
+) {
+    val originalTheme = remember { theme }
+    val cancel = { closePicturePanel(false, originalTheme, onThemeChange, onDismiss) }
+    val finish = { closePicturePanel(true, originalTheme, onThemeChange, onDismiss) }
+    BackHandler(onBack = cancel)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = null, onClick = cancel))
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CallColors.Chip)
+                .clickable(indication = null, interactionSource = null) { }
+                .heightIn(max = maxHeight * if (maxHeight < 400.dp) 0.6f else 0.45f),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("关于画面", color = CallColors.TextPrimary, fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = cancel) { Text("取消", color = CallColors.TextSecondary) }
+                TextButton(onClick = finish) { Text("完成", color = CallColors.Violet) }
+            }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+
+            if (onWaveOptionsChange != null) {
+                SheetSectionTitle("底部 · 你的声音")
+                BottomWaveStyle.entries.forEach { style ->
+                    val label = bottomWaveStyleLabel(style)
+                    ChoiceRow(
+                        label = label,
+                        selected = waveOptions.bottom == style,
+                        onClick = { onWaveOptionsChange(waveOptions.copy(bottom = style)) },
+                    )
+                }
+                ChoiceRow(
+                    label = "飘散粒子（关掉更省电）",
+                    selected = waveOptions.particles,
+                    onClick = { onWaveOptionsChange(waveOptions.copy(particles = !waveOptions.particles)) },
+                )
+                Spacer(Modifier.size(12.dp))
+                // 中央「她的声音」四档也在原三点下拉里；菜单退场后一并收进这一段，
+                // 不然功能会随菜单一起消失（样式词表只有一份：CenterEffect）。
+                SheetSectionTitle("中央 · 她的声音")
+                CenterEffect.entries.forEach { effect ->
+                    ChoiceRow(
+                        label = centerEffectLabel(effect),
+                        selected = waveOptions.center == effect,
+                        onClick = { onWaveOptionsChange(waveOptions.copy(center = effect)) },
+                    )
+                }
+                Spacer(Modifier.size(12.dp))
+            }
+
+            if (onThemeChange != null) {
+                ThemeSection(
+                    theme = theme,
+                    onThemeChange = onThemeChange,
+                )
+            }
+
+            // 非 hero 模式的两个落点（引擎/贴纸）——同一张 sheet 的分段，不是新弹出物。
+            if (engineRows.isNotEmpty() && onEngineMenuClick != null) {
+                Spacer(Modifier.size(12.dp))
+                SheetSectionTitle("形象 · 引擎（lab）")
+                engineRows.forEach { row ->
+                    val selected = row.demoModel == null && row.id == selectedEngine
+                    val label = row.menuLabel(selected = selected) +
+                        if (!row.switches) "（${row.detail ?: "这个形象现在不能用"}）" else ""
+                    ChoiceRow(
+                        label = label,
+                        selected = selected,
+                        enabled = row.switches,
+                        onClick = { onEngineMenuClick(row) },
+                    )
+                }
+            }
+            if (faceStickerAvailable && onFaceCameraChange != null) {
+                Spacer(Modifier.size(12.dp))
+                SheetSectionTitle("实验室 · 人脸贴纸")
+                ChoiceRow(
+                    label = "人脸贴纸小窗",
+                    selected = faceStickerOn,
+                    onClick = { onFaceCameraChange(!faceStickerOn) },
+                )
+            }
+
+            Spacer(Modifier.size(14.dp))
+            }
+        }
+    }
+}
+
+internal fun closePicturePanel(
+    commit: Boolean,
+    originalTheme: CallTheme,
+    onThemeChange: ((CallTheme) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    if (!commit) onThemeChange?.invoke(originalTheme)
+    onDismiss()
+}
+
+/** 分段小标题（`labelMedium` 档，全页 sheet 模板同一语言）。 */
+@Composable
+private fun SheetSectionTitle(text: String) {
+    Text(
+        text = text,
+        color = CallColors.TextSecondary,
+        fontSize = 11.sp,
+        letterSpacing = 0.6.sp,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+    )
+}
+
+/** 单选行 = 「✓ + 标签」（§3.5 行规格：最小高 44dp、标签 13-15sp）。 */
+@Composable
+private fun ChoiceRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    /** 不可选的行灰而不藏，原因写在 label 里（§3.4 四态纪律）。 */
+    enabled: Boolean = true,
+) {
+    Text(
+        text = (if (selected) "✓ " else "　 ") + label,
+        color = when {
+            !enabled -> CallColors.TextSecondary.copy(alpha = 0.55f)
+            selected -> CallColors.TextPrimary
+            else -> CallColors.TextSecondary
+        },
+        fontSize = 14.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color(0x338B7CF6) else Color.Transparent, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+    )
+}
+
+/**
+ * 背景段（原 CallThemePickerDialog 的全部内容降级到这里）：一整个色相环，按住/拖动选色相，
+ * 页面背景实时预览；预设排 + 完成/取消。
+ *
+ * 只暴露「色相」这一个旋钮——暗部三段渐变、光晕强度由 [customCallTheme] 钉死，不让用户去调
+ * 调不好的东西。拖动过程每改一档直接走 [onThemeChange]（路由顺手存盘），进程被杀也不丢。
+ */
+@Composable
+private fun ThemeSection(
+    theme: CallTheme,
+    onThemeChange: (CallTheme) -> Unit,
+) {
+    SheetSectionTitle("背景")
+    var hue by remember { mutableFloatStateOf(theme.hueDegrees ?: CallTheme.DEFAULT_CUSTOM_HUE) }
+    fun pick(h: Float) {
+        hue = h
+        onThemeChange(customCallTheme(h))
+    }
+    Text(
+        "按住色环拖动选色相，背景实时预览",
+        color = CallColors.TextSecondary,
+        fontSize = 12.sp,
+    )
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(
+                modifier = Modifier
+                    .size(240.dp)
+                    .semantics { contentDescription = "色相色环" }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            fun applyAt(pos: Offset) {
+                                pick(hueFromPoint(pos.x, pos.y, size.width / 2f, size.height / 2f))
+                            }
+                            applyAt(down.position)
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (!change.pressed) break
+                                applyAt(change.position)
+                                change.consume()
+                            }
+                        }
+                    },
+            ) {
+                val stroke = 30.dp.toPx()
+                val radius = (size.minDimension - stroke) / 2f
+                drawCircle(
+                    brush = Brush.sweepGradient(HueRingStops),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
+                    radius = radius,
+                )
+                // 游标：白圈 + 当前色心，压在色环上，位置 = 当前色相角。
+                val rad = hue * (PI / 180f).toFloat()
+                val knob = Offset(
+                    center.x + cos(rad) * radius,
+                    center.y + sin(rad) * radius,
+                )
+                drawCircle(color = Color.White, radius = stroke * 0.60f, center = knob)
+                drawCircle(color = Color.hsv(hue, 1f, 1f), radius = stroke * 0.45f, center = knob)
+                // 内圈一层薄薄的当前主题预览，让「这个色相=什么氛围」在环里就能看见。
+                val preview = customCallTheme(hue)
+                drawCircle(
+                    brush = Brush.verticalGradient(listOf(preview.top, preview.bottom)),
+                    radius = radius - stroke * 0.9f,
+                )
+            }
+            Text(
+                text = "${hue.toInt()}°",
+                color = CallColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CallTheme.Presets.forEach { preset ->
+            PresetSwatch(
+                label = preset.uiName,
+                // OLED 主题背景本身是透明的（省电设计），色板强制不透明才看得见。
+                swatch = Brush.verticalGradient(
+                    listOf(preset.top.copy(alpha = 1f), preset.bottom.copy(alpha = 1f)),
+                ),
+                selected = theme.id == preset.id,
+                onClick = { onThemeChange(preset) },
+            )
+        }
+    }
+}
+
+/** 预设主题色板：一枚上亮下暗的渐变小圆 + 名字，当前主题描白圈。 */
+@Composable
+private fun PresetSwatch(
+    label: String,
+    swatch: Brush,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "背景主题 $label" }
+            .padding(6.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (selected) Color.White else Color.Transparent, CircleShape)
+                .padding(if (selected) 2.dp else 0.dp),
+        ) {
+            drawCircle(brush = swatch)
+        }
+        Text(
+            text = label,
+            color = if (selected) CallColors.TextPrimary else CallColors.TextSecondary,
+            fontSize = 11.sp,
+        )
+    }
+}
+
+/** 色环渐变：色相 0°红 → 60°黄 → 120°绿 → 180°青 → 240°蓝 → 300°品红 → 回红。 */
+private val HueRingStops = listOf(0f, 60f, 120f, 180f, 240f, 300f, 360f)
+    .map { Color.hsv(it, 1f, 1f) }

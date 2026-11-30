@@ -108,8 +108,8 @@ class AvatarStageTransformState internal constructor() {
 
     val isZoomed: Boolean get() = scale > 1.01f
 
-    fun reset() {
-        scale = 1f
+    fun reset(homeScale: Float = 1f) {
+        scale = homeScale
         offsetX = 0f
         offsetY = 0f
     }

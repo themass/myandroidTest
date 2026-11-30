@@ -231,14 +231,7 @@ fun DigitalHumanLabHost(
             }
     }
     LaunchedEffect(engine) {
-        if (engine.id == DhEngineId.LIVE2D) {
-            // 真机「人太小看不清唇形」：Live2D 默认略放大，其它引擎仍 1x。
-            stage.scale = 1.22f
-            stage.offsetX = 0f
-            stage.offsetY = 0f
-        } else {
-            stage.reset()
-        }
+        stage.reset(if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f)
     }
 
     // 点她一下的本地脉冲：按下缩 2% 抬手弹回。减弱动态时缩放归零，只剩震动。
@@ -627,6 +620,11 @@ fun DigitalHumanLabHost(
         // 不隐藏也不假装可点（用户 2026-11-27「先展示出来，我来点击测试效果」）。
         if (onLabFxTest != null && DhLabGate.isEnabled(context)) {
             var fxPanelOpen by remember { mutableStateOf(false) }
+            // D10 收编：通话页 provide 了把手 → 入口进工具盒「关于调试」段一行，页面不悬浮文字；
+            // 点击行为不变（开合的还是下面这块面板，走同一条 Gesture 词表）。
+            // 没有把手（聊天页/教学页）→ 浮片照旧，逐字节保持旧语义。
+            labFxRegisterHandle { fxPanelOpen = !fxPanelOpen }
+            val floatedInDrawer = LocalLabFxHandle.current != null
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -637,19 +635,21 @@ fun DigitalHumanLabHost(
                     .padding(top = 184.dp, end = 16.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                Text(
-                    text = if (fxPanelOpen) "特效测试 ×" else "特效测试",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(percent = 50))
-                        // 设计稿 §1.3：lab 片族与通话页浮片同底（Chip），不再用 18% 白——
-                        // 白玻璃压在人物画上就是「黑白漂移」现场；状态差异走描边+文字 alpha。
-                        .background(CallColors.Chip)
-                        .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
-                        .clickable { fxPanelOpen = !fxPanelOpen }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                )
+                if (!floatedInDrawer) {
+                    Text(
+                        text = if (fxPanelOpen) "特效测试 ×" else "特效测试",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            // 设计稿 §1.3：lab 片族与通话页浮片同底（Chip），不再用 18% 白——
+                            // 白玻璃压在人物画上就是「黑白漂移」现场；状态差异走描边+文字 alpha。
+                            .background(CallColors.Chip)
+                            .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
+                            .clickable { fxPanelOpen = !fxPanelOpen }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
                 if (fxPanelOpen) {
                     // 词表扩到 16 条特效 + 7 张贴纸后一屏装不下：整块可滚，
                     // 且**不隐藏**任何不可用项（滚到能看到原因）。
@@ -825,7 +825,10 @@ fun DigitalHumanLabHost(
         // ======================================================================
 
         // 放大后的「复位」小胶囊：捏合跑偏或想看全貌时一键回 1x 居中。
-        if (stage.isZoomed) {
+        // D10：出现条件按**偏离出厂档**判，不按绝对 scale——Live2D 出厂就是 1.22，
+        // 用户一次没捏也会常驻一枚无效控件（真机走查 q1-screen.png）。
+        val homeScale = if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f
+        if (resetPillVisible(stage.scale, homeScale, offsetX = stage.offsetX, offsetY = stage.offsetY)) {
             Text(
                 text = "复位",
                 color = Color.White,
@@ -837,7 +840,7 @@ fun DigitalHumanLabHost(
                     // 复位胶囊最常坐在人物胸口/下摆上——18% 白就是黑白漂移的另一现场（§1.3）。
                     .background(CallColors.Chip)
                     .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
-                    .clickable { stage.reset() }
+                    .clickable { stage.reset(homeScale) }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
