@@ -54,9 +54,14 @@ class LaunchActivity : LogActivity() {
             launch()
             return
         }
-        countdownHandler.postDelayed(startMainRunnable, max.toLong())
-        observeAdEvents()
-        showAdview()
+        // ==== 开屏广告临时注释（用户 2026-11-30：「先注释，测试完成之后再加回来」）====
+        // 真机取证（ux-defect-ledger D7）：开屏/接力广告把导航劫到 googleadservices 落地页，
+        // 一次装机验收被劫 4 次，Skip 按钮不生效。
+        // ⚠️ 发正式包之前必须恢复这三行（倒计时 + 广告事件 + 开屏广告）。
+        // countdownHandler.postDelayed(startMainRunnable, max.toLong())
+        // observeAdEvents()
+        // showAdview()
+        launch()
     }
 
     private fun skip(view: View) {

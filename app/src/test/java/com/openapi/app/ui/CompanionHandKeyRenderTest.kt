@@ -37,12 +37,9 @@ class CompanionHandKeyRenderTest {
         compose.setContent {
             CallControlBar(
                 isMuted = false,
-                cameraActive = false,
-                cameraAvailable = false,
                 composerOpen = false,
                 agentSpeaking = speaking,
                 onToggleMute = {},
-                onToggleCamera = {},
                 onOpenComposer = {},
                 onRaiseHand = onRaiseHand,
                 onHangUp = {},

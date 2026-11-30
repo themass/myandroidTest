@@ -1088,18 +1088,36 @@ class LiveKitCompanionTransport(
                 val level = sqrt(gated / SELF_FULL_SCALE_RMS).coerceIn(0.0, 1.0).toFloat()
                 _selfLevel.value = level
 
-                // §10.1：她在说、你开始出声 → 本地 cancel + control.barge_in。
+                // §10.1：她在说、你持续出声（≥BargeInGate.holdMs）→ 本地 cancel + control.barge_in。
                 // 用原始 rms 过噪声门（与波形用的 gated level 分开）：门限是实测底噪的
                 // ~10 倍，比映射后的 level 更稳，也避免轻声误触。
                 val nowMono = SystemClock.elapsedRealtime()
-                val bargeId = bargeGate.onSelfLevel(
+                val cooldownAtTriggerMs = bargeGate.cooldownRemainingMs(nowMono)
+                val barge = bargeGate.onSelfLevel(
                     selfLevel = rms.toFloat(),
                     noiseGate = SELF_NOISE_GATE.toFloat(),
                     activeSpeechId = speech.activeSpeechId(),
                     now = nowMono,
                 )
-                if (bargeId != null) {
-                    sendBargeIn(bargeId, speech.playedMs(bargeId, nowMono))
+                if (barge != null) {
+                    // 取证日志（D6 处置，interruption-forensics-20261130 §3/§7-5）：
+                    // 服务端看不到端侧触发时刻的电平与时长，C2/C4/C6 那三次「她 TTS 起播
+                    // 1s 内被掐、服务端 VAD/ASR 双静音」的打断，回声 vs 环境噪声就是靠
+                    // 这一行分辨的——rmsPeak 低+瞬态刚过门槛 ≈ 回采/杂声；rmsPeak 高且
+                    // sustainedMs 长 ≈ 真人开口。sinceHerAudioMs = 距这句话 t0（她的音频
+                    // 开始播放）的毫秒差，回声嫌疑的判据（0.8~1.0s 就是取证里的形态）；
+                    // t0 未标定打 unknown。必须同步打、发 publish 之前打：发布失败也要留现场。
+                    // t0 也必须在 sendBargeIn **之前**取——sendBargeIn 里的 speech.onCancel
+                    // 会把时间线收进墓碑，之后就查不到这句话的起播时刻了（同 §1330 的坑）。
+                    val herT0 = speech.timeline(barge.speechId)?.t0
+                    val sinceHerAudio = if (herT0 == null) "unknown" else (nowMono - herT0).toString()
+                    logInfo(
+                        "attempt=$activeAttemptId event=barge_forensics id=${barge.speechId} " +
+                            "rmsPeak=${"%.4f".format(barge.peakRms)} sustainedMs=${barge.sustainedMs} " +
+                            "noiseGate=$SELF_NOISE_GATE sinceHerAudioMs=$sinceHerAudio " +
+                            "cooldownMsLeftAtTrigger=$cooldownAtTriggerMs",
+                    )
+                    sendBargeIn(barge.speechId, speech.playedMs(barge.speechId, nowMono))
                 }
 
                 callbacks++

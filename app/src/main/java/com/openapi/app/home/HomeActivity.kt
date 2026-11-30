@@ -39,7 +39,10 @@ class HomeActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) {
             HomeDependencies.require().onHomeStarted(this)
-            showHomeInterstitialOnce()
+            // ==== 首页接力插屏临时注释（同 LaunchActivity：用户 2026-11-30 裁决，测试完恢复）====
+            // 真机取证：进主页 1.5s 后插屏把 app 带进浏览器广告页（ux-defect-ledger D7）。
+            // ⚠️ 发正式包之前恢复。
+            // showHomeInterstitialOnce()
         }
     }
 

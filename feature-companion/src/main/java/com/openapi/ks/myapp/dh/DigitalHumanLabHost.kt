@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.openapi.ks.myapp.companion.CallColors
 import com.openapi.feature.companion.fx.LottieFxLayer
 import com.openapi.feature.companion.fx.FxTarget
 import com.openapi.feature.companion.fx.FxStageTransform
@@ -166,6 +168,12 @@ fun DigitalHumanLabHost(
      * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
      */
     faceCameraPipActive: Boolean = false,
+    /**
+     * 小窗自带「×」的关闭回调（用户 2026-11-30 真机报障：菜单钮被 Lab 浮层压住，
+     * 小窗开着没有任何关闸，相机常开关不掉）。null = 不显示 ×（保持现行为）。
+     * Route 接到与菜单同一份偏好的关闭链（faceCameraOn=false + faceCamPrefs.enabled=false）。
+     */
+    onFaceCameraClose: (() -> Unit)? = null,
     /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
     onCameraStageGesture: ((String) -> Unit)? = null,
     /**
@@ -425,6 +433,9 @@ fun DigitalHumanLabHost(
                                 stage,
                                 onTap = null,
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结舞台手势（§2.5-5：换形象瞬间误触会把人晃没）。
+                                // 键盘期冻结不在这里——composerOpen 经 LocalStageGestureGuard 在判定器内部合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage),
                         mouthLevel = { mouthNow },
@@ -451,6 +462,8 @@ fun DigitalHumanLabHost(
                                     }
                                 },
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage)
                             .graphicsLayer { scaleX = tapScale; scaleY = tapScale },
@@ -499,6 +512,8 @@ fun DigitalHumanLabHost(
                                 onOrbit = (e as? VrmDigitalHumanEngine)?.let { vrmEngine ->
                                     { deltaDeg -> vrmEngine.onStageOrbit(deltaDeg) }
                                 },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             ),
                         update = { v ->
                             // 触摸脉冲乘在引擎 View 自身的 scale 上（与双指缩放同源，
@@ -595,7 +610,11 @@ fun DigitalHumanLabHost(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 96.dp, end = 16.dp),
+                    // 起点 96→184dp：真机 V2279A（1256×2760px @density 3，≈419dp 宽）上
+                    // header 菜单钮占 y≈52-122dp（bounds [1107,148][1256,310]），旧 96dp
+                    // 起点整块压住它——adb 连点菜单 4 次不弹的取证。让开菜单触达区
+                    // （用户 2026-11-30 报障：右上角菜单找不到 → 小窗没有关闸）。
+                    .padding(top = 184.dp, end = 16.dp),
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
@@ -604,7 +623,10 @@ fun DigitalHumanLabHost(
                     fontSize = 13.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(percent = 50))
-                        .background(Color.White.copy(alpha = 0.18f))
+                        // 设计稿 §1.3：lab 片族与通话页浮片同底（Chip），不再用 18% 白——
+                        // 白玻璃压在人物画上就是「黑白漂移」现场；状态差异走描边+文字 alpha。
+                        .background(CallColors.Chip)
+                        .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
                         .clickable { fxPanelOpen = !fxPanelOpen }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
@@ -646,10 +668,19 @@ fun DigitalHumanLabHost(
                                         fontSize = 12.sp,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(percent = 50))
+                                            // 选中档 = ChipOn 点亮（与 header 状态芯片同语言），
+                                            // 不再用底 alpha 0.42/0.14 区分（设计稿 §1.3）。
                                             .background(
-                                                Color.White.copy(
-                                                    alpha = if (particleScale == points) 0.42f else 0.14f,
-                                                ),
+                                                if (particleScale == points) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (particleScale == points) {
+                                                    CallColors.Violet.copy(alpha = 0.6f)
+                                                } else {
+                                                    CallColors.ChipBorder
+                                                },
+                                                RoundedCornerShape(percent = 50),
                                             )
                                             .clickable {
                                                 StageParticleChannel.setPointOverrideForTesting(context, points)
@@ -692,7 +723,13 @@ fun DigitalHumanLabHost(
                                     modifier = Modifier
                                         .padding(top = 6.dp)
                                         .clip(RoundedCornerShape(percent = 50))
-                                        .background(Color.White.copy(alpha = if (option.enabled) 0.18f else 0.07f))
+                                        // 禁用态差异 = 描边+文字 alpha（§1.3），底恒为 Chip。
+                                        .background(CallColors.Chip)
+                                        .border(
+                                            1.dp,
+                                            if (option.enabled) CallColors.ChipBorder else CallColors.ChipBorder.copy(alpha = 0.35f),
+                                            RoundedCornerShape(percent = 50),
+                                        )
                                         .clickable(enabled = option.enabled) {
                                             option.gestureId?.let { onLabFxTest.invoke(it) }
                                         }
@@ -728,14 +765,18 @@ fun DigitalHumanLabHost(
                                         modifier = Modifier
                                             .padding(top = 6.dp)
                                             .clip(RoundedCornerShape(percent = 50))
+                                            // 选中=ChipOn 点亮、禁用=描边+文字 alpha（§1.3），底恒 Chip。
                                             .background(
-                                                Color.White.copy(
-                                                    alpha = when {
-                                                        chosen -> 0.32f
-                                                        option.enabled -> 0.18f
-                                                        else -> 0.07f
-                                                    },
-                                                ),
+                                                if (chosen) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                when {
+                                                    chosen -> CallColors.Violet.copy(alpha = 0.6f)
+                                                    option.enabled -> CallColors.ChipBorder
+                                                    else -> CallColors.ChipBorder.copy(alpha = 0.35f)
+                                                },
+                                                RoundedCornerShape(percent = 50),
                                             )
                                             .clickable(enabled = option.enabled) { pick.invoke(option.assetId) }
                                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -755,7 +796,7 @@ fun DigitalHumanLabHost(
                 PackageManager.PERMISSION_GRANTED
             if (camOk) {
                 if (faceCameraPipContent != null) {
-                    DraggableCameraPreview { previewModifier ->
+                    DraggableCameraPreview(onClose = onFaceCameraClose) { previewModifier ->
                         faceCameraPipContent(previewModifier, onCameraStageGesture ?: {}, selectedUserSticker)
                     }
                 }
@@ -773,7 +814,9 @@ fun DigitalHumanLabHost(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 150.dp)
                     .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White.copy(alpha = 0.18f))
+                    // 复位胶囊最常坐在人物胸口/下摆上——18% 白就是黑白漂移的另一现场（§1.3）。
+                    .background(CallColors.Chip)
+                    .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
                     .clickable { stage.reset() }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )

@@ -141,6 +141,15 @@ fun rememberAvatarStageTransform(): AvatarStageTransformState = remember { Avata
  * 做视线旋转），双指缩放仍然生效。[onTap] 非 null 时单指事件也被这层消费：
  * GL 引擎的视线本来就由 setGaze 合成驱动，不给它看原始触摸（与旧覆盖 Box 持平）。
  *
+ * **触点分区 + 冻结（2026-11-30 设计稿 §2.2/§2.4）**：仲裁内部一字不改，只在
+ * awaitFirstDown 之后加一道**入口闸门**——落指带不是舞台带（带 1 信息带 / 带 3
+ * 阅读带 / R3 工具列）或 [enabled]=false（键盘浮层开着、换形象 swapping 中）时，
+ * 这一笔整个放行：不消费、不进仲裁、不打日志，事件原样落给字幕 LazyColumn 或卡片
+ * 自己的 clickable。冻结非破坏：闸门只挡手势，[state] 的 scale/offset 原样保留。
+ * 带配置（banded/工具列矩形）与 composerOpen 经 [LocalStageGestureGuard] 从通话页
+ * 传进来（形象插槽够得着 CompositionLocal，够不着通话页内部状态）；非通话页
+ * （聊天页/教学页）guard 默认 = 不分区、不冻结，逐字节保持旧语义。
+ *
  * 变换不走 graphicsLayer 到引擎 View——AndroidView 里的引擎 View 由 View 系统绘制，
  * Compose 图层变换到不了它；由宿主在 AndroidView update 里把 state 写到 View 自身的
  * scale/translation（TextureView 缩放干净；GLSurfaceView 的图层变换 API 29+ 由
@@ -153,11 +162,20 @@ fun Modifier.avatarStageTransform(
     onTap: ((Offset) -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     onOrbit: ((Float) -> Unit)? = null,
+    /** 宿主侧冻结开关（DigitalHumanLabHost 的 swapping=换形象/换引擎进行中）。 */
+    enabled: Boolean = true,
 ): Modifier {
+    val guard = LocalStageGestureGuard.current
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val zoomedNow = rememberUpdatedState(state.isZoomed)
     // 回调过 rememberUpdatedState，pointerInput 只 key state：tapPulse 每帧换 lambda
     // 身份，若把它当 key 会在手指还按在屏上时重启整个手势。
+    // 冻结/带配置同理：工具列矩形在收纳盒展开动画里每帧都变（expandHorizontally 重排），
+    // 当 key 会在「点开盒后立刻捏合」时把判定器逐帧重启——所以也只过 rememberUpdatedState，
+    // 闸门在每次 awaitFirstDown 现读最新值。
+    val gesturesEnabledNow = rememberUpdatedState(enabled && !guard.composerOpen)
+    val bandedNow = rememberUpdatedState(guard.banded)
+    val toolDpNow = rememberUpdatedState(guard.toolColumnDp)
     val onTapNow = rememberUpdatedState(onTap)
     val onLongPressNow = rememberUpdatedState(onLongPress)
     val onOrbitNow = rememberUpdatedState(onOrbit)
@@ -171,6 +189,15 @@ fun Modifier.avatarStageTransform(
                 val vw = viewport.width.toFloat()
                 val vh = viewport.height.toFloat()
                 if (vw <= 0f || vh <= 0f) return@awaitEachGesture
+                // 入口闸门（§2.2 R1「落带即定身份」/ R3 工具列 / §2.4 冻结）：
+                // 非舞台带或冻结期 = 这一笔与舞台无关，原样放行给该带的控件/列表。
+                val tool = toolDpNow.value
+                val band = if (bandedNow.value) {
+                    toolColumnBandOf(down.position.x, down.position.y, vw, vh, density, tool?.first ?: 0f, tool?.second ?: 0f)
+                } else {
+                    StageBand.STAGE
+                }
+                if (!stageGestureGate(band, gesturesEnabledNow.value)) return@awaitEachGesture
                 // 诊断账本（DhStage）：手势收尾一行，定性「捏合没反应」断在哪一环。
                 val startScale = state.scale
                 val startOffset = state.offsetX + state.offsetY
