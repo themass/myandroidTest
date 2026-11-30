@@ -231,14 +231,7 @@ fun DigitalHumanLabHost(
             }
     }
     LaunchedEffect(engine) {
-        if (engine.id == DhEngineId.LIVE2D) {
-            // 真机「人太小看不清唇形」：Live2D 默认略放大，其它引擎仍 1x。
-            stage.scale = 1.22f
-            stage.offsetX = 0f
-            stage.offsetY = 0f
-        } else {
-            stage.reset()
-        }
+        stage.reset(if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f)
     }
 
     // 点她一下的本地脉冲：按下缩 2% 抬手弹回。减弱动态时缩放归零，只剩震动。
@@ -847,7 +840,7 @@ fun DigitalHumanLabHost(
                     // 复位胶囊最常坐在人物胸口/下摆上——18% 白就是黑白漂移的另一现场（§1.3）。
                     .background(CallColors.Chip)
                     .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
-                    .clickable { stage.reset() }
+                    .clickable { stage.reset(homeScale) }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }

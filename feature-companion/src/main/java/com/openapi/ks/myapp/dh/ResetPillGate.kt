@@ -8,7 +8,7 @@ package com.openapi.ks.myapp.dh
  *
  * 裁决：出现与否按**偏离该引擎的出厂档**判（[resetPillVisible]）。默认 home=1f 时语义就是
  * 「放大过才显示」；Live2D 传 [LIVE2D_HOME_SCALE]，停在出厂档不显示，真的捏合过才给 undo。
- * 复位语义与判定器仲裁都没动（[AvatarStageTransformState] 不在这条线上）。
+ * 复位也使用同一个 home scale，并清除平移。
  */
 
 /**

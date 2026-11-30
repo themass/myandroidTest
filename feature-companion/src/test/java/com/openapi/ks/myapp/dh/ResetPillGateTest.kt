@@ -1,5 +1,6 @@
 package com.openapi.ks.myapp.dh
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,9 +13,23 @@ import org.junit.Test
  *
  * 裁决：出现与否按**偏离出厂档**判——[resetPillVisible] 吃当前 scale 与该引擎的 home scale。
  * 默认 home=1f 时语义与「scale>1 才显示」一致（未放大不显示）；Live2D 传 home=1.22f，
- * 停在出厂档就不显示，真捏合过才显示。冻结/复位语义没动（[AvatarStageTransformState] 不在这条线上）。
+ * 停在出厂档就不显示，真捏合过才显示。复位回到同一出厂档并清除平移。
  */
 class ResetPillGateTest {
+    @Test
+    fun `reset restores engine home and clears translation`() {
+        for (home in listOf(1f, LIVE2D_HOME_SCALE)) {
+            val stage = AvatarStageTransformState()
+            stage.scale = 2f
+            stage.offsetX = 42f
+            stage.offsetY = -27f
+            stage.reset(home)
+            assertEquals(home, stage.scale, 0f)
+            assertEquals(0f, stage.offsetX, 0f)
+            assertEquals(0f, stage.offsetY, 0f)
+            assertFalse(resetPillVisible(stage.scale, home))
+        }
+    }
 
     @Test
     fun `at 1x the pill is hidden - an inactive control must not sit on stage`() {

@@ -1,5 +1,6 @@
 package com.openapi.ks.myapp.companion
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,11 +56,8 @@ import kotlin.math.sin
  * - `CallThemePickerDialog`（自绘居中 Dialog）——皮本来就是 Chip 族，但遮罩/圆角/按钮排布
  *   与 sheet、tray 各写一份；降级成本 sheet 的「背景」段。
  *
- * 规格照 §3.2：M3 [ModalBottomSheet]（保留系统 scrim 与下滑关闭手势）+ 深色 Chip 皮；
- * 内容皮抄 FxPanelSheet 的模板（标题 + `labelMedium` 分段 + 单一纵向滚动容器 + `heightIn(max)`）；
- * 弹出方向全部向上。危险项（挂断语义）不进这里（§3.5）。
+ * 上方浮层保留底部舞台与波形，选择立即生效；返回和完成关闭面板。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CallPictureSheet(
     waveOptions: WaveOptions,
@@ -80,32 +77,27 @@ internal fun CallPictureSheet(
     faceStickerOn: Boolean = false,
     onFaceCameraChange: ((Boolean) -> Unit)? = null,
 ) {
-    val sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // 打开那一刻的主题快照：色环拖动是实时预览，「取消」要还的就是这一份（同原 Dialog 语义）。
     val originalTheme = remember { theme }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        // 深色 Chip 皮：与通话页所有浮片同底（§1.3），不再是 Material 浅色 sheet。
-        containerColor = CallColors.Chip,
-        contentColor = CallColors.TextPrimary,
-        dragHandle = null,
-    ) {
+    BackHandler(onBack = onDismiss)
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(top = 14.dp, bottom = 22.dp)
-                // 单一滚动容器（§3.5 禁嵌套滚动）；上限屏高−40% 同口径。
-                .heightIn(max = drawerPanelMaxHeight())
-                .verticalScroll(rememberScrollState()),
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CallColors.Chip)
+                .heightIn(max = maxHeight * 0.45f),
         ) {
-            Text(
-                text = "关于画面",
-                color = CallColors.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("关于画面", color = CallColors.TextPrimary, fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("完成", color = CallColors.Violet) }
+            }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
 
             if (onWaveOptionsChange != null) {
                 SheetSectionTitle("底部 · 你的声音")
@@ -186,6 +178,7 @@ internal fun CallPictureSheet(
                 TextButton(onClick = onDismiss) {
                     Text("完成", color = CallColors.Violet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
+            }
             }
         }
     }
