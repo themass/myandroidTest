@@ -1,5 +1,6 @@
 package com.openapi.feature.companion.fx.particles
 
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import java.util.concurrent.atomic.AtomicReference
 import com.openapi.feature.companion.fx.FxAnchors
 import com.openapi.feature.companion.fx.FxAssets
 import com.openapi.feature.companion.fx.FxRenderPolicy
@@ -61,6 +63,9 @@ fun ParticleFxLayer(
         // 词表分流：非通道条目归 LottieFxLayer 播，这里直接忽略（同一触发流两看各取所需）。
         val spec = FxAssets.lookup(effect.assetId) ?: return@LaunchedEffect
         if (!spec.particleChannel) return@LaunchedEffect
+        // **触发必须留痕**（2026-11-30 b 段取数：三轮数字有效性存疑，而日志零 ParticleFx 痕迹
+        // ——「没画」与「仪器不在」当时无法区分。这条层此前一行日志都没有）。
+        Log.i(TAG, "trigger $gestureId seq=$gestureSeq → ${effect.assetId} (channel)")
         active = effect to gestureSeq
     }
 
@@ -70,6 +75,13 @@ fun ParticleFxLayer(
     val decision = FxRenderPolicy.decide(effect, reducedMotion, particles, stageZoomed)
     if (decision.mode != FxRenderPolicy.Mode.PLAY) {
         // SKIP/STATIC_FRAME（通道没有静态帧）都不画：立刻清场，不留糊帧。
+        // **闸必须自报原因**：particles/reducedMotion/zoomed 三条都可能把蝴蝶静默挡掉，
+        // 挡了不说就等于「触发成功但画面没东西」，取数会拿空转读数去判线。
+        Log.w(
+            TAG,
+            "skip ${effect.assetId} mode=${decision.mode} reason=${decision.reason} " +
+                "particles=$particles reducedMotion=$reducedMotion zoomed=$stageZoomed",
+        )
         LaunchedEffect(effect, tick) { active = null }
         return
     }
@@ -96,15 +108,44 @@ private fun ParticleSwarm(
     onDone: () -> Unit,
 ) {
     val kind = kindFor(effect.assetId)
+    // 渲染探针：Canvas **真被画过一次**才写，且只写第一帧的几何。
+    // 为什么要有它（2026-11-30 b 段三轮读数有效性存疑）：日志能证明 sim 产点、
+    // 证明层挂在树上，但不能证明「这一帧真画到屏幕上」。探针 null → Canvas 没进绘制；
+    // 非 null → 顺带把锚盒与点径（px）报出来，一次答完「没画」还是「画了但看不见」。
+    val probe = remember { AtomicReference<String>() }
     androidx.compose.runtime.key(key) {
         var frame by remember { mutableStateOf(ParticleFrame(FloatArray(0), 0)) }
         LaunchedEffect(Unit) {
             val sim = FxParticleSim(kind, seed, pointOverride)
+            Log.i(TAG, "swarm start ${effect.assetId} seq=$seed kind=$kind scale=${sim.pointOverride}")
+            var elapsedMs = 0L
+            var lastBeatMs = -HEARTBEAT_INTERVAL_MS
+            var firstFrameLogged = false
             while (isActive) {
                 frame = sim.step(1f / 60f)
+                // **首帧样本坐标**：只打一次，用来判「sim 在设备上产没产点、点落在哪」。
+                // 全零 → 播种/积分在设备上有差异；正常但画不出来 → 问题在 Canvas/布局侧。
+                if (!firstFrameLogged && frame.count > 0) {
+                    firstFrameLogged = true
+                    val s = frame.count.coerceAtMost(3) - 1
+                    val samples = (0..s).joinToString(" ") {
+                        "(${frame.positions[it * 2]},${frame.positions[it * 2 + 1]})"
+                    }
+                    Log.i(TAG, "first frame ${effect.assetId} live=${frame.count} $samples")
+                }
                 if (!sim.alive()) break
-                delay(16)
+                delay(FRAME_DELAY_MS)
+                elapsedMs += FRAME_DELAY_MS
+                if (heartbeatDue(elapsedMs, lastBeatMs)) {
+                    lastBeatMs = elapsedMs
+                    Log.i(
+                        TAG,
+                        "heartbeat ${effect.assetId} seq=$seed t=${elapsedMs}ms live=${frame.count} " +
+                            "canvas=${probe.get() ?: "never-drawn"}",
+                    )
+                }
             }
+            Log.i(TAG, "swarm end ${effect.assetId} seq=$seed t=${elapsedMs}ms lastLive=${frame.count}")
             onDone()
         }
         BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
@@ -121,10 +162,16 @@ private fun ParticleSwarm(
                     .size(width = width, height = height)
                     .offset(x = left, y = top),
                 onDraw = {
+                    if (probe.get() == null) {
+                        val dot = minOf(size.width, size.height) * DOT_FRACTION
+                        probe.set(
+                            "box=${size.width.toInt()}x${size.height.toInt()}px dotR=${dot.toInt()}px",
+                        )
+                    }
                     // 蝴蝶群 = 实心身 + 一圈翅影：比 drawPoints 单点更像虫群，
                     // 成本仍是每点两次 drawCircle——512 点上限内可测（转正判据盯的就是它）。
                     val positions = frame.positions
-                    val dot = minOf(size.width, size.height) * 0.012f
+                    val dot = minOf(size.width, size.height) * DOT_FRACTION
                     for (i in 0 until frame.count) {
                         val px = positions[i * 2] * size.width
                         val py = positions[i * 2 + 1] * size.height
@@ -139,6 +186,18 @@ private fun ParticleSwarm(
         }
     }
 }
+
+/**
+ * 心跳节流（纯函数，JVM 钉）：`ParticleChannelInstrumentationTest` 钉间隔与不漂移。
+ * 取数时它是「真在画」的时间轴——每 2s 一条，30s 窗口应看到 15 条左右。
+ */
+internal fun heartbeatDue(elapsedMs: Long, lastBeatMs: Long): Boolean =
+    elapsedMs - lastBeatMs >= HEARTBEAT_INTERVAL_MS
+
+private const val TAG = "ParticleFxLayer"
+private const val HEARTBEAT_INTERVAL_MS = 2_000L
+private const val FRAME_DELAY_MS = 16L
+private const val DOT_FRACTION = 0.012f
 
 private fun kindFor(assetId: String): ParticleKind = when (assetId) {
     FxAssets.BUTTERFLY -> ParticleKind.BUTTERFLY_SWARM

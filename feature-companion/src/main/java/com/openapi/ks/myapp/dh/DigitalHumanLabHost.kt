@@ -537,6 +537,16 @@ fun DigitalHumanLabHost(
         var particleScale by remember(context) {
             mutableStateOf(StageParticleChannel.pointOverride(context))
         }
+        // **挂载状态必须留痕**（2026-11-30 b 段：三轮读数有效性存疑，而这条层此前一行日志
+        // 都没有——「没挂载」与「没触发」在日志里长得一模一样）。门关时也打一条：
+        // 否则空日志既可能是门没开，也可能是门开了但没人触发。
+        LaunchedEffect(particleChannelOn) {
+            Log.i(
+                "ParticleFxLayer",
+                if (particleChannelOn) "layer mounted (debuggable/pref gate open)"
+                else "gate CLOSED — particle layer not mounted",
+            )
+        }
         if (particleChannelOn) {
             ParticleFxLayer(
                 gestureId = gestureId,
