@@ -341,6 +341,23 @@ fun CompanionRoute(
                                 // 本机形象回落的数据源（稿 02 本地回落，2026-11-29）：
                                 // 白名单 ∩ 设备真实存在，扫描在 VM 里挪到 IO 线程。
                                 presentModels = { com.openapi.ks.myapp.dh.live2dPresentModels(context) },
+                                // 试验形象（用户 2026-11-30：现成的 + GitHub 开源的都接进列表，
+                                // 看各 renderer 的效果天花板）。只有 debug 构建列：release APK 里
+                                // 没有这些字节。名单是端上那份 TrialModels，与服务端注册表无关。
+                                trialAvailable = context.applicationInfo.flags and
+                                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
+                                vrmReady = { com.openapi.ks.myapp.dh.TrialVrmModels.readyIds(context) },
+                                trialInstaller = { id ->
+                                    withContext(Dispatchers.IO) {
+                                        val entry = com.openapi.ks.myapp.dh.TrialModels.entry(id)
+                                        val ok = if (entry?.renderer == com.openapi.ks.myapp.dh.DhEngineId.VRM) {
+                                            com.openapi.ks.myapp.dh.TrialVrmModels.install(context, id)
+                                        } else {
+                                            com.openapi.ks.myapp.dh.Live2dTrialModels.install(context, id)
+                                        }
+                                        ok.map { }
+                                    }
+                                },
                             )
                         }
                     },
@@ -353,6 +370,8 @@ fun CompanionRoute(
                     onFollowDefault = vm::followServerDefault,
                     // 本机卡点了即用：写 Engine(LIVE2D)+live2dModel 两条既有偏好，回聊天再进通话生效。
                     onPickLocal = vm::pickLocal,
+                    // 试验卡点了先装再写同一份偏好；失败在列表里明说原因，不写偏好。
+                    onPickTrial = { card -> vm.pickTrial(card) },
                     // 回跳点取决于从哪进来（着陆页「呈现形象」→ 回稿 01；聊天页 → 回 CHAT）。
                     onBack = { page = backTargetFor(CompanionPage.HERS, herBack) },
                 )

@@ -2,21 +2,23 @@ package com.openapi.ks.myapp.companion
 
 import com.openapi.ks.myapp.dh.DhEngineId
 import com.openapi.ks.myapp.dh.StageChoice
+import com.openapi.ks.myapp.dh.TrialModels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「她长什么样」列表（OpenDesign 02）的**本机形象回落**纯决策（用户 2026-11-29：
- * 列表只有服务端 1 条 pack，显得空——把设备端已装的第三方 Live2D 模型列进来）。
+ * 「她长什么样」列表（OpenDesign 02）的**本机形象**投影（用户 2026-11-29：列表只有服务端
+ * 1 条 pack，显得空——把设备端已装的第三方 Live2D 模型列进来）。
  *
  * 钉五条纪律：
- * 1. **只列白名单 ∩ 设备真实存在**的模型：present 列表由 `live2dPresentModels()` 给
- *    （目录存在 + 过版本闸），本函数再过一遍 [com.openapi.ks.myapp.dh.Live2dModels.ALLOWED]
+ * 1. **只列本机名单 ∩ 设备真实存在**的模型：present 列表由 `live2dPresentModels()` 给
+ *    （目录存在 + 过版本闸），本函数再过一遍 [com.openapi.ks.myapp.dh.Live2dModels.LOCAL]
  *    ——上游哪天松了口径，这里也不把 cacheRoot 的杂目录当形象卖给用户；
- * 2. **debug-only 的 OriginalDemo 不进用户列表**（那是引擎实验室的样例，不是她的脸）；
- * 3. 顺序 = 白名单顺序（稳定，不因 present 扫描顺序跳）；
+ * 2. 试验模型不在本机档（它们由 [trialHerCards] 那一档列，语义不同：本机=设备上早就有）。
+ *    `OriginalDemo` 在本机档（协调会话 2026-11-30），但只有设备真装过才列——没装过不画饼；
+ * 3. 顺序 = 名单顺序（稳定，不因 present 扫描顺序跳）；
  * 4. 名字不编：label 就是模型目录名（与通话页「换形象」标签同一标识）；
  * 5. 「使用中」高亮仍只认 [StageChoice] + live2d 模型偏好那一份真源：
  *    - 只有**显式**选了 Live2D 引擎、且模型对得上，本机卡才亮；
@@ -40,9 +42,10 @@ class HerLocalFallbackTest {
     }
 
     @Test
-    fun `debug-only OriginalDemo never enters the user list`() {
-        val cards = localHerCards(present = listOf("ATRI", "OriginalDemo", "Amadeus"))
-        assertEquals(listOf("ATRI", "Amadeus"), cards.map { it.modelDir })
+    fun `trial models never land in the local section`() {
+        // Hiyori 在设备上（试验档装过）也不进本机档：两档语义不同，一页不重复列同一个模型。
+        val cards = localHerCards(present = listOf("ATRI", "Hiyori", "mao_pro"))
+        assertEquals(listOf("ATRI"), cards.map { it.modelDir })
     }
 
     @Test
@@ -54,7 +57,7 @@ class HerLocalFallbackTest {
     fun `label is the model dir name - no invented names`() {
         val cards = localHerCards(present = listOf("Amadeus"))
         assertEquals("Amadeus", cards.single().label)
-        assertEquals("本机", cards.single().statusLabel)
+        assertEquals(HerStatusKeys.LOCAL, cards.single().statusKey)
     }
 
     // ---- 高亮真源 ----

@@ -31,9 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.openapi.feature.companion.R
 import com.openapi.ks.myapp.dh.StageChoice
 
 /**
@@ -56,6 +58,8 @@ fun HerListScreen(
     onFollowDefault: () -> Unit,
     /** 点本机形象卡：写 Engine(LIVE2D) + live2dModel（单一事实源，见 HerLocalFallback）。 */
     onPickLocal: (LocalHerCard) -> Unit,
+    /** 点试验形象卡：没就位先装（debug 资产 → 引擎缓存），再写那一份偏好（不新造状态）。 */
+    onPickTrial: (TrialHerCard) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,14 +100,7 @@ fun HerListScreen(
                 // 服务端没上架时列表也不空——设备已装的第三方 Live2D 模型列在这里，
                 // 标「本机」与服务端「已发布」区分。选择仍走那一份偏好（不新造状态）。
                 if (state.localCards.isNotEmpty()) {
-                            item {
-                        Text(
-                            text = "本机形象",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
+                    item { SectionTitle(HerSectionKeys.LOCAL) }
                     items(state.localCards, key = { "local-" + it.modelDir }) { card ->
                         val selected = localCardSelected(
                             choice = state.choice,
@@ -117,6 +114,44 @@ fun HerListScreen(
                             selected = selected,
                             onClick = { onPickLocal(card) },
                         )
+                    }
+                }
+                // 试验形象区（用户 2026-11-30「把我找给你的以及我们原来有的都要集成」，看各
+                // renderer 的效果天花板）：**按 renderer 分节**（协调会话要求），每卡带来源名
+                // （模型名 + 项目缩写）。名单是端上那份 TrialModels，与服务端注册表无关；
+                // 点卡 = 先装（debug 资产 → 引擎缓存）再写那一份偏好（不新造状态）。
+                if (state.trialCards.isNotEmpty()) {
+                    item { SectionNotice(stringResource(R.string.her_trial_notice)) }
+                    for (sectionKey in listOf(HerSectionKeys.TRIAL_LIVE2D, HerSectionKeys.TRIAL_VRM)) {
+                        val cards = state.trialCards.filter { it.sectionKey == sectionKey }
+                        if (cards.isEmpty()) continue
+                        item { SectionTitle(sectionKey) }
+                        items(cards, key = { "trial-" + it.modelDir }) { card ->
+                            val selected = trialCardSelected(
+                                choice = state.choice,
+                                card = card,
+                                currentModel = state.currentLocalModel,
+                                vrmSlotModel = state.vrmSlotModel,
+                                serverCardCoversChoice = state.selection.selectedHerId != null &&
+                                    !state.selection.followingDefault,
+                            )
+                            TrialHerCardRow(
+                                card = card,
+                                selected = selected,
+                                installing = state.trialInstalling == card.modelDir,
+                                onClick = { onPickTrial(card) },
+                            )
+                        }
+                    }
+                    state.trialFailure.takeIf { it.isNotBlank() }?.let { reason ->
+                        item {
+                            Text(
+                                text = stringResource(R.string.her_trial_failed, reason),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -307,16 +342,131 @@ private fun LocalHerCardRow(
                 HerPill(herRendererLabel("live2d"))
                 // 「本机」= 这台设备上装的，不是服务端上架的：不画成 accent（accent 留给
                 // 发布态），与服务端卡一眼可分。
-                HerPill(card.statusLabel)
+                HerPill(herStatusLabelFor(card.statusKey))
             }
             Text(
-                "点一下就让她用这个形象；服务端上架 her 后仍可随时换回",
+                stringResource(HerCardLabels.hintLocal),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
     }
+}
+
+/**
+ * 试验形象卡（用户 2026-11-30：所有现成的与 GitHub 开源的模型都要能点着试，看各 renderer
+ * 的效果天花板；模型是测试态、不进生产）。
+ *
+ * 卡片带**来源名**（协调会话 2026-11-30：「每卡带来源名（模型名+项目名缩写）」）：标题是
+ * 模型名（就是 cacheRoot 下的目录名，不编名字），pill 上是 renderer 与上游项目缩写。
+ * 角标只有「试验 / 试验 · 已就绪」——**没有**「已发布」这种服务端语义，也点不开 her
+ * 详情抽屉（它没有 her id）。点卡 = 没就位先装，再写那一份偏好（不新造状态）。
+ */
+@Composable
+private fun TrialHerCardRow(
+    card: TrialHerCard,
+    selected: Boolean,
+    installing: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+            .then(
+                if (selected) Modifier.border(2.dp, HerViolet, shape) else Modifier,
+            )
+            .clickable(enabled = !installing) { onClick() }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(if (selected) HerViolet.copy(alpha = 0.22f) else HerViolet.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (installing) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = HerViolet,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = card.label.take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HerViolet,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    card.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        herSelectionBadge(followingDefault = false),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HerViolet,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HerPill(herRendererLabel(if (card.sectionKey == HerSectionKeys.TRIAL_VRM) "vrm" else "live2d"))
+                HerPill(herStatusLabelFor(card.statusKey))
+                // 出处标识不是文案：上游项目缩写原样显示，用户能对着它回查来源与许可。
+                HerPill(card.source)
+            }
+            Text(
+                text = if (installing) stringResource(HerCardLabels.trialInstalling)
+                       else stringResource(HerCardLabels.hintTrial),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+/** 分节标题（文案走资源；新分节忘了登记由 HerListStringsTest 钉红）。 */
+@Composable
+private fun SectionTitle(sectionKey: String) {
+    val label = HerCardLabels.section(sectionKey)?.let { stringResource(it) } ?: sectionKey
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp),
+    )
+}
+
+/** 试验档顶上的说明（这些是测试模型、不上架）——一屏一次，不每张卡重复。 */
+@Composable
+private fun SectionNotice(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.tertiary,
+        modifier = Modifier.padding(top = 8.dp),
+    )
 }
 
 /** 页顶：返回 + 「她长什么样」+「人格不变」的说明（稿 02 的核心承诺）。 */
@@ -383,12 +533,15 @@ private fun HerListPreview() {
                 roleName = "林澈",
                 items = hersForRole(previewHers, "linche"),
                 localCards = localHerCards(listOf("ATRI", "Amadeus")),
+                trialCards = trialHerCards(setOf("Hiyori")),
                 currentLocalModel = "ATRI",
+                vrmSlotModel = "TwistSample",
                 choice = StageChoice.Engine(com.openapi.ks.myapp.dh.DhEngineId.LIVE2D),
             ),
             onPick = {},
             onFollowDefault = {},
             onPickLocal = {},
+            onPickTrial = {},
             onBack = {},
         )
     }
@@ -403,6 +556,7 @@ private fun HerListEmptyPreview() {
             onPick = {},
             onFollowDefault = {},
             onPickLocal = {},
+            onPickTrial = {},
             onBack = {},
         )
     }
