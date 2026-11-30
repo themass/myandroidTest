@@ -1,11 +1,14 @@
-package com.openapi.app.fxlab
+package com.openapi.feature.companion.fx.particles
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 粒子**模拟**是行为被钉死的地方（纯 JVM）；GL 只负责把它画出来。
+ * 粒子**模拟**是行为被钉死的地方（纯 JVM）；渲染层（Canvas 或 Lab 的 GL）只负责画它返回的东西。
+ *
+ * 来历：这套钉子原在 `app/src/testDebug/fxlab`（Lab 试验期）。6a 通道的内核 2026-11-30
+ * 挪进主线后，钉子跟着内核走——测的必须是将来会上线的那一份。
  */
 class FxParticleSimTest {
 
@@ -29,6 +32,33 @@ class FxParticleSimTest {
         repeat(20) {
             assertEquals(a.step(0.016f).positions.toList(), b.step(0.016f).positions.toList())
         }
+    }
+
+    @Test
+    fun butterflySwarmIsDeterministicTooSoPerfNumbersAreReplayable() {
+        // 转正判据（ΔCPU/ΔPSS/fps）要能复跑：同 seed 逐帧一致是取数口径的一部分。
+        val a = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 101L)
+        val b = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 101L)
+        repeat(40) {
+            assertEquals(a.step(0.016f).positions.toList(), b.step(0.016f).positions.toList())
+        }
+    }
+
+    @Test
+    fun butterflySwarmEndsLikeAnEventAndStaysAtItsPointBudget() {
+        val sim = FxParticleSim(ParticleKind.BUTTERFLY_SWARM, 5L)
+        val first = sim.step(0.016f)
+        // 群规模是量测口径：64 点绕 BODY。别悄悄扩——性能数就是按这个点数取的。
+        assertEquals(64, first.count)
+        var t = 0.016f
+        var guard = 0
+        while (sim.alive() && guard++ < 600) {
+            sim.step(0.016f)
+            t += 0.016f
+        }
+        // 事件类：飞完自己停（不是循环），且停得住。
+        assertTrue("swarm should end in <10s, ended at ${t}s", t < 10f)
+        assertEquals(0, sim.step(0.016f).count)
     }
 
     @Test

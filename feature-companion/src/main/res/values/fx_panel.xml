@@ -47,4 +47,8 @@
     <string name="fx_label_starry_sky">Starry sky</string>
     <string name="fx_label_red_envelope">Red envelopes</string>
     <string name="fx_label_music_notes">Music notes</string>
+    <!-- 6a particle channel (dh-lab debug panel only until p03 perf numbers clear the bar).
+         Wording rule: SCREEN anchors don't follow body parts, so "butterfly swarm" is honest
+         and "lands on her shoulder" would promise something that cannot happen (report S5). -->
+    <string name="fx_label_butterfly">Butterfly swarm</string>
 </resources>

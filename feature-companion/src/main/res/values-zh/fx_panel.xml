@@ -44,4 +44,7 @@
     <string name="fx_label_starry_sky">星空银河</string>
     <string name="fx_label_red_envelope">红包雨</string>
     <string name="fx_label_music_notes">音乐音符</string>
+    <!-- 6a 粒子通道（转正前只由 dh-lab 调试面板触发）。措辞红线：SCREEN 锚点不跟随部件，
+         「蝴蝶绕身」可以写，「停在肩上」是承诺一件不会发生的事（报告 S5）。 -->
+    <string name="fx_label_butterfly">蝴蝶绕身</string>
 </resources>

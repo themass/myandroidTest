@@ -31,6 +31,12 @@
 | `fx_red_envelope.json` | FULL | 事件响应 | `red_envelope` / `hongbao`,`lucky_money` | 红包雨 | 1080×1920 | 同上 |
 | `fx_music_notes.json` | HEAD | 事件响应 | `music_notes` / `notes`,`singing` | 音乐音符 | 512×512 | 同上 |
 
+**`fx_butterfly` 不在这张表里**（2026-11-30 W3）：它是 6a CPU 粒子通道的第一条——由
+`feature-companion/…/fx/particles/FxParticleSim` 出图，**没有 json**（词表 `Spec.particleChannel`
+是唯一分流点）。转正判据（p03 真机取数）前只由 debug 门触发，不进正式 FX 面板；
+降级口径也按通道走（particles 关全停、减弱动态不播）。详见
+`docs/design/20261130-effects-product-integration-report.md` §4 W3 落地记录。
+
 **星空银河内含萤火**（2026-11-30 裁决）：氛围循环是**单槽**（`LottieFxLayer.loopAssetId`，
 「循环 1 条 + 一次性 1 条」），所以星空与 `fx_fireflies` 不可能同屏。夜景套装的做法是把萤火烤进
 `fx_starry_sky` 资产内，而不是给渲染层扩槽；`fx_fireflies` 保留作独立选项。

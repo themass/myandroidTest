@@ -150,6 +150,37 @@ CPU +5pts、SF fps ≥55）。
   任一项破线=点数减半复测，仍破=6a 只服务 LIVE2D 档或继续留 Lab。**这条是「转正」二字的全部含义。**
 - 降级路径同周实现：`reducedMotion`→静态帧或 SKIP（按类别），低端机点数上限进 `FxRenderPolicy` 新参数。
 
+> **落地记录（2026-11-30，a 段；协调线排期修正：真机取数拆到 b 段）**
+>
+> - **内核挪进主线**：`FxParticleSim`（+`ParticleKind`/`ParticleFrame`）从 `app/src/debug/fxlab`
+>   **移**到 `feature-companion/…/fx/particles/`（不是复制——Lab 现在吃主线这一份：两份 sim =
+>   漂移源头，而且 Lab 的读数必须是将来会上线的那份代码的读数）。行为钉子 `FxParticleSimTest`
+>   跟着内核搬到主线测试面（9 条：确定性/上限/归一化/停得住 + 蝴蝶群两条）。
+> - **渲染层** `ParticleFxLayer`：Compose `Canvas` + `drawCircle`（实心身 + 一圈翅影 = 每点两次，
+>   比 `drawPoints` 单点更像虫群；`drawPoints` 在 1.9.5 的 `DrawScope` 上确认可用但视觉不划算）。
+>   固定步长 `sim.step(1/60)` + `delay(16)`，`isActive` 退出即清场；锚点盒换算复用 `FxAnchors`
+>   （与 LottieFxLayer 同一组基准点，不留第二套事实源）。触发流同一个 gestureSeq，降级同一个
+>   `FxRenderPolicy`；**不加 pointerInput、不进 GL**（架构红线由 `FxEngineAgnosticTest` 扫源码钉）。
+> - **词表分流**：`Spec.particleChannel` 是唯一分流点——`LottieFxLayer` 跳过通道条目（也不预热
+>   不存在的 json），`ParticleFxLayer` 只认通道条目。`fx_butterfly` = 事件/BODY/通道，触发词
+>   `butterfly | butterflies`（预审无撞词）。**通道不产 json**：json 校验钉子按通道分支跳过，
+>   「通道条目却有 json」被 `StageParticleChannelTest` 钉红（两份事实源是漂移源头）。
+> - **降级按通道口径（比 Lottie 事件类严）**：`particles` 关 → 全停（新 `SkipReason.PARTICLE_CHANNEL_DISABLED`，
+>   通道本身就是粒子，「事件响应仍播」对它不成立）；`reducedMotion` → 不播（`PARTICLE_CHANNEL_REDUCED_MOTION`，
+>   点数图没有可退的静态帧）。放大态照旧 `ZOOMED_ANCHOR`。两个原有全表循环显式分支处理通道条目，
+>   不静默跳过——否则「particles 关仍播」会被默默放过。
+> - **转正门（协调线的「别在取数前把蝴蝶挂进正式 FX 面板」）**：`StageParticleChannel`
+>   （debuggable 默认开 / pref `companion_fx.particle_channel` 显式开，独立 prefs 文件——fx 包不 import
+>   `ks.myapp.dh`）。门关 = 舞台不挂粒子层 + `StageFxOptions.options(particleEnabled=false)` 默认过滤通道行；
+>   门开 = 两处同时出现（dh-lab「特效测试」面板能点到蝴蝶，走同一条 Gesture 词表）。
+>   **摘门 = 取数过线后的一个参数动作**，门本身为「摘掉它」而设计。b 段破线处置照旧：点数减半复测 →
+>   仍破则 6a 只服务 LIVE2D 档或继续留 Lab。
+> - **文案红线（S5）**：面板写「蝴蝶绕身 / Butterfly swarm」，不写「停在肩上」——SCREEN 锚点不跟随部件，
+>   跟随承诺在词表里是撒谎（`anchorKind` 仍是 SCREEN，MESH 未实现）。
+> - 低端机点数上限**没做**（报告写的「`FxRenderPolicy` 新参数」）：b 段取数才知道该给哪个档、
+>   限到多少点，现在拍数字就是猜。
+
+
 ### W4 —— 条件周：AGSL 6b（拿得到 API33+ 设备才做）
 - **若 33+ 设备到位**：Lab 4 条 shader 资产挪进生产 `res/raw`，作为氛围「发光」替代接词表
   （JVM 口径复用 `AgslAlphaProbe`：真算 alpha 断言四角/边缘=0）；真机正向渲染+摄像头场景合成=验收主体。

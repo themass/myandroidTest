@@ -305,6 +305,7 @@ internal val FxLabelResources: Map<String, Int> = mapOf(
     FxAssets.STARRY_SKY to R.string.fx_label_starry_sky,
     FxAssets.RED_ENVELOPE to R.string.fx_label_red_envelope,
     FxAssets.MUSIC_NOTES to R.string.fx_label_music_notes,
+    FxAssets.BUTTERFLY to R.string.fx_label_butterfly,
 )
 
 /**

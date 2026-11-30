@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import com.openapi.feature.camerafx.CameraFxStickerRenderer
 import com.openapi.feature.camerafx.StickerPlacementPx
 import com.openapi.feature.companion.fx.LottieFxLayer
+import com.openapi.feature.companion.fx.particles.ParticleKind
 
 /** Which renderer a scene gets for an engine — kept beside the engine enum for review. */
 enum class RendererKind { LOTTIE_LAYER, RIVE, GL, AGSL, THREE }

@@ -86,6 +86,10 @@ object StageEffectMapper {
         // music_notes 用 notes/singing；stars、flowers 这类已被别条占走，不重复抢。
         FxAssets.RED_ENVELOPE to listOf("red_envelope", "hongbao", "lucky_money"),
         FxAssets.MUSIC_NOTES to listOf("music_notes", "notes", "singing"),
+        // W3（6a CPU 粒子通道第一条；转正前只由 debug 门触发，不进正式面板）。
+        // 词预审：butterflies 不与任何现有词撞；不收 butterfly 单复数之外的说法——
+        // 「moth」是另一种昆虫，不硬凑别名。
+        FxAssets.BUTTERFLY to listOf("butterfly", "butterflies"),
     )
 
     private val gestureToAsset: Map<String, String> by lazy {

@@ -84,6 +84,9 @@ object StageFxOptions {
         FxAssets.STARRY_SKY to "星空银河",
         FxAssets.RED_ENVELOPE to "红包雨",
         FxAssets.MUSIC_NOTES to "音乐音符",
+        // W3 6a 粒子通道。措辞红线（报告 S5）：SCREEN 锚点不跟随部件，
+        // 「蝴蝶绕身」可以说，「停在肩上」是承诺一件不会发生的事。
+        FxAssets.BUTTERFLY to "蝴蝶绕身",
     )
 
     /** USER（相机贴纸）label 表——只走贴纸词表，不与舞台特效共享。 */
@@ -120,22 +123,34 @@ object StageFxOptions {
         cameraGranted: Boolean = false,
         particles: Boolean = true,
         reducedMotion: Boolean = false,
+        /**
+         * 6a CPU 粒子通道的面板可见性门（调用方传 [particles.StageParticleChannel.isEnabled]）。
+         * 默认 false = 正式面板不列通道条目——转正判据（p03 真机取数过线）没完成之前，
+         * 通道只在 debug 门内可测。钉在 `StageParticleChannelTest`。
+         */
+        particleEnabled: Boolean = false,
     ): List<FxOption> = when (target) {
-        FxTarget.HER -> FxAssets.all.map { spec ->
-            FxOption(
-                assetId = spec.assetId,
-                label = herLabels[spec.assetId] ?: spec.assetId,
-                target = target,
-                category = spec.category,
-                gestureId = gestureIdFor(spec.assetId),
-                enabled = !reducedMotion && (particles || spec.category != FxCategory.AMBIENCE),
-                unavailableReason = when {
-                    reducedMotion -> FxReasons.REDUCED_MOTION
-                    particles.not() && spec.category == FxCategory.AMBIENCE -> FxReasons.PARTICLES_OFF
-                    else -> null
-                },
-            )
-        }
+        FxTarget.HER -> FxAssets.all
+            .filter { particleEnabled || !it.particleChannel }
+            .map { spec ->
+                // 通道条目与氛围同类降级：particles 关必须置灰（[FxRenderPolicy] 那边是真 SKIP，
+                // 面板不给能点了没反应的行）。事件类 Lottie 不受 particles 影响——反馈不是装饰。
+                FxOption(
+                    assetId = spec.assetId,
+                    label = herLabels[spec.assetId] ?: spec.assetId,
+                    target = target,
+                    category = spec.category,
+                    gestureId = gestureIdFor(spec.assetId),
+                    enabled = !reducedMotion &&
+                        (particles || (spec.category != FxCategory.AMBIENCE && !spec.particleChannel)),
+                    unavailableReason = when {
+                        reducedMotion -> FxReasons.REDUCED_MOTION
+                        particles.not() &&
+                            (spec.category == FxCategory.AMBIENCE || spec.particleChannel) -> FxReasons.PARTICLES_OFF
+                        else -> null
+                    },
+                )
+            }
 
         // 贴纸是用户主动选的装饰，不受 particles/reducedMotion 影响（相机预览本身不是动画降级对象）；
         // 缺的是相机权限——整区置灰给原因，不隐藏。

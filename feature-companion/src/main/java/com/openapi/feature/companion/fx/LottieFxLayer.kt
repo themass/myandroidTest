@@ -64,7 +64,9 @@ fun LottieFxLayer(
     val lastSeen = remember { HashMap<String, Long>() }
 
     LaunchedEffect(Unit) {
-        FxAssets.all.forEach { spec ->
+        // 6a 粒子通道的条目没有 json（由 ParticleFxLayer 画）——不预热它们，
+        // 否则日志里永远挂着一条注定失败的 "prewarm failed"。
+        FxAssets.all.filter { !it.particleChannel }.forEach { spec ->
             val composition = withContext(Dispatchers.IO) {
                 runCatching {
                     LottieCompositionFactory
@@ -107,6 +109,8 @@ fun LottieFxLayer(
         if (gestureSeq == 0L) return@LaunchedEffect
         val effect = StageEffectMapper.fromGesture(gestureId) as? StageEffect.Play
             ?: return@LaunchedEffect
+        // 词表分流：粒子通道的条目归 ParticleFxLayer 画，本层没有它的 json。
+        if (FxAssets.lookup(effect.assetId)?.particleChannel == true) return@LaunchedEffect
         val now = System.nanoTime()
         if (dedupe(lastSeen[effect.assetId], now) == DedupeAction.DROP) {
             Log.d(TAG, "dedupe ${effect.assetId} (<${FX_DEDUPE_WINDOW_MS}ms)")

@@ -88,7 +88,9 @@ class FxStickerPanelTest {
         assertEquals(listOf("HER 舞台特效", "用户贴纸"), sections.map { it.title })
         assertEquals(
             "HER 节必须列全白名单（含不可播的，置灰带原因）",
-            FxAssets.all.map { it.assetId },
+            // 6a 粒子通道条目在转正取数前不进正式面板（默认 particleEnabled=false）——
+            // 「列全」钉的是 Lottie 通道；门开可见性钉在 StageParticleChannelTest。
+            FxAssets.all.filter { !it.particleChannel }.map { it.assetId },
             sections[0].rows.map { it.assetId },
         )
         // 氛围槽：只有选中那一条 on；事件类永远不 on。

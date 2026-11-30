@@ -111,6 +111,12 @@ object FxAssets {
     const val RED_ENVELOPE = "fx_red_envelope"
     const val MUSIC_NOTES = "fx_music_notes"
 
+    // 2026-11-30 W3（报告 §4 + S5）：锚点管线压测件走 6a CPU 粒子通道——
+    // 「蝴蝶」这种绕身乱飞的一群点，Lottie 要 60+ 图层关键帧才糊得出，通道一个
+    // seeded 模拟器就够。BODY 锚点（报告 S5「HEAD→BODY 之间」v1 拍板 BODY）；
+    // SCREEN 附着不跟随部件，所以文案绝不能写「停在肩上」。
+    const val BUTTERFLY = "fx_butterfly"
+
     data class Spec(
         val assetId: String,
         val category: FxCategory,
@@ -121,6 +127,13 @@ object FxAssets {
          * 诚实说明：词表里现在没有任何一条是 MESH，`fx_pat_head` / `fx_wave` 也不例外。
          */
         val anchorKind: FxAnchorKind = FxAnchorKind.SCREEN,
+        /**
+         * true = 这条由 **6a CPU 粒子通道**出图（[particles.FxParticleSim]），没有 Lottie json；
+         * false（默认）= 走 Lottie 资产通道。词表是唯一分流点：渲染层按这一列决定挂哪层。
+         * 通道条目还额外吃 [FxRenderPolicy] 的粒子降级（particles 关全停、减弱动态不播）——
+         * 「事件响应仍播」对 CPU 通道不成立，通道本身就是粒子。
+         */
+        val particleChannel: Boolean = false,
     )
 
     private val registered = listOf(
@@ -174,14 +187,22 @@ object FxAssets {
         // 音乐音符锚在 HEAD：舞台放大态不播（FxRenderPolicy 的 ZOOMED_ANCHOR，基准点对不上人）。
         Spec(RED_ENVELOPE, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.FULL),
         Spec(MUSIC_NOTES, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.HEAD),
+        // W3：CPU 粒子通道第一条（转正前只在 debug 门内可见，见 particles/StageParticleChannel）。
+        Spec(BUTTERFLY, FxCategory.EVENT_RESPONSE, StageEffect.Anchor.BODY, particleChannel = true),
     )
 
     val all: List<Spec> get() = registered
+
+    /** 走 Lottie 资产通道的条数（词表减通道条目）——面板规模钉子用它对齐「通道不进正式面板」。 */
+    val lottieCount: Int get() = registered.count { !it.particleChannel }
 
     /** 白名单查询；未登记返回 null（fail-silent，调用方丢弃并记日志）。 */
     fun lookup(assetId: String): Spec? = registered.firstOrNull { it.assetId == assetId }
 
     fun assetPath(assetId: String): String = "fx/$assetId.json"
+
+    /** 词表自检：这条是否声明了 Lottie 资产（通道条目必须 false——两份事实源是漂移源头）。 */
+    fun hasLottieAsset(assetId: String): Boolean = lookup(assetId)?.let { !it.particleChannel } ?: false
 }
 
 /**

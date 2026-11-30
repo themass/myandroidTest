@@ -9,7 +9,9 @@ class StageFxOptionsTest {
 
     @Test
     fun `her options list every registered asset with a gesture id`() {
-        val options = StageFxOptions.options(FxTarget.HER)
+        // particleEnabled=true 钉「词表每条都有行、都有直发 gestureId」；
+        // 「通道条目默认不进正式面板」由 StageParticleChannelTest 单独钉。
+        val options = StageFxOptions.options(FxTarget.HER, particleEnabled = true)
         assertEquals(FxAssets.all.map { it.assetId }.toSet(), options.map { it.assetId }.toSet())
         options.forEach { option ->
             assertEquals(FxTarget.HER, option.target)

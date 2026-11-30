@@ -18,7 +18,7 @@ object FxRenderPolicy {
 
     data class Decision(val mode: Mode, val reason: SkipReason? = null)
 
-    enum class SkipReason { REDUCED_MOTION_AMBIENCE, PARTICLES_OFF, ZOOMED_ANCHOR }
+    enum class SkipReason { REDUCED_MOTION_AMBIENCE, PARTICLES_OFF, ZOOMED_ANCHOR, PARTICLE_CHANNEL_DISABLED, PARTICLE_CHANNEL_REDUCED_MOTION }
 
     /**
      * @param reducedMotion 系统「移除动画」（ANIMATOR_DURATION_SCALE=0），与舞台脉冲同源。
@@ -34,6 +34,14 @@ object FxRenderPolicy {
     ): Decision {
         val spec = FxAssets.lookup(effect.assetId) ?: return Decision(Mode.SKIP, null)
         val ambience = spec.category == FxCategory.AMBIENCE
+
+        // 6a CPU 粒子通道：它**本身就是粒子**——降级口径比普通事件类更严：
+        // particles 关一律全停（不论类别），reducedMotion 下不播（点数图没有可退的
+        // 静态帧，糊一张静止点阵比不画更糟）。Lottie 事件类的「仍播/降帧」对通道不成立。
+        if (spec.particleChannel) {
+            if (!particles) return Decision(Mode.SKIP, SkipReason.PARTICLE_CHANNEL_DISABLED)
+            if (reducedMotion) return Decision(Mode.SKIP, SkipReason.PARTICLE_CHANNEL_REDUCED_MOTION)
+        }
 
         // 减弱动态：氛围类不播；事件响应类降静态帧（保留「发生了什么」的反馈）。
         if (reducedMotion && ambience) return Decision(Mode.SKIP, SkipReason.REDUCED_MOTION_AMBIENCE)

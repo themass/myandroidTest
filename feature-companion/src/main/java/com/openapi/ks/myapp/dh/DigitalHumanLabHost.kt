@@ -50,6 +50,8 @@ import androidx.core.content.ContextCompat
 import com.openapi.feature.companion.fx.LottieFxLayer
 import com.openapi.feature.companion.fx.FxTarget
 import com.openapi.feature.companion.fx.StageFxOptions
+import com.openapi.feature.companion.fx.particles.ParticleFxLayer
+import com.openapi.feature.companion.fx.particles.StageParticleChannel
 import com.openapi.ks.myapp.avatar.AvatarSpec
 import com.openapi.ks.myapp.avatar.AvatarTouch
 import com.openapi.ks.myapp.avatar.AvatarTouchKind
@@ -522,6 +524,21 @@ fun DigitalHumanLabHost(
             loopAssetId = fxLoopAssetId,
             modifier = Modifier.fillMaxSize(),
         )
+        // ==== 6a CPU 粒子通道（转正门内）======================================
+        // 触发流与降级闸与 Lottie 层完全同一条（gestureSeq + FxRenderPolicy）；词表按
+        // Spec.particleChannel 分流，两层各画各的。门=p03 真机取数过线前只在 debug 包开
+        // （见 StageParticleChannel 的 KDoc）——release 上这个门恒 false，通道一行代码都不跑。
+        val particleChannelOn = remember(context) { StageParticleChannel.isEnabled(context) }
+        if (particleChannelOn) {
+            ParticleFxLayer(
+                gestureId = gestureId,
+                gestureSeq = gestureSeq,
+                reducedMotion = reducedMotion,
+                particles = particles,
+                stageZoomed = stage.isZoomed,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         // dh-lab 调试：面板列出**白名单内**的舞台特效（[StageFxOptions] 单一事实源），
         // 点一下 = 走同一条 Gesture 词表，验证合成/触摸回归。不可播的置灰并显示原因，
         // 不隐藏也不假装可点（用户 2026-11-27「先展示出来，我来点击测试效果」）。
@@ -559,7 +576,13 @@ fun DigitalHumanLabHost(
                             modifier = Modifier.padding(top = 8.dp),
                         )
                         StageFxOptions
-                            .options(FxTarget.HER, particles = particles, reducedMotion = reducedMotion)
+                            .options(
+                                FxTarget.HER,
+                                particles = particles,
+                                reducedMotion = reducedMotion,
+                                // 6a 通道条目只在通道门开时出现在调试面板（与舞台挂载同一个门）。
+                                particleEnabled = particleChannelOn,
+                            )
                             .forEach { option ->
                                 Text(
                                     text = option.label +

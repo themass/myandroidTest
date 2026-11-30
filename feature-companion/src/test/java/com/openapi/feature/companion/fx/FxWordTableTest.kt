@@ -69,6 +69,10 @@ class FxWordTableTest {
         // 两条都是事件响应——particles 关必须仍播，减弱动态降静态帧。
         FxAssets.RED_ENVELOPE to (StageEffect.Anchor.FULL to FxCategory.EVENT_RESPONSE),
         FxAssets.MUSIC_NOTES to (StageEffect.Anchor.HEAD to FxCategory.EVENT_RESPONSE),
+        // 2026-11-30 W3：fx_butterfly 是 6a CPU 粒子通道第一条（锚点压测件，S5）。
+        // BODY 锚点 + 事件响应，但降级按**通道**口径（particles 关全停、减弱动态不播）——
+        // 由 StageParticleChannelTest 钉，下面两个循环对它按通道分支处理。
+        FxAssets.BUTTERFLY to (StageEffect.Anchor.BODY to FxCategory.EVENT_RESPONSE),
     )
 
     @Test
@@ -116,7 +120,12 @@ class FxWordTableTest {
                 StageEffect.Play(spec.assetId, spec.anchor),
                 reducedMotion = false, particles = false, stageZoomed = false,
             )
-            if (spec.category == FxCategory.AMBIENCE) {
+            if (spec.particleChannel) {
+                // 通道本身就是粒子：particles 关必须全停，类别在此让位（口径见
+                // StageParticleChannelTest——这里显式分支，不静默跳过，否则「仍播」会被默默放过）。
+                assertEquals("${spec.assetId} CPU 通道必须全停", FxRenderPolicy.Mode.SKIP, d.mode)
+                assertEquals(FxRenderPolicy.SkipReason.PARTICLE_CHANNEL_DISABLED, d.reason)
+            } else if (spec.category == FxCategory.AMBIENCE) {
                 assertEquals("${spec.assetId} 氛围类必须关", FxRenderPolicy.Mode.SKIP, d.mode)
                 assertEquals(FxRenderPolicy.SkipReason.PARTICLES_OFF, d.reason)
             } else {
@@ -132,7 +141,11 @@ class FxWordTableTest {
                 StageEffect.Play(spec.assetId, spec.anchor),
                 reducedMotion = true, particles = true, stageZoomed = false,
             )
-            if (spec.category == FxCategory.AMBIENCE) {
+            if (spec.particleChannel) {
+                // 点数图没有可退的静态帧——通道在减弱动态下不播（显式分支见上）。
+                assertEquals("${spec.assetId} CPU 通道减弱动态不播", FxRenderPolicy.Mode.SKIP, d.mode)
+                assertEquals(FxRenderPolicy.SkipReason.PARTICLE_CHANNEL_REDUCED_MOTION, d.reason)
+            } else if (spec.category == FxCategory.AMBIENCE) {
                 assertEquals("${spec.assetId} 氛围类减弱动态下不播", FxRenderPolicy.Mode.SKIP, d.mode)
             } else {
                 assertEquals("${spec.assetId} 减弱动态下降静态帧", FxRenderPolicy.Mode.STATIC_FRAME, d.mode)
@@ -177,7 +190,9 @@ class FxWordTableTest {
 
     @Test
     fun `panel exposes every registered asset with the registry category`() {
-        val options = StageFxOptions.options(FxTarget.HER)
+        // particleEnabled=true：这条钉的是「词表每条都有行、有文案、类别一致」，
+        // 与「通道条目默认不进正式面板」是两件事——后者由 StageParticleChannelTest 钉。
+        val options = StageFxOptions.options(FxTarget.HER, particleEnabled = true)
         assertEquals(FxAssets.all.size, options.size)
         options.forEach { option ->
             assertEquals(FxAssets.lookup(option.assetId)?.category, option.category)
@@ -201,7 +216,8 @@ class FxWordTableTest {
     @Test
     fun `every whitelisted lottie json parses and carries the required keys`() {
         assertTrue("找不到资产目录 $assetsDir", assetsDir.isDirectory)
-        for (spec in FxAssets.all) {
+        // 粒子通道条目没有 json（由 FxParticleSim 出图）——只校验 Lottie 通道的。
+        for (spec in FxAssets.all.filter { !it.particleChannel }) {
             val f = File(assetsDir, "${spec.assetId}.json")
             assertTrue("缺资产：${spec.assetId}", f.isFile)
             assertTrue("${spec.assetId} 超过 100KB", f.length() <= 100_000L)
