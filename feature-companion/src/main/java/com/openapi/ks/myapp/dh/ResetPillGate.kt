@@ -18,8 +18,14 @@ package com.openapi.ks.myapp.dh
 const val LIVE2D_HOME_SCALE = 1.22f
 
 /**
- * 胶囊显示与否：当前 scale 偏离 [homeScale] 超过 [ZOOM_EPS] 才算「用户放大过」。
- * eps 与 [AvatarStageTransformState.isZoomed] 的 1.01 同一档，不新增另一套阈值。
+ * 缩放偏离出厂档或平移超过一像素时提供复位；过滤微小浮点噪声。
  */
-fun resetPillVisible(scale: Float, homeScale: Float = 1f, eps: Float = 1.01f): Boolean =
-    scale / homeScale > eps || homeScale / scale > eps
+fun resetPillVisible(
+    scale: Float,
+    homeScale: Float = 1f,
+    eps: Float = 1.01f,
+    offsetX: Float = 0f,
+    offsetY: Float = 0f,
+    offsetEps: Float = 1f,
+): Boolean = scale / homeScale > eps || homeScale / scale > eps ||
+    kotlin.math.abs(offsetX) > offsetEps || kotlin.math.abs(offsetY) > offsetEps

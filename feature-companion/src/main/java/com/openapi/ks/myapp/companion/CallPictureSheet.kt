@@ -56,7 +56,7 @@ import kotlin.math.sin
  * - `CallThemePickerDialog`（自绘居中 Dialog）——皮本来就是 Chip 族，但遮罩/圆角/按钮排布
  *   与 sheet、tray 各写一份；降级成本 sheet 的「背景」段。
  *
- * 上方浮层保留底部舞台与波形，选择立即生效；返回和完成关闭面板。
+ * 上方浮层保留底部舞台与波形，选择立即生效；取消、返回和外点恢复背景，完成保留背景。
  */
 @Composable
 internal fun CallPictureSheet(
@@ -78,16 +78,21 @@ internal fun CallPictureSheet(
     onFaceCameraChange: ((Boolean) -> Unit)? = null,
 ) {
     val originalTheme = remember { theme }
-    BackHandler(onBack = onDismiss)
-    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+    val cancel = { closePicturePanel(false, originalTheme, onThemeChange, onDismiss) }
+    val finish = { closePicturePanel(true, originalTheme, onThemeChange, onDismiss) }
+    BackHandler(onBack = cancel)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = null, onClick = cancel))
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(CallColors.Chip)
-                .heightIn(max = maxHeight * 0.45f),
+                .clickable(indication = null, interactionSource = null) { }
+                .heightIn(max = maxHeight * if (maxHeight < 400.dp) 0.6f else 0.45f),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
@@ -95,7 +100,8 @@ internal fun CallPictureSheet(
             ) {
                 Text("关于画面", color = CallColors.TextPrimary, fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("完成", color = CallColors.Violet) }
+                TextButton(onClick = cancel) { Text("取消", color = CallColors.TextSecondary) }
+                TextButton(onClick = finish) { Text("完成", color = CallColors.Violet) }
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
 
@@ -162,26 +168,19 @@ internal fun CallPictureSheet(
             }
 
             Spacer(Modifier.size(14.dp))
-            // 完成 / 取消（§3.2 背景段规格，原 Dialog 的两个按钮原样搬过来）。
-            // 取消必须把**打开那一刻**的主题原样还回去：色环是实时预览（每改一档就走
-            // onThemeChange 并存盘），没有这一发回退，随手拖一下就永久改了背景。
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Spacer(Modifier.weight(1f))
-                if (onThemeChange != null) {
-                    TextButton(onClick = {
-                        onThemeChange(originalTheme)
-                        onDismiss()
-                    }) {
-                        Text("取消", color = CallColors.TextSecondary, fontSize = 14.sp)
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("完成", color = CallColors.Violet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
             }
         }
     }
+}
+
+internal fun closePicturePanel(
+    commit: Boolean,
+    originalTheme: CallTheme,
+    onThemeChange: ((CallTheme) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    if (!commit) onThemeChange?.invoke(originalTheme)
+    onDismiss()
 }
 
 /** 分段小标题（`labelMedium` 档，全页 sheet 模板同一语言）。 */

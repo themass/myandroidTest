@@ -828,7 +828,7 @@ fun DigitalHumanLabHost(
         // D10：出现条件按**偏离出厂档**判，不按绝对 scale——Live2D 出厂就是 1.22，
         // 用户一次没捏也会常驻一枚无效控件（真机走查 q1-screen.png）。
         val homeScale = if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f
-        if (resetPillVisible(stage.scale, homeScale)) {
+        if (resetPillVisible(stage.scale, homeScale, offsetX = stage.offsetX, offsetY = stage.offsetY)) {
             Text(
                 text = "复位",
                 color = Color.White,

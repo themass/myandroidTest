@@ -32,6 +32,22 @@ class ResetPillGateTest {
     }
 
     @Test
+    fun `translation at either engine home exposes reset and reset hides it`() {
+        for (home in listOf(1f, LIVE2D_HOME_SCALE)) {
+            val stage = AvatarStageTransformState()
+            stage.reset(home)
+            assertFalse(resetPillVisible(stage.scale, home, offsetX = stage.offsetX, offsetY = stage.offsetY))
+            stage.offsetX = 12f
+            assertTrue(resetPillVisible(stage.scale, home, offsetX = stage.offsetX, offsetY = stage.offsetY))
+            stage.offsetX = 0f
+            stage.offsetY = -12f
+            assertTrue(resetPillVisible(stage.scale, home, offsetX = stage.offsetX, offsetY = stage.offsetY))
+            stage.reset(home)
+            assertFalse(resetPillVisible(stage.scale, home, offsetX = stage.offsetX, offsetY = stage.offsetY))
+        }
+    }
+
+    @Test
     fun `at 1x the pill is hidden - an inactive control must not sit on stage`() {
         assertFalse(resetPillVisible(scale = 1f))
     }
