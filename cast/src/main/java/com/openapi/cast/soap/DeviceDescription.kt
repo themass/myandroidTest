@@ -1,9 +1,7 @@
 package com.openapi.cast.soap
 
 import android.util.Log
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
+import com.openapi.cast.http.LanHttp
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -12,15 +10,13 @@ import javax.xml.parsers.DocumentBuilderFactory
  * SSDP 只告诉我们"设备在这个 URL 有描述"，真正的控制地址藏在描述文档的
  * `<serviceList>` 里：要找 `AVTransport` 服务，取它的 `<controlURL>`。
  * 这一步不能省——不同品牌的 controlURL 路径完全不一样，没有任何规律可循。
+ *
+ * 走 [LanHttp] 而不是 OkHttp：设备描述永远是 `http://局域网IP`，会被全局禁明文的
+ * 网络安全配置直接拒掉（见 [LanHttp] 注释）。
  */
 object DeviceDescription {
 
     private const val TAG = "DeviceDescription"
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
-        .build()
 
     data class Parsed(
         val friendlyName: String,
@@ -34,12 +30,12 @@ object DeviceDescription {
      * @param baseUrl 取 LOCATION 的 scheme+host+port，用于把相对 controlURL 拼成绝对地址
      */
     fun fetch(location: String): Parsed? {
-        val xml = runCatching {
-            client.newCall(Request.Builder().url(location).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string().orEmpty()
-            }
-        }.onFailure { Log.w(TAG, "取描述失败 $location", it) }.getOrNull() ?: return null
+        val resp = LanHttp.get(location)
+        if (resp == null || resp.status !in 200..299) {
+            Log.w(TAG, "取描述失败 $location status=${resp?.status}")
+            return null
+        }
+        val xml = resp.body
 
         return runCatching { parse(xml, location) }
             .onFailure { Log.w(TAG, "解析描述失败 $location", it) }

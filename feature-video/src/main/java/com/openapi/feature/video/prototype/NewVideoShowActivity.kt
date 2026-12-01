@@ -484,7 +484,7 @@ class NewVideoShowActivity : AppCompatActivity(), MyFavoriteViewCallbacks {
     }
 
     private fun showDlnaDevices() {
-        if (dlnaDiscovery == null) dlnaDiscovery = DlnaDiscoveryCallback()
+        if (dlnaDiscovery == null) dlnaDiscovery = DlnaDiscoveryCallback(this)
         Toast.makeText(this, "正在搜索电视…", Toast.LENGTH_SHORT).show()
         dlnaDiscovery?.discover { devices ->
             runOnUiThread {

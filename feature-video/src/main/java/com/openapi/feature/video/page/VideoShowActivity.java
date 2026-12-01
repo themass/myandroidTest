@@ -166,7 +166,7 @@ public class VideoShowActivity extends AppCompatActivity implements MyFavoriteVi
 
     private void showDlnaDevices() {
         if (dlnaDiscovery == null) {
-            dlnaDiscovery = new DlnaDiscoveryCallback();
+            dlnaDiscovery = new DlnaDiscoveryCallback(this);
         }
         Toast.makeText(this, "正在搜索电视…", Toast.LENGTH_SHORT).show();
         dlnaDiscovery.discover(devices -> runOnUiThread(() -> {

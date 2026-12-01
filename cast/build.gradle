@@ -13,8 +13,9 @@ android {
 
 dependencies {
     implementation libs.kotlinx.coroutines.android
-    // SOAP 请求和设备描述下载
-    implementation libs.okhttp
     // LocalMediaServer：把本地视频文件通过 HTTP 提供给电视
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
+    // 设备描述与 SOAP 控制走 LanHttp（局域网明文被 NSC 全局禁，见 LanHttp 注释），不用 OkHttp
+
+    testImplementation 'junit:junit:4.13.2'
 }

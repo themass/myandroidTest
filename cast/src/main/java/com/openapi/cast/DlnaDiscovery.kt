@@ -11,10 +11,10 @@ import kotlinx.coroutines.withContext
  * 两步：SSDP 广播找设备 → 逐个取描述文档解析出 AVTransport 控制地址。
  * 第二步必须串行做（一次性开几十个连接容易触发路由器的连接数限制，反而更慢）。
  */
-class DlnaDiscovery {
+class DlnaDiscovery(private val context: android.content.Context) {
 
     suspend fun discover(timeoutMs: Int = 4000): List<DlnaDevice> = withContext(Dispatchers.IO) {
-        val responses = SsdpClient.search(timeoutMs)
+        val responses = SsdpClient.search(context, timeoutMs)
         responses.keys.mapNotNull { location ->
             runCatching {
                 val parsed = DeviceDescription.fetch(location) ?: return@runCatching null

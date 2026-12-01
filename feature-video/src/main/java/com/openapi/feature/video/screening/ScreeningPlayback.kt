@@ -238,6 +238,10 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     var chrome by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var panel by remember { mutableStateOf<String?>(null) }
+    // 投屏（用户 2026-12-02：在线电影没有投屏入口）。可投地址在 screeningCastUrl 判：
+    // 只有 http/https 能交给电视拉；content://（手机上的文件）投不了，按钮诚实缺席。
+    val castState = rememberScreeningCast(context)
+    val castUrl = remember(source.key) { screeningCastUrl(source.uri?.toString()) }
     var captions by remember { mutableStateOf<ScreeningCaption?>(null) }
     var captionName by remember { mutableStateOf("") }
     var captionSource by remember { mutableIntStateOf(0) }
@@ -763,6 +767,18 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         com.openapi.common.ui.share.ShareKit.shareText(context, screeningShareUrl(source), subject = source.title)
                     })
                 }
+                // 投屏（用户 2026-12-02：在线电影没有投屏入口）。已投在电视上时这一键收回。
+                // lambda 放第三个位置参数：ScreenIcon 尾参是 primary，尾随 lambda 会错绑到它。
+                if (castUrl.isNotEmpty()) {
+                    ScreenIcon(
+                        if (castState.activeDevice == null) Icons.Default.Cast else Icons.Default.CastConnected,
+                        if (castState.activeDevice == null) "投屏到电视" else "收回投屏",
+                        {
+                            if (castState.activeDevice == null) screeningCastSearch(context, castState)
+                            else screeningCastStop(castState)
+                        },
+                    )
+                }
                 ScreenIcon(Icons.Default.Fullscreen, "全屏", { setFull(true) })
             }
         }
@@ -890,6 +906,17 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                             com.openapi.common.ui.share.ShareKit.shareText(context, screeningShareUrl(source), subject = source.title)
                         })
                     }
+                    // 投屏：影院态同样给入口（同竖屏那条；已投时这一键收回）。
+                    if (castUrl.isNotEmpty()) {
+                        ScreenIcon(
+                            if (castState.activeDevice == null) Icons.Default.Cast else Icons.Default.CastConnected,
+                            if (castState.activeDevice == null) "投屏到电视" else "收回投屏",
+                            {
+                                if (castState.activeDevice == null) screeningCastSearch(context, castState)
+                                else screeningCastStop(castState)
+                            },
+                        )
+                    }
                     if (full) ScreenIcon(Icons.Default.Lock, "锁定控件", { locked = true })
                 }
                 Row(
@@ -993,6 +1020,18 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
             ) { panelBody(current) }
         }
+    }
+    // 投屏设备清单（搜索结果到齐才画）。选定后本机暂停，免得电视和手机同时出声。
+    if (castState.devices != null) {
+        ScreeningCastDialog(
+            state = castState,
+            onDismiss = { castState.devices = null },
+            onPick = { device ->
+                screeningCastPick(context, castState, device, castUrl, source.title) {
+                    if (host.playing) host.pause()
+                }
+            },
+        )
     }
 }
 

@@ -2,11 +2,7 @@ package com.openapi.cast.soap
 
 import android.util.Log
 import com.openapi.cast.DlnaDevice
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
+import com.openapi.cast.http.LanHttp
 
 /**
  * AVTransport 控制（UPnP 的播放控制动作）。
@@ -14,6 +10,9 @@ import java.util.concurrent.TimeUnit
  * 只实现投屏真正需要的几个：设源、播放、暂停、停止、定位、查进度。
  * 每个动作就是一条 SOAP POST，body 结构固定，没有需要抽象的地方——
  * 因此这里直接拼 XML，而不是引 SOAP 库。
+ *
+ * HTTP 走 [LanHttp]（裸 Socket）：控制地址是 `http://局域网IP`，OkHttp 会被
+ * 全局禁明文的网络安全配置拒掉（见 [LanHttp] 注释）。
  */
 class AvTransport(private val device: DlnaDevice) {
 
@@ -22,13 +21,6 @@ class AvTransport(private val device: DlnaDevice) {
         const val SERVICE_TYPE = "urn:schemas-upnp-org:service:AVTransport:1"
         const val MAX_RETRIES = 2
     }
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-
-    private val xmlType = "text/xml; charset=\"utf-8\"".toMediaType()
 
     /** 让电视去拉 [url]（本地文件时是手机上的 HTTP 服务地址）。 */
     fun setUri(url: String, title: String? = null): Result<Unit> = call(
@@ -68,19 +60,13 @@ class AvTransport(private val device: DlnaDevice) {
         val body = soapEnvelope(action, argsXml)
         var lastError: Exception? = null
         repeat(MAX_RETRIES + 1) { attempt ->
-            runCatching {
-                val request = Request.Builder()
-                    .url(device.controlUrl)
-                    .header("SOAPACTION", "\"$SERVICE_TYPE#$action\"")
-                    .header("Content-Type", "text/xml; charset=\"utf-8\"")
-                    .post(body.toRequestBody(xmlType))
-                    .build()
-                client.newCall(request).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful) return text
-                    lastError = IllegalStateException("HTTP ${resp.code}")
-                }
-            }.onFailure { lastError = it as? Exception }
+            try {
+                val resp = LanHttp.postXml(device.controlUrl, body, "$SERVICE_TYPE#$action")
+                if (resp != null && resp.status in 200..299) return resp.body
+                lastError = IllegalStateException("HTTP ${resp?.status ?: "无响应"}")
+            } catch (e: Exception) {
+                lastError = e
+            }
             if (attempt < MAX_RETRIES) Thread.sleep(200L * (attempt + 1))
         }
         Log.w(TAG, "$action 重试后仍失败", lastError)
