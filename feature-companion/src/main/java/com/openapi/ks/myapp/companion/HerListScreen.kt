@@ -492,6 +492,7 @@ private fun HerListHeader(roleName: String, onBack: () -> Unit) {
 }
 
 // 点卡语义变了（开抽屉）：预览里抽屉没开，行为与之前一致（不选、不写偏好）。
+// roleId 是配对判据（绑定字段，非 id 反推——旧桥已删）：预览卡要绑到 linche 才列得出来。
 private val previewHers = listOf(
     HerSummary(
         id = "simple-linche-v1",
@@ -502,6 +503,7 @@ private val previewHers = listOf(
         packVersion = 3,
         effectCount = 4,
         stickerCount = 2,
+        roleId = "linche",
     ),
     HerSummary(
         id = "live2d-linche-v2",
@@ -512,6 +514,7 @@ private val previewHers = listOf(
         packVersion = 2,
         effectCount = 5,
         stickerCount = 8,
+        roleId = "linche",
     ),
     HerSummary(
         id = "live2d-linche-v3",
@@ -520,6 +523,7 @@ private val previewHers = listOf(
         renderer = "live2d",
         status = "draft",
         packVersion = 1,
+        roleId = "linche",
     ),
 )
 

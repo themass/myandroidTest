@@ -54,6 +54,7 @@ class HerDetailTest {
           ],
           "voice_ref": {"provider": "volcengine", "voice_id": "zh_female"},
           "persona": {"role_id": "linche", "name": "林澈", "description": "冷静务实", "personality": "外冷内热"},
+          "role": "linche",
           "touch_zones": [
             {
               "id": "head", "label": "头", "priority": 0,
@@ -70,7 +71,7 @@ class HerDetailTest {
     private val topLevelKeys = setOf(
         "id", "name", "tagline", "renderer", "status", "pack_version", "source",
         "thumbnail_url", "portrait_url", "url_expires_in",
-        "model_ref", "effects", "stickers", "voice_ref", "persona", "touch_zones",
+        "model_ref", "effects", "stickers", "voice_ref", "persona", "role", "touch_zones",
     )
     private val modelRefKeys = setOf("asset", "version", "hash", "download_url", "url_expires_in", "size_bytes")
     private val assetItemKeys = setOf("id", "name", "anchor", "hash", "size", "url", "url_expires_in")
@@ -125,6 +126,7 @@ class HerDetailTest {
         assertEquals("linche", d.persona?.roleId)
         assertEquals("冷静务实", d.persona?.description)
         assertEquals("外冷内热", d.persona?.personality)
+        assertEquals("linche", d.roleId)
     }
 
     // ---- 2. 缺键退化 ----

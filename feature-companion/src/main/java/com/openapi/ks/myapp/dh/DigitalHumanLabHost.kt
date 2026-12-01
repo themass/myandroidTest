@@ -110,8 +110,10 @@ fun DigitalHumanLabHost(
     theme: com.openapi.ks.myapp.companion.CallTheme? = null,
     /**
      * Live2D 多形象（用户 2026-11-23「demo里有好几个形象，是否可以都集成建立可切换」）：
-     * cacheRoot(LIVE2D) 下的模型目录名（白名单见 [Live2dModels]）。变化时 Live2D 引擎
-     * 原地重建（release 旧的再 create，禁两个 native 叠加）。非 Live2D 引擎忽略。
+     * cacheRoot(LIVE2D) 下的模型目录名（白名单见 [Live2dModels]）。变化时**重建** Live2D
+     * 引擎实例（release 旧的再 create，并由 `key(e)` 重建 AndroidView/GLSurfaceView 表面；
+     * 禁两个 native 叠加，也禁同 View 热切换——真机 2026-12-01 黑屏，见 [Live2dModelSwitchPolicy]）。
+     * 非 Live2D 引擎忽略。
      */
     live2dModel: String = "ATRI",
     /**
@@ -163,28 +165,6 @@ fun DigitalHumanLabHost(
     selectedUserSticker: String? = null,
     /** 通话页右下角小窗：前置相机 + 头顶 Lottie（debug 面板的「我」区据此置灰）。 */
     labFaceCameraPip: Boolean = false,
-    /**
-     * 人脸贴纸小窗的**生产**渲染开关（FX 面板一键「开启人脸相机」，2026-11-29）。
-     * true = 用户已开相机且内容已注入 → 渲染小窗。与 [labFaceCameraPip] 分开：后者只喂
-     * debug 面板的置灰判断，这条决定正式包里的像素。两个 P0（小窗黑屏 / 关窗 SIGSEGV）已在
-     * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
-     */
-    faceCameraPipActive: Boolean = false,
-    /**
-     * 小窗自带「×」的关闭回调（用户 2026-11-30 真机报障：菜单钮被 Lab 浮层压住，
-     * 小窗开着没有任何关闸，相机常开关不掉）。null = 不显示 ×（保持现行为）。
-     * Route 接到与菜单同一份偏好的关闭链（faceCameraOn=false + faceCamPrefs.enabled=false）。
-     */
-    onFaceCameraClose: (() -> Unit)? = null,
-    /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
-    onCameraStageGesture: ((String) -> Unit)? = null,
-    /**
-     * 小窗内容本体由**组合根注入**：feature 互不依赖（ModuleGraphTest 分层规则，
-     * 2026-11-23 正解），:feature-companion 不 import :feature-camera-fx——
-     * HomeScreen（:app）传 `CameraFxStickerPip`。null = 不渲染小窗。
-     * [stickerAssetId] 透传给相机侧选贴纸（须 ∈ 其 StickerAssetIds 白名单）。
-     */
-    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit, stickerAssetId: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     DhLabBootstrap.ensureDefaults()
@@ -333,39 +313,43 @@ fun DigitalHumanLabHost(
         spec?.let { bridge.current().bind(it) }
     }
 
-    // 换形象（托盘「换形象」行 → 偏好 → 参数）：Live2D 引擎实例里烧着模型目录名，
-    // 换模型 = 换实例。先 release 旧的再 create（禁两个 native 叠加，与切引擎同一条铁律）。
+    // 换形象（工具盒「关于她」/ 通话内形象列表 → 偏好 → 参数）：
+    // 2026-12-01 真机黑屏（V2279A）——native 原地热切换（同一 View 上 changeModel）拆旧
+    // 模型时断开已挂接的 EGL window 却不重连，ATRI→Amadeus→ATRI 后舞台永久黑屏；
+    // logcat：`hotswap model->Amadeus` 后紧跟 SurfaceView `disconnect` /
+    // `EGLNativeWindowType disconnect failed`。预编译 .so 不修，所以换形象**一律重建
+    // 引擎实例**：先验目标包 availability（不可用就保留旧形象，不黑屏），再
+    // bridge.replaceWith（旧实例 release：onPause → nativeOnStop/OnDestroy），
+    // engine 引用一变，下面 `key(e)` + `remember(e)` 会重造 AndroidView /
+    // GLSurfaceView 新表面并 nativeOnStart 上装目标模型——与下拉切引擎同一条已验证路径。
     // 首跳也要跑：注册表造的实例永远是默认 ATRI，持久偏好存别的形象时要换过去。
     // 拿本 effect 捕获的那个引擎实例去比（切引擎后引擎 effect 与这个 effect 同帧重启、
-    // 引擎 effect 先跑——此时 last 已同步为新实例的模型；stale 校验兜并发切换）。
-    // 候选先验 availability：模型目录没推上设备就不换，画面保持旧形象而不是黑屏。
+    // 引擎 effect 先跑；stale 校验兜并发切换）。
     LaunchedEffect(live2dModel, engine) {
         val current = bridge.current()
-        if (current.id != DhEngineId.LIVE2D) return@LaunchedEffect
-        val live2d = current as? Live2dDigitalHumanEngine ?: return@LaunchedEffect
-        val currentModel = live2d.modelLabel()
-        if (live2dModel == currentModel) return@LaunchedEffect
+        val target = Live2dModels.sanitize(live2dModel)
+        val currentModel = (current as? Live2dDigitalHumanEngine)?.modelLabel().orEmpty()
+        // 只在「确实是 Live2D 且目标不同」时探测；探测本身会临时建实例，必须很克制。
+        val needsProbe = current.id == DhEngineId.LIVE2D &&
+            target.isNotBlank() &&
+            target != currentModel
+        val action = Live2dModelSwitchPolicy.decide(
+            engineId = current.id,
+            currentModel = currentModel,
+            targetModel = target,
+            targetAvailable = needsProbe && labEngineAvailable(context, DhEngineId.LIVE2D, target),
+        )
+        if (action != Live2dModelSwitchAction.REBUILD_ENGINE) return@LaunchedEffect
+        // stale 校验兜并发切换：effect 重启或下拉切引擎可能已经把 current 换掉。
+        if (bridge.current() !== current) return@LaunchedEffect
         swapping = true
-        if (live2d.switchToModel(context, live2dModel)) {
+        try {
+            val next = bridge.replaceWith { createLabEngine(context, DhEngineId.LIVE2D, target) }
+            spec?.let { next.bind(it) }
+            engine = next
+        } finally {
             swapping = false
-            onEngineChanged?.invoke(bridge.current())
-            return@LaunchedEffect
         }
-        swapping = false
-        val candidate = Live2dDigitalHumanEngine(initialModelDirName = live2dModel)
-        if (!candidate.availability(context).available) {
-            candidate.release()
-            return@LaunchedEffect
-        }
-        if (bridge.current() !== current) {
-            candidate.release()
-            return@LaunchedEffect
-        }
-        swapping = true
-        val next = bridge.replaceWith { candidate }
-        spec?.let { next.bind(it) }
-        engine = next
-        swapping = false
     }
 
     // 服务端触摸声明进引擎（§3.5 touch_zones 的最后一公里）。
@@ -807,22 +791,6 @@ fun DigitalHumanLabHost(
                 }
             }
         }
-        // 集成竖切二：小窗人脸贴纸（本机处理，不上传）；不抢舞台 pointerInput。
-        // 生产口径 2026-11-29（FX 面板一键「开启人脸相机」）：不再挂 DhLabGate——
-        // 小窗黑屏与关窗 SIGSEGV 两个 P0 已在主线修掉（8a87ef2c / 2c2f415d），
-        // 用户能在正式包里开它。权限仍在这道闸里查（没给权限不渲染）。
-        if (faceCameraPipActive) {
-            val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-            if (camOk) {
-                if (faceCameraPipContent != null) {
-                    DraggableCameraPreview(onClose = onFaceCameraClose) { previewModifier ->
-                        faceCameraPipContent(previewModifier, onCameraStageGesture ?: {}, selectedUserSticker)
-                    }
-                }
-            }
-        }
-        // ======================================================================
 
         // 放大后的「复位」小胶囊：捏合跑偏或想看全貌时一键回 1x 居中。
         // D10：出现条件按**偏离出厂档**判，不按绝对 scale——Live2D 出厂就是 1.22，

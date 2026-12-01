@@ -219,10 +219,16 @@ class Live2dRuntime internal constructor(
     }
 
     /**
-     * 同一块 GLSurfaceView 上换模型目录（不换 View、不拆 Cubism 全流程）。
-     * 通话页切 ATRI/Amadeus/Yuuka 走这条路，避免 replaceWith 整引擎时的黑屏闪一下。
+     * 同一块 GLSurfaceView 上换模型目录（**真机已证实不安全，通话页不得调用**）。
+     *
+     * 2026-12-01 V2279A 黑屏：热切换拆旧模型时断开了已挂接的 EGL window，却没把新
+     * window 接回去——logcat 里 `hotswap model->Amadeus` 后紧跟 SurfaceView
+     * `disconnect` / `EGLNativeWindowType disconnect failed`，之后每帧画到失效窗口，
+     * 切回原形象也不恢复（只有新 Activity/新 GLSurfaceView 才救得回）。预编译 .so
+     * 不改，所以通话页换形象走**引擎实例重建**（feature-companion 的
+     * Live2dModelSwitchPolicy.REBUILD_ENGINE）。本方法保留为模块内部 API/线程纪律测试用。
      */
-    fun changeModel(modelDirName: String, modelJsonName: String = "$modelDirName.model3.json") {
+    internal fun changeModel(modelDirName: String, modelJsonName: String = "$modelDirName.model3.json") {
         if (!started || released || modelDirName.isEmpty()) return
         val root = env.cacheRoot() ?: return
         // 热切换同样过版本闸：native 换模型失败后旧场景已被拆，逐帧渲染空指针 SIGSEGV。

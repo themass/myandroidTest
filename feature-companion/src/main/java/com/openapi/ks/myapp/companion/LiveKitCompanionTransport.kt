@@ -34,6 +34,7 @@ import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -78,7 +79,23 @@ class LiveKitCompanionTransport(
     private val appContext: Context,
 ) : CompanionTransport {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * 连接级协程域（事件收集、hello 重试、健康检查、语音调度都挂在它上面）。
+     *
+     * **必须每次 connect 重建**：disconnect() 会 cancel 它，而传输层实例在 ViewModel
+     * 生命周期内复用——「重试 / 离开再进通话」都走同一个实例。以前它是 `val`，
+     * 取消后永久失效：之后再 connect，事件收集协程根本不会启动，
+     * RoomEvent.Connected 永远收不到，界面只能等到 20s「连接超时，请重试」。
+     * 真机 2026-12-01 12:26–13:00：首连正常、点一次「重新连接」之后每次必超时，
+     * 而服务端日志显示手机 participant active（ICE 已通）——就是这条。
+     */
+    private var scope = newConnectionScope()
+
+    private fun newConnectionScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private fun ensureScopeAlive() {
+        if (scope.coroutineContext[Job]?.isActive != true) scope = newConnectionScope()
+    }
     private val bus = MutableSharedFlow<CompanionEvent>(extraBufferCapacity = EVENT_BUFFER)
     private val _connection = MutableStateFlow(TransportConnection.DISCONNECTED)
     private val _lastConnectionError = MutableStateFlow<String?>(null)
@@ -270,6 +287,8 @@ class LiveKitCompanionTransport(
         remotePcmRawSum = 0.0
         remotePcmLevelMax = 0f
         logInfo("attempt=$activeAttemptId event=connect_start")
+        // 上一次 disconnect() 取消过连接级协程域：重建，否则这次事件收集根本不跑。
+        ensureScopeAlive()
         _connection.value = TransportConnection.CONNECTING
         _lastConnectionError.value = null
         val newRoom = LiveKit.create(appContext)

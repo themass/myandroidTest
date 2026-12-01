@@ -40,8 +40,8 @@ class Live2dDigitalHumanEngine(
 
     override val id: DhEngineId = DhEngineId.LIVE2D
 
-    /** 热换形象后更新；构造时的 [initialModelDirName] 只是首帧默认。 */
-    private var activeModelDir: String = initialModelDirName
+    /** 本实例创建时烧入的模型目录；换形象 = 重建实例，不再原地改写。 */
+    private val activeModelDir: String = initialModelDirName
 
     private val modelJsonName get() = "$activeModelDir.model3.json"
 
@@ -78,7 +78,7 @@ class Live2dDigitalHumanEngine(
     /** createView / availability 拿到的 host Context（读包事实用；JVM 单测里为 null）。 */
     private var hostContext: Context? = null
 
-    /** 按模型目录缓存的包事实；换形象（[switchToModel]）自动失效。 */
+    /** 按模型目录缓存的包事实；引擎实例重建后自然重读（同实例内模型不会变）。 */
     private var factsCache: Pair<String, Live2dPackFacts.Facts>? = null
 
     /**
@@ -210,23 +210,6 @@ class Live2dDigitalHumanEngine(
 
     override fun modelLabel(): String = activeModelDir
 
-    /** 同一块 GL View 热换形象目录；素材未就绪时 false。 */
-    fun switchToModel(context: Context, targetDirName: String): Boolean {
-        if (released || !viewCreated) return false
-        if (targetDirName == activeModelDir) return true
-        val probe = Live2dRuntime(context, DhLabBootstrap.assetStore(context), targetDirName)
-        val ok = probe.availability().available
-        probe.release()
-        if (!ok) return false
-        runtime(context).changeModel(targetDirName, "$targetDirName.model3.json")
-        activeModelDir = targetDirName
-        reaction = live2dReactionAfterModelSwitch(targetDirName)
-        lastCueKey = null
-        factsCache = null // 换形象 = 换包：声明与表情注册表都要重读
-        Log.i(TAG, "hotswap model->$targetDirName")
-        return true
-    }
-
     override fun release() {
         if (released) return
         released = true
@@ -271,9 +254,9 @@ class Live2dDigitalHumanEngine(
      * 只存原文：槽位词表与 `HitAreas[].Id` 都在模型包里，声明要贴着包事实才能校验完
      * （[HerTouchPayload.parse]）。设进来即让包事实缓存失效——生效声明可能换源。
      *
-     * **调用侧的「选哪个 her」这一步还没有**：her→角色的绑定字段在服务端 `ca_character_her`，
-     * 而 §3.1a 钉死 `roleKeyFromHerId()` 不得再扩展去推别的。所以这条入口先接好，
-     * 绑定 API 出到客户端后再由组合根喂进来。
+     * **选哪个 her 由调用侧定**：her→角色的绑定字段 `role` 已在服务端 `ca_character_her`
+     * 出到客户端（list+detail 都带），组合根用 `herTouchPayloadForRole` 按它取（§3.1a：
+     * her_id 是不透明串，端上绝不从 id 反推——旧的 id 桥已删）。
      */
     fun setTouchPayload(touchZonesJson: String?) {
         val next = touchZonesJson?.trim()?.takeIf { it.isNotEmpty() }

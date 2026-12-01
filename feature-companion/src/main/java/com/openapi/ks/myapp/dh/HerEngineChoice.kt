@@ -21,20 +21,12 @@ fun engineIdForRenderer(renderer: String?): DhEngineId? = when (renderer?.trim()
     else -> null
 }
 
-/**
- * her_id → 它绑定的角色（role_id）。播种规则（服务端第一刀）：`<renderer>-<role>-v<N>`。
- * 不合约定回 null：端上**不维护**角色↔her 对照表，绑定真源在服务端 `ca_character_her`，
- * 等它出 API 之前只按命名约定做可证的解析。
- */
-fun roleKeyFromHerId(herId: String, renderer: String): String? {
-    val prefix = renderer.trim().lowercase() + "-"
-    if (!herId.startsWith(prefix)) return null
-    val rest = herId.removePrefix(prefix)
-    val match = VERSIONED_ROLE.matchEntire(rest) ?: return null
-    return match.groupValues[1].takeIf { it.isNotBlank() }
-}
-
-private val VERSIONED_ROLE = Regex("""(.+)-v\d+""")
+// 配对判据 = [HerSummary.roleId]（服务端 `ca_character_her` 绑定字段，list+detail 都带，
+// agent-docs `14342912`）。id 桥 `roleKeyFromHerId` 已于 2026-12-01 删除：104 部署
+// （`0fa20e6c`，生产 list 8 条 published 全带非空 `role`）让 §3.1a 的删除触发器成立。
+// 从此端上没有任何从 her_id 反推的路径——id 是不透明串（§3.1a），null 就是权威「没绑」，
+// 不列、不驱动舞台、不改写触摸声明。「id 长得像旧约定但不匹配 → 按 role 走」由
+// HerRoleBindingTest 钉（服务端 test_her_id_contract 的端侧镜像）。
 
 /** 只有发布态的包能驱动舞台；draft/retired 视同无 her。 */
 private const val STATUS_PUBLISHED = "published"
@@ -62,14 +54,15 @@ fun resolveCallStage(
  * 只是收成一份，让「用哪个引擎」与「用谁的触摸声明」指向同一个 her（两处各写一遍就是
  * 「两个来源同字段不同值」的温床）。
  *
- * 过渡实现（§3.1a）：仍只按 `roleKeyFromHerId` 的命名约定配对。**没有扩展**它：不从 id
- * 推 renderer / version / asset，也不推触摸之外的任何东西。`ca_character_her` 绑定 API
- * 落地时，这条与 `roleKeyFromHerId` 一起删，改读显式绑定字段。
+ * 配对判据是 [HerSummary.roleId]（服务端 `ca_character_her` 绑定字段）——三处消费点
+ * （这里、`HerListChoice.hersForRole`、`HerListChoice.herListSelection`）必须用同一条，
+ * 否则列表页高亮的那张和通话页生效的那张会分裂。`roleId == null`（权威未绑定）在这里
+ * 天然配不上任何角色，因为调用侧先挡了空 roleId。
  */
 internal fun publishedHerForRole(roleId: String?, hers: List<HerSummary>): HerSummary? {
     if (roleId.isNullOrBlank()) return null
     return hers.firstOrNull {
-        it.status == STATUS_PUBLISHED && roleKeyFromHerId(it.id, it.renderer) == roleId
+        it.status == STATUS_PUBLISHED && it.roleId == roleId
     }
 }
 

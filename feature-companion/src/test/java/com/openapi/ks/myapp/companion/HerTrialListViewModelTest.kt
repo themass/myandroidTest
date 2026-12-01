@@ -82,8 +82,8 @@ class HerTrialListViewModelTest {
         override suspend fun inbox() = error("unused")
     }
 
-    private fun her(id: String, renderer: String, status: String = "published") =
-        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status)
+    private fun her(id: String, renderer: String, status: String = "published", roleId: String? = "linche") =
+        HerSummary(id = id, name = "", tagline = "", renderer = renderer, status = status, roleId = roleId)
 
     private fun TestScope.loaded(
         hers: List<HerSummary>,

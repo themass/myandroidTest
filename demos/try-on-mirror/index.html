@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>试衣镜 Demo · 实时摄像头 + 商品图上身</title>
+<style>
+  :root{
+    --bg:#0d1210; --panel:#161d19; --line:#2a3730; --ink:#f2f4ef; --dim:#a3b0a6;
+    --gold:#d8c49c; --ok:#79c98b; --warn:#e2c08a; --bad:#e08b7d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,"PingFang SC",sans-serif}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+  .brand{font-weight:700;letter-spacing:.14em;font-size:12px;color:var(--gold)}
+  .brand span{color:var(--ink);letter-spacing:0;font-weight:500}
+  .privacy{font-size:11px;color:var(--dim);text-align:right}
+  main{display:grid;grid-template-columns:1fr 320px;gap:14px;padding:14px}
+  .stage{position:relative;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#0b100e;aspect-ratio:3/4;max-height:78vh}
+  canvas{display:block;width:100%;height:100%}
+  .hud{position:absolute;left:10px;top:10px;right:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+  .chip{background:#0c1110cc;border:1px solid #ffffff1f;border-radius:999px;padding:6px 10px;font-size:11px;color:#e6ece6;backdrop-filter:blur(4px)}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--warn);margin-right:6px;vertical-align:middle}
+  .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)}
+  .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 35%,#2b3830,#161d19 70%,#0d1210)}
+  .empty div{max-width:340px}
+  .empty h2{font-size:18px;margin:12px 0 6px}
+  .empty p{color:var(--dim);font-size:12px}
+  .side{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px}
+  .kicker{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  .row{display:flex;gap:8px}
+  input[type=text]{flex:1;min-width:0;background:#0e1412;border:1px solid #3b4a41;border-radius:9px;padding:10px;color:var(--ink);font-size:12px}
+  button{border:0;border-radius:9px;padding:10px 12px;background:var(--gold);color:#1e231d;font-weight:700;cursor:pointer;font-size:12px}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:500}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .note{font-size:11px;color:var(--dim);line-height:1.5;margin:6px 0 0}
+  .note.warn{color:var(--warn)}
+  .files{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .sw{border:1px solid var(--line);border-radius:10px;background:#1b241f;padding:6px;cursor:pointer;text-align:center;font-size:10px;color:#dfe6df}
+  .sw.sel{border-color:var(--gold);box-shadow:0 0 0 1px #d8c49c55}
+  .sw i{display:block;height:44px;border-radius:6px;margin-bottom:5px;background-size:contain;background-repeat:no-repeat;background-position:center}
+  .ctl{display:flex;flex-direction:column;gap:5px}
+  .ctl label{font-size:11px;color:var(--dim);display:flex;justify-content:space-between}
+  .ctl input[type=range]{width:100%;accent-color:var(--gold)}
+  .meter{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);border-top:1px solid var(--line);padding-top:8px}
+  .meter b{color:var(--ink);font-variant-numeric:tabular-nums}
+  footer{padding:0 16px 18px;font-size:11px;color:#7e8b81;line-height:1.6}
+  footer code{background:#1b241f;padding:1px 5px;border-radius:5px;color:#cfd8cf}
+  @media(max-width:820px){main{grid-template-columns:1fr}.stage{grid-row:1;max-height:66vh}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">MIRROR TRY-ON <span>实时试衣镜 Demo</span></div>
+  <div class="privacy">摄像头画面只在本机渲染<br>不上传、不保存任何帧</div>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <canvas id="out"></canvas>
+    <div class="hud">
+      <div class="chip"><i id="dot" class="dot"></i><span id="statusLine">就绪</span></div>
+      <div class="chip"><b id="fps">–</b> fps</div>
+    </div>
+    <div class="empty" id="empty">
+      <div>
+        <div style="font-size:38px;color:#c9cdb5">◉</div>
+        <h2>打开摄像头，对着镜子试</h2>
+        <p>衣服会跟着你的肩、胯实时移动、转身、缩放。<br>右侧上传商品图，或先选一件示例衣服。</p>
+        <button id="startBtn">打开摄像头</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div>
+      <div class="kicker">衣服来源 · 1</div>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="link" placeholder="粘贴淘宝商品链接">
+        <button id="linkBtn">读取</button>
+      </div>
+      <p class="note" id="linkNote">链接自动读取需要服务端抓页面（平台登录/防盗链），本 Demo 未接。</p>
+    </div>
+
+    <div>
+      <div class="kicker">衣服来源 · 2</div>
+      <div class="row" style="margin-top:8px">
+        <button class="ghost" id="pickBtn" style="width:100%">上传商品图 / 截图</button>
+        <input type="file" id="pick" accept="image/*" hidden>
+      </div>
+      <p class="note" id="matteNote">上传后自动抠掉商品图背景（纯色底效果最好），只在本地处理。</p>
+    </div>
+
+    <div>
+      <div class="kicker">衣服来源 · 3（自绘示例，不含第三方素材）</div>
+      <div class="files" id="presets" style="margin-top:8px"></div>
+    </div>
+
+    <div class="ctl">
+      <label>衣长 <span id="lenVal">1.00</span></label>
+      <input type="range" id="len" min="0.75" max="1.45" step="0.01" value="1.00">
+    </div>
+    <div class="ctl">
+      <label>衣宽 <span id="widVal">1.00</span></label>
+      <input type="range" id="wid" min="0.75" max="1.40" step="0.01" value="1.00">
+    </div>
+    <div class="ctl">
+      <label>跟随平滑 <span id="smoothVal">0.35</span></label>
+      <input type="range" id="smooth" min="0.05" max="0.90" step="0.01" value="0.35">
+    </div>
+    <div class="row">
+      <button class="ghost" id="occlBtn" style="flex:1">轮廓遮挡：开</button>
+      <button class="ghost" id="resetBtn">重置跟随</button>
+    </div>
+
+    <div class="meter">
+      <span>躯干可信度 <b id="vis">–</b></span>
+      <span>模式 <b id="mode">affine</b></span>
+    </div>
+    <p class="note warn" id="caveat">当前实现：躯干仿射跟随（移动 / 转身 / 随距离缩放）+ 人像轮廓遮挡。布料褶皱、垂坠、贴身形变不在这一版。</p>
+  </aside>
+</main>
+
+<footer>
+  验证目标：<code>商品图</code> → <code>实时镜像里的你自己</code>。栈：MediaPipe <code>PoseLandmarker</code> + <code>ImageSegmenter(selfie_multiclass)</code>，浏览器 WASM，全部本机推理。
+  这一版只证明「衣服跟着身体走、手臂能挡在衣服前面」，不证明「和真实穿着一样」——那需要生成式/布料方案，见 <code>README.md</code>。
+</footer>
+
+<script type="module">
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3";
+const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+
+const el = id => document.getElementById(id);
+const stage = el("stage"), canvas = el("out"), ctx = canvas.getContext("2d");
+const empty = el("empty"), dot = el("dot"), statusLine = el("statusLine");
+
+let video = null, stream = null, pose = null, seg = null;
+let garment = null;                 // {canvas, naturalW, naturalH}
+let running = false, frames = 0, lastFpsAt = 0, tick = 0;
+let sm = { x:0, y:0, a:0, w:1, h:1, init:false };
+let occlusion = true;
+
+/* ---------------- 自绘示例衣服 ---------------- */
+function svgGarment(fill, stroke, kind){
+  const body = kind === "coat"
+    ? "M92 26 40 56 6 140l50 20 26-48-10 208h168l-10-208 26 48 50-20-34-84-52-30-30 24h-46z"
+    : kind === "tee"
+    ? "M100 30 46 60 14 128l54 24 22-40-6 170h132l-6-170 22 40 54-24-32-68-54-30-26 22h-40z"
+    : "M96 32 52 58 20 122l52 22 22-36-4 186h140l-4-186 22 36 52-22-32-64-44-26-24 20h-36z";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 380"><path d="${body}" fill="${fill}" stroke="${stroke}" stroke-width="3"/><path d="M108 34q42 74 84 0" fill="none" stroke="${stroke}" stroke-width="3" opacity=".8"/></svg>`;
+}
+const PRESETS = [
+  { name:"卫衣", svg:svgGarment("#7d8c72","#e3ddc9","hoodie") },
+  { name:"外套", svg:svgGarment("#3f4c58","#cfd7d2","coat") },
+  { name:"T恤",  svg:svgGarment("#b5765f","#e9dfcd","tee") },
+];
+function svgToGarment(svg, w=300, h=380){
+  return new Promise((res,rej)=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const c = document.createElement("canvas"); c.width=w; c.height=h;
+      c.getContext("2d").drawImage(img,0,0,w,h);
+      const bb = alphaBbox(c);
+      res({ canvas:c, naturalW:w, naturalH:h, bbox: bb || {x0:0,y0:0,x1:w-1,y1:h-1,w,h} });
+    };
+    img.onerror = ()=>rej(new Error("示例衣服渲染失败"));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+/* 不透明像素的包围盒：肩线≈bbox 顶边、下摆≈底边。SVG 有留白、抠图图已紧裁，
+   两种来源的 bbox 不同 —— 用实测值而不是写死参考比，衣服才不会画得过长。 */
+function alphaBbox(c){
+  const d = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+  let x0=c.width, y0=c.height, x1=-1, y1=-1;
+  for (let y=0;y<c.height;y++){
+    const row = y*c.width;
+    for (let x=0;x<c.width;x++){
+      if (d[(row+x)*4+3] > 16){
+        if (x<x0)x0=x; if (x>x1)x1=x; if (y<y0)y0=y; if (y>y1)y1=y;
+      }
+    }
+  }
+  return x1<0 ? null : { x0, y0, x1, y1, w:x1-x0+1, h:y1-y0+1 };
+}
+const presetBox = el("presets");
+PRESETS.forEach(p=>{
+  const b = document.createElement("div"); b.className = "sw";
+  b.innerHTML = `<i style="background-image:url('data:image/svg+xml;charset=utf-8,${encodeURIComponent(p.svg)}')"></i>${p.name}`;
+  b.onclick = async ()=>{
+    try {
+      garment = await svgToGarment(p.svg);
+      document.querySelectorAll(".sw").forEach(x=>x.classList.remove("sel"));
+      b.classList.add("sel"); sm.init = false;
+      status("示例衣服已就绪：" + p.name, "ok");
+    } catch(e){ status(e.message, "bad"); }
+  };
+  presetBox.appendChild(b);
+});
+
+function status(msg, kind){
+  statusLine.textContent = msg;
+  dot.className = "dot" + (kind==="ok" ? " ok" : kind==="bad" ? " bad" : "");
+}
+
+/* ---------------- 商品图自动抠图：四边泛洪去背景，再裁到主体 ---------------- */
+function autoMatte(src){
+  const maxDim = 760;
+  const scale = Math.min(1, maxDim / Math.max(src.width, src.height));
+  const w = Math.max(1, Math.round(src.width*scale)), h = Math.max(1, Math.round(src.height*scale));
+  const c = document.createElement("canvas"); c.width=w; c.height=h;
+  const g = c.getContext("2d", { willReadFrequently:true });
+  g.drawImage(src,0,0,w,h);
+  const im = g.getImageData(0,0,w,h), d = im.data;
+
+  const ref = [];
+  const pushPix = p => { const i=p*4; ref.push([d[i],d[i+1],d[i+2]]); };
+  for (let x=0;x<w;x++){ pushPix(x); pushPix((h-1)*w+x); }
+  for (let y=0;y<h;y++){ pushPix(y*w); pushPix(y*w+w-1); }
+  const tol = 42;
+  const near = (r,gg,b)=> ref.some(([R,G,B])=> Math.abs(r-R)<tol && Math.abs(gg-G)<tol && Math.abs(b-B)<tol);
+
+  const seen = new Uint8Array(w*h), q = [];
+  const seeds = [];
+  for (let x=0;x<w;x++){ seeds.push(x, (h-1)*w+x); }
+  for (let y=0;y<h;y++){ seeds.push(y*w, y*w+w-1); }
+  for (const p of seeds){ if(!seen[p] && near(d[p*4],d[p*4+1],d[p*4+2])){ seen[p]=1; q.push(p); } }
+  while(q.length){
+    const p = q.pop(), x = p % w;
+    if (x > 0     && !seen[p-1] && near(d[p*4-4], d[p*4-3], d[p*4-2])) { seen[p-1]=1; q.push(p-1); }
+    if (x < w-1   && !seen[p+1] && near(d[p*4+4], d[p*4+5], d[p*4+6])) { seen[p+1]=1; q.push(p+1); }
+    if (p >= w    && !seen[p-w] && near(d[p*4-w*4], d[p*4-w*4+1], d[p*4-w*4+2])) { seen[p-w]=1; q.push(p-w); }
+    if (p < w*(h-1) && !seen[p+w] && near(d[p*4+w*4], d[p*4+w*4+1], d[p*4+w*4+2])) { seen[p+w]=1; q.push(p+w); }
+  }
+
+  let minX=w, minY=h, maxX=-1, maxY=-1, kept=0;
+  for (let y=0;y<h;y++){
+    for (let x=0;x<w;x++){
+      const p = y*w+x;
+      if (seen[p]) { d[p*4+3]=0; continue; }
+      kept++;
+      if (x<minX)minX=x; if (x>maxX)maxX=x; if (y<minY)minY=y; if (y>maxY)maxY=y;
+    }
+  }
+  if (maxX < 0) return null;
+  g.putImageData(im,0,0);
+  const cw = maxX-minX+1, chh = maxY-minY+1;
+  const out = document.createElement("canvas"); out.width=cw; out.height=chh;
+  out.getContext("2d").drawImage(c, minX,minY,cw,chh, 0,0,cw,chh);
+  // 已经紧裁到主体：bbox 就是整幅
+  return { canvas:out, naturalW:cw, naturalH:chh, bbox:{x0:0,y0:0,x1:cw-1,y1:chh-1,w:cw,h:chh}, keptRatio: kept/(w*h) };
+}
+
+el("pickBtn").onclick = ()=> el("pick").click();
+el("pick").onchange = e=>{
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (!f.type.startsWith("image/")) { el("matteNote").textContent = "请选择图片文件。"; return; }
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = ()=>{
+    const m = autoMatte(img);
+    URL.revokeObjectURL(url);
+    if (!m || m.keptRatio < 0.02 || m.keptRatio > 0.98){
+      el("matteNote").textContent = "自动抠图失败：背景不够单一，主体占满了整图，或整图都被当背景。换纯色底的商品主图，或先手动裁掉背景。";
+      return;
+    }
+    garment = m;
+    document.querySelectorAll(".sw").forEach(x=>x.classList.remove("sel"));
+    sm.init = false;
+    el("matteNote").textContent = `已抠图并裁到主体：${f.name} · ${m.naturalW}×${m.naturalH}px（仅本机）。`;
+    status("你的商品图已就绪", "ok");
+  };
+  img.onerror = ()=>{ URL.revokeObjectURL(url); el("matteNote").textContent = "图片读取失败。"; };
+  img.src = url;
+};
+el("linkBtn").onclick = ()=>{
+  const v = el("link").value.trim();
+  el("linkNote").textContent = v
+    ? "本 Demo 不请求淘宝（登录态与防盗链需要服务端抓取）。把商品主图另存/截图后用上面「上传商品图」。"
+    : "先粘贴商品链接，或直接上传商品图。";
+};
+
+/* ---------------- 控件 ---------------- */
+function slider(id, out){
+  const get = ()=>parseFloat(el(id).value);
+  el(id).addEventListener("input", ()=>{ el(out).textContent = get().toFixed(2); });
+  return get;
+}
+const lenV = slider("len","lenVal"), widV = slider("wid","widVal"), smoothV = slider("smooth","smoothVal");
+el("occlBtn").onclick = ()=>{ occlusion = !occlusion; el("occlBtn").textContent = "轮廓遮挡：" + (occlusion?"开":"关"); };
+el("resetBtn").onclick = ()=>{ sm.init = false; status("已重置跟随：重新对齐躯干", "ok"); };
+
+/* ---------------- 模型 ---------------- */
+async function loadModels(){
+  const { FilesetResolver, PoseLandmarker, ImageSegmenter } = await import(MP + "/+esm");
+  status("加载姿态模型…（首次约 6 MB）");
+  const assets = await FilesetResolver.forVisionTasks(MP + "/wasm");
+  const mk = delegate => PoseLandmarker.createFromOptions(assets, {
+    baseOptions:{ modelAssetPath:POSE_MODEL, delegate }, runningMode:"VIDEO", numPoses:1
+  });
+  try { pose = await mk("GPU"); }
+  catch { pose = await mk("CPU"); status("GPU 不可用，已用 CPU 推理", "warn"); }
+
+  status("加载人像轮廓模型…（约 16 MB，用于手臂遮挡）");
+  try {
+    // GPU 优先：multiclass 分割在 CPU 上慢，真机实测整循环只有 ~3 fps
+    const mkSeg = delegate => ImageSegmenter.createFromOptions(assets, {
+      baseOptions:{ modelAssetPath:SEG_MODEL, delegate },
+      runningMode:"VIDEO", outputCategoryMask:true, outputConfidenceMasks:false
+    });
+    try { seg = await mkSeg("GPU"); }
+    catch { seg = await mkSeg("CPU"); }
+    const occ = resolveOccluders();
+    if (!occ.occluders.length) {
+      seg = null; el("occlBtn").disabled = true;
+      el("caveat").textContent = "轮廓模型加载了，但没认出头发/皮肤类别（标签：" + occ.labels.join(" / ") + "）：遮挡关闭。";
+    } else {
+      el("caveat").textContent = "当前实现：躯干仿射跟随 + 轮廓遮挡（头发/皮肤挡在衣服前面；你身上原来的衣服不参与遮挡）。布料褶皱、垂坠、贴身形变不在这一版。";
+    }
+  } catch (e) {
+    seg = null; el("occlBtn").disabled = true;
+    el("caveat").textContent = "轮廓模型没加载成功（" + e.message + "）：遮挡关闭，衣服会盖在手臂之上。";
+  }
+}
+
+/* ---------------- 摄像头 ---------------- */
+el("startBtn").onclick = async ()=>{
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    status("这个浏览器不允许访问摄像头（需要 https 或 localhost）", "bad"); return;
+  }
+  try { stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:{ideal:960} }, audio:false }); }
+  catch (e) {
+    status("摄像头未开启：" + (e.name==="NotAllowedError" ? "权限被拒绝，请在地址栏允许后重试" : e.message), "bad");
+    return;
+  }
+  video = document.createElement("video");
+  video.srcObject = stream; video.muted = true; video.playsInline = true;
+  try { await video.play(); }
+  catch (e) { status("视频启动失败：" + e.message, "bad"); return; }
+  empty.style.display = "none";
+  if (!pose) { try { await loadModels(); } catch(e){ status("模型加载失败：" + e.message + "（检查网络能否访问 storage.googleapis.com / cdn.jsdelivr.net）", "bad"); return; } }
+  if (!garment) { try { garment = await svgToGarment(PRESETS[0].svg); } catch(e){ status(e.message,"bad"); return; } }
+  status("跟踪中：把上半身完整框进画面", "ok");
+  running = true; lastFpsAt = performance.now(); tick = 0;
+  requestAnimationFrame(loop);
+};
+
+/* ---------------- 渲染循环 ---------------- */
+const L = { ls:11, rs:12, lh:23, rh:24 };
+/* 遮挡类按模型自己的标签名解析，不写死下标：
+   这个模型构建暴露 6 类（background / hair / body-skin / face-skin / clothes / others）。
+   只有头发和皮肤应当盖在虚拟衣服前面；**clothes 不能进遮挡集** —— 那是用户身上真衣服，
+   画回来会把虚拟衣服整个盖掉。 */
+let occluders = new Set();
+function resolveOccluders(){
+  occluders = new Set();
+  const labels = (seg && seg.getLabels) ? seg.getLabels() : [];
+  labels.forEach((name, i)=>{
+    if (/hair|body-skin|face-skin/i.test(name)) occluders.add(i);
+  });
+  return { labels, occluders:[...occluders] };
+}
+
+function coverRect(vw, vh, cw, ch){
+  const s = Math.max(cw/vw, ch/vh), w = vw*s, h = vh*s;
+  return { dx:(cw-w)/2, dy:(ch-h)/2, dw:w, dh:h };
+}
+
+const scratch = { mask:null, maskCtx:null, imd:null, mw:0, mh:0, video:null, videoCtx:null, vw:0, vh:0 };
+function maskScratch(w,h){
+  if (scratch.mw!==w || scratch.mh!==h){
+    scratch.mask = document.createElement("canvas"); scratch.mask.width=w; scratch.mask.height=h;
+    scratch.maskCtx = scratch.mask.getContext("2d", { willReadFrequently:true });
+    scratch.imd = scratch.maskCtx.createImageData(w,h);
+    scratch.mw=w; scratch.mh=h;
+  }
+  return scratch.mask;
+}
+function bodyMaskCanvas(videoEl, mask2d){
+  const ms = maskScratch(mask2d.width, mask2d.height);
+  // 类别掩码是 Uint8 的「类别下标」；getAsFloat32Array() 会把下标上转换（5→≈0.02），
+  // 用 |0 取值就会把全身压成 background —— 遮挡层会静默失效。必须用 getAsUint8Array()。
+  const data = mask2d.getAsUint8Array(), px = scratch.imd.data;
+  for (let i=0;i<data.length;i++){
+    const on = occluders.has(data[i]) ? 255 : 0;
+    px[i*4]=255; px[i*4+1]=255; px[i*4+2]=255; px[i*4+3]=on;
+  }
+  scratch.maskCtx.putImageData(scratch.imd,0,0);
+  // 把「只有身体区域」的视频裁出来：video ∩ bodyMask
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if (scratch.vw!==vw || scratch.vh!==vh){
+    scratch.video = document.createElement("canvas"); scratch.video.width=vw; scratch.video.height=vh;
+    scratch.videoCtx = scratch.video.getContext("2d");
+    scratch.vw=vw; scratch.vh=vh;
+  }
+  const vc = scratch.videoCtx;
+  vc.globalCompositeOperation = "source-over";
+  vc.clearRect(0,0,vw,vh);
+  vc.drawImage(videoEl, 0,0,vw,vh);
+  // destination-in：**保留目的层（视频）的像素**，按源层（掩码）的 alpha 裁剪。
+  // 用 source-in 会反过来保留掩码自己的颜色=白色，脸和皮肤上就会出现白色剪影
+  // （真机实测到的 bug，自检当时只测「画面变了」没测「变对没有」，漏了）。
+  vc.globalCompositeOperation = "destination-in";
+  vc.drawImage(ms, 0,0, vw,vh);
+  vc.globalCompositeOperation = "source-over";
+  return scratch.video;
+}
+// 分割输入降采样：模型张量本来就是 256×256，喂小图不损失遮挡质量，
+// 但省掉一半以上的推理像素和逐像素 JS 循环。挂 videoWidth/Height 供掩码尺寸用。
+const segScratch = { c:null, ctx:null, w:0, h:0 };
+function segInput(videoEl){
+  const maxW = 380;
+  if (videoEl.videoWidth <= maxW) return videoEl;
+  const scale = maxW / videoEl.videoWidth;
+  const w = Math.round(videoEl.videoWidth*scale), h = Math.round(videoEl.videoHeight*scale);
+  if (segScratch.w!==w || segScratch.h!==h){
+    segScratch.c = document.createElement("canvas"); segScratch.c.width=w; segScratch.c.height=h;
+    segScratch.ctx = segScratch.c.getContext("2d");
+    segScratch.w=w; segScratch.h=h;
+  }
+  segScratch.ctx.drawImage(videoEl, 0,0,w,h);
+  return segScratch.c;
+}
+
+/* 单帧渲染。实时循环和自检都调同一个函数 —— 自检因此跑的是页面真实路径，
+   不是重写的副本；自检不靠 rAF，保证可预期结束。 */
+function loopFrame(){
+  tick++;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = stage.clientWidth, cssH = stage.clientHeight;
+  if (!cssW || !cssH) return;
+  if (canvas.width !== Math.round(cssW*dpr) || canvas.height !== Math.round(cssH*dpr)){
+    canvas.width = Math.round(cssW*dpr); canvas.height = Math.round(cssH*dpr);
+  }
+  const CW = canvas.width, CH = canvas.height;
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#0b100e"; ctx.fillRect(0,0,CW,CH);
+
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return;
+  const r = coverRect(vw, vh, CW, CH);
+
+  // 整块水平镜像 = 镜子。视频、衣服、遮挡层都在这个镜像空间里画，天然对齐。
+  ctx.save();
+  ctx.translate(CW,0); ctx.scale(-1,1);
+  ctx.drawImage(video, r.dx, r.dy, r.dw, r.dh);
+
+  let res = null;
+  try { res = pose.detectForVideo(video, performance.now()); }
+  catch (e) { status("姿态推理出错：" + e.message, "bad"); }
+  const lm = res && res.landmarks && res.landmarks[0];
+
+  if (lm && garment){
+    const px = i => r.dx + lm[i].x * r.dw;
+    const py = i => r.dy + lm[i].y * r.dh;
+    const vis = Math.min(lm[L.ls].visibility ?? 0, lm[L.rs].visibility ?? 0);
+    el("vis").textContent = vis.toFixed(2);
+
+    const shW = Math.hypot(px(L.ls)-px(L.rs), py(L.ls)-py(L.rs));
+    if (vis > 0.35 && shW > 8){
+      const sx=(px(L.ls)+px(L.rs))/2, sy=(py(L.ls)+py(L.rs))/2;
+      const hx=(px(L.lh)+px(L.rh))/2, hy=(py(L.lh)+py(L.rh))/2;
+      const ax = hx-sx, ay = hy-sy;
+      const torso = Math.hypot(ax, ay);
+      const ang = Math.atan2(ay, ax) - Math.PI/2;
+
+      // 用实测 bbox 对齐，不写死参考比：bbox 顶≈肩线。bbox 含袖子（比肩宽）与下摆，
+      // 所以映射系数 >1。衣服从肩线垂下：bbox 顶贴肩，长 ≈ 肩胯距的 1.05 倍。
+      const bb = garment.bbox;
+      const sW = (shW * 1.10 * widV()) / bb.w;
+      const sH = (torso * 1.05 * lenV()) / bb.h;
+      const cx = sx;
+      const cy = sy + bb.h*sH/2;
+      // 让 bbox 中心落在 (cx,cy)：drawImage 以画布左上为原点，先换到 bbox 中心锚点
+      const ox = -(bb.x0 + bb.w/2 - garment.naturalW/2);
+      const oy = -(bb.y0 + bb.h/2 - garment.naturalH/2);
+
+      const a = smoothV();
+      if (!sm.init){ sm = { x:cx, y:cy, a:ang, w:sW, h:sH, init:true }; }
+      else {
+        sm.x += (cx-sm.x)*a; sm.y += (cy-sm.y)*a;
+        sm.w += (sW-sm.w)*a; sm.h += (sH-sm.h)*a;
+        let da = ang - sm.a; while (da>Math.PI) da-=2*Math.PI; while (da<-Math.PI) da+=2*Math.PI;
+        sm.a += da*a;
+      }
+
+      ctx.save();
+      ctx.translate(sm.x, sm.y); ctx.rotate(sm.a); ctx.scale(sm.w, sm.h);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(garment.canvas, ox - garment.naturalW/2, oy - garment.naturalH/2);
+      ctx.restore();
+      window.__lastFit = { drawW: bb.w*sm.w, drawH: bb.h*sm.h, cx: sm.x, cy: sm.y, ang: sm.a };
+
+      // 分割比姿态贵：隔帧跑一次，结果复用一帧（手臂遮挡不需要每帧精度）。
+      // 输入先降到 ~380px 宽：模型内部本来就是 256×256，降采样既省推理也省
+      // 逐像素建掩码的 JS 循环（真机 820×1024 时这里是明显热点）。
+      if (occlusion && seg && (tick % 2 === 0 || !scratch.lastMask)){
+        try {
+          const si = segInput(video);
+          const sr = seg.segmentForVideo(si, performance.now());
+          const m = sr && sr.categoryMask;
+          if (m){ scratch.lastMask = bodyMaskCanvas(video, m); sr.close(); } // 掩码持有原生资源：不 close 每帧泄漏
+        } catch (e) { seg = null; el("occlBtn").disabled = true; }
+      }
+      if (scratch.lastMask){
+        ctx.drawImage(scratch.lastMask, r.dx, r.dy, r.dw, r.dh);  // 身体像素压回衣服之上
+        el("mode").textContent = "affine+mask";
+      } else {
+        el("mode").textContent = "affine";
+      }
+      if (statusLine.textContent.startsWith("没")) status("跟踪中：把上半身完整框进画面", "ok");
+    } else {
+      status("躯干检测不稳：整个上身入镜、别侧对镜头", "");
+      el("mode").textContent = "–";
+    }
+  } else if (lm){
+    status("没检测到人：站到镜头前，上半身入镜", "");
+  }
+
+  ctx.restore();
+
+  frames++;
+  const now = performance.now();
+  if (now - lastFpsAt > 800){ el("fps").textContent = (frames*1000/(now-lastFpsAt)).toFixed(1); frames=0; lastFpsAt=now; }
+}
+function loop(){ if (!running) return; loopFrame(); requestAnimationFrame(loop); }
+
+status("就绪：点「打开摄像头」", "ok");
+
+/* ---------------- 自检缝（不影响正常使用） ----------------
+   真机验收要人点「打开摄像头」授权，自动化跑不了。这里把**页面真实的
+   loopFrame()** 对着一张真人照片跑：照片当 video 源（canvas + 挂
+   videoWidth/Height 属性，既能 drawImage 也能喂 detectForVideo/segmentForVideo）。
+   验证的是页面自己的渲染路径，不是重写副本。只有显式调用 window.__tryonSelfTest 才生效。 */
+window.__tryonSelfTest = async () => {
+  if (!pose) await loadModels();
+  video = await photoSource();                    // 真人照片当源
+
+  // 窗格被隐藏时 innerHeight=0，stage 的 max-height:78vh 塌成 0 → 每帧在
+  // 「没尺寸就 return」处提前退出，测出来全是 0（假 FAIL）。自检自己钉住舞台尺寸。
+  const prevStyle = stage.getAttribute("style") || "";
+  stage.style.width = "600px"; stage.style.height = "800px"; stage.style.maxHeight = "none";
+  if (!stage.clientWidth || !stage.clientHeight){
+    stage.setAttribute("style", prevStyle);
+    return { verdict: "SKIP", reason: "stage still has no size: " + [stage.clientWidth, stage.clientHeight] };
+  }
+
+  const runFrames = n => { for (let k=0;k<n;k++) loopFrame(); };
+  const shot = () => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+  const marker = px => {
+    let n=0, sx=0, sy=0, x0=1e9, y0=1e9, x1=-1, y1=-1;
+    for (let i=0;i<px.length;i+=4){
+      if (px[i]>170 && px[i+2]>170 && px[i+1]<110){
+        n++; const p=i/4, x=p%canvas.width, y=(p/canvas.width)|0;
+        sx+=x; sy+=y;
+        if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+      }
+    }
+    return { n, cx: n? sx/n : 0, cy: n? sy/n : 0, w: x1<0?0:x1-x0+1, h: y1<0?0:y1-y0+1 };
+  };
+
+  // 1) 基线：不画衣服。照片本身几乎不该有洋红，否则标记色无效。
+  garment = null; scratch.lastMask = null; tick = 0;
+  runFrames(2);
+  const base = marker(shot());
+
+  // 2) 画一件洋红卫衣：先关遮挡跑一轮，再开遮挡跑一轮。同一姿态下两轮的唯一
+  //    差异应当就是遮挡层——据此判断遮挡是不是「静默失效」。
+  garment = await svgToGarment(svgGarment("#ff00ff","#ff00ff","hoodie"));
+  occlusion = false; sm.init=false; scratch.lastMask=null; tick=0; window.__lastFit=null;
+  runFrames(3);
+  const pxNo = shot(), fit = window.__lastFit;
+  occlusion = true;  sm.init=false; scratch.lastMask=null; tick=0; window.__lastFit=null;
+  runFrames(3);
+  const pxOcc = shot(), fitOcc = window.__lastFit;
+
+  const noMarker = marker(pxNo), occMarker = marker(pxOcc);
+  let diff = 0;
+  for (let i=0;i<pxOcc.length;i+=4)
+    if (Math.abs(pxOcc[i]-pxNo[i])>12 || Math.abs(pxOcc[i+1]-pxNo[i+1])>12
+        || Math.abs(pxOcc[i+2]-pxNo[i+2])>12) diff++;
+
+  // 白色增量：合成模式用错（source-in）会在头发/皮肤上画白色剪影——真机实测过。
+  // 照片自带的白（白T恤）在两轮里都有，相减后剩下的就是遮挡层新画的白。
+  const isWhite = (px,i)=> px[i]>228 && px[i+1]>228 && px[i+2]>228;
+  let wNo=0, wOcc=0;
+  for (let i=0;i<pxOcc.length;i+=4){ if (isWhite(pxNo,i)) wNo++; if (isWhite(pxOcc,i)) wOcc++; }
+
+  occlusion = true; running = false;
+  stage.setAttribute("style", prevStyle);   // 恢复用户页面的舞台样式
+
+  const out = {
+    markerInPhoto: base.n,                                    // 标记色必须在照片里近乎不存在
+    markerOverlay: noMarker.n,
+    markerUnderOcclusion: occMarker.n,
+    occlusionRemovedMarker: noMarker.n - occMarker.n,          // 遮挡应盖掉衣服一部分
+    wholeFrameChangedPixels: diff,
+    whitePixelsNoOccl: wNo,
+    whitePixelsWithOccl: wOcc,
+    whiteAddedByOcclusion: wOcc - wNo,                         // 必须接近 0，否则遮挡在画白色剪影
+    measuredBox: [noMarker.w, noMarker.h],
+    anchorFromLoop: fitOcc ? [Math.round(fitOcc.cx), Math.round(fitOcc.cy)] : null,
+    markerCentroid: [Math.round(occMarker.cx), Math.round(occMarker.cy)],
+    canvasSize: [canvas.width, canvas.height],
+    modeWithOccl: el("mode").textContent,
+    checks: {
+      colorIsolated: base.n < 2000,
+      overlayDrawn: noMarker.n > 20000,
+      occlusionCoversGarment: (noMarker.n - occMarker.n) > 2000,
+      occlusionChangesFrame: diff > 300,
+      occlusionAddsNoWhiteSilhouette: (wOcc - wNo) < canvas.width*canvas.height*0.01,
+      // 标记重心应落在循环请求的锚点附近（抓锚点/变换错乱；旋转不影响重心）
+      anchorMatchesCentroid: !!fitOcc
+        && Math.abs(occMarker.cx - fitOcc.cx) < fit.drawW*0.15
+        && Math.abs(occMarker.cy - fitOcc.cy) < fitOcc.drawH*0.20,
+      centroidInFrame: occMarker.cx > canvas.width*0.25 && occMarker.cx < canvas.width*0.75
+                       && occMarker.cy > canvas.height*0.25 && occMarker.cy < canvas.height*0.80,
+    }
+  };
+  out.verdict = Object.values(out.checks).every(Boolean) ? "PASS" : "FAIL";
+  return out;
+};
+
+// 真人验收前预热模型：点「打开摄像头」就不再卡在 20+MB 下载上。
+window.__tryonWarm = () => loadModels();
+
+// 真人照片源：canvas 挂 videoWidth/Height，让真实循环的 video 检查通过
+async function photoSource(){
+  const blob = await (await fetch("https://storage.googleapis.com/mediapipe-assets/portrait.jpg")).blob();
+  const url = URL.createObjectURL(blob);
+  const img = await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url; });
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext("2d").drawImage(img,0,0);
+  c.videoWidth = c.width; c.videoHeight = c.height;
+  URL.revokeObjectURL(url);
+  return c;
+}
+</script>
+</body>
+</html>
