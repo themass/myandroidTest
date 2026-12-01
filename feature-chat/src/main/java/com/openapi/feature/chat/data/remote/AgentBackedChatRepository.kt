@@ -1,7 +1,9 @@
 package com.openapi.feature.chat.data.remote
 
 import android.content.Context
+import com.openapi.common.ids.CharacterIds
 import com.openapi.common.util.android.PreferenceUtils
+import com.openapi.common.util.log.LogUtil
 import com.openapi.core.config.Constants
 import com.openapi.feature.chat.domain.model.ChatCharacterOption
 import com.openapi.feature.chat.domain.model.ChatMessage
@@ -47,6 +49,8 @@ class AgentBackedChatRepository(
     private val attachments = AttachmentApi(remote)
 
     private companion object {
+        const val TAG = "AgentChatRepo"
+
         /**
          * `/v1` 的会话 id 与旧 Java 的会话 id 是两套独立编号，**绝不能共用一个 SP 键**：
          * 旧值 170 拿去请求 `/v1/sessions/170` 会打到别人的会话或 404。
@@ -84,8 +88,10 @@ class AgentBackedChatRepository(
         name: String = "新会话",
     ): Long = withContext(Dispatchers.IO) {
         if (sessionId > 0) return@withContext sessionId
+        // chat 线 Int 角色 id → role_id 的桥提公在 :common 的 CharacterIds（单一事实源，
+        // persona/her 契约「角色 ID 映射核账」项）：可证的只有 u_<id>，系统 id 不猜。
         val role = roleId?.takeIf { it.isNotBlank() }
-            ?: characterId?.takeIf { it > 0 }?.let { "u_$it" }
+            ?: characterId?.takeIf { it > 0 }?.let(CharacterIds::toRoleId)
             ?: FALLBACK_ROLE_ID
         val created = remote.createSession(role, name)
         setCurrentSessionId(created.id)
@@ -111,7 +117,8 @@ class AgentBackedChatRepository(
 
         if (!guard.begin()) {
             // 同一个会话同时只允许一个回合：/v1 会返回 409，这里提前拦住，错误信息更直白。
-            emit(ChatStreamEvent.Error("上一轮回复还没结束"))
+            // 带机读 code：界面按 ChatStrings.previousTurnRunning() 出当前语言的文案。
+            emit(ChatStreamEvent.Error(describeAgentError("conflict"), code = ChatStreamEvent.Error.CODE_PREVIOUS_TURN_RUNNING))
             return@flow
         }
         try {
@@ -130,25 +137,47 @@ class AgentBackedChatRepository(
                 }
             }
             val locationJson = location?.let { buildAgentLocationJson(it.latitude, it.longitude, it.accuracyMeters) }
-            val receipt = if (attachments.isEmpty()) {
-                remote.submit(sid, userText, clientId, locationJson)
-            } else {
-                // 文字和附件一起提交：服务端把它们存成同一条消息、跑同一个回合，
-                // 模型因此只回一次话。分成两轮会让同一句话得到两条回复。
-                remote.submitWithAttachments(
-                    sessionId = sid,
-                    text = userText,
-                    clientMessageId = clientId,
-                    attachments = attachments.map {
-                        JSONObject().put("upload_id", it.uploadId)
-                            .put("kind", it.kind.name.lowercase())
-                            .put("name", it.name)
-                            // duration_s 只有视频带（服务端契约：可选 int 0..86400）；
-                            // 图片/文件不带这个 key，零时长也不写（没有可信值就别声称）
-                            .apply { it.durationSeconds?.let { d -> put("duration_s", d) } }
-                    },
-                    location = locationJson,
-                )
+            // 409「上一轮回复还没结束」的恢复：**先取消服务端那一轮，再重试一次**。
+            // 以前点停止只杀本地 Job，服务端回合继续跑，用户再发就吃 409——
+            // 「怎么发都失败」的那条链在这里断开。只重试一次：另一成因是别的设备正在跑这一轮，
+            // 那种重试到底也是 409，再多只是把会话卡得更久；仍失败就原样交给界面（明确文案）。
+            val receipt = try {
+                withTurnConflictRecovery(
+                    isConflict = { (it as? AgentChatRemote.Failure)?.status == 409 },
+                    cancelTurn = { withContext(Dispatchers.IO) { remote.cancel(sid) } },
+                    onConflictLogged = { LogUtil.w("$TAG cancel-before-retry failed session=$sid: ${it.message}") },
+                ) {
+                    withContext(Dispatchers.IO) {
+                        if (attachments.isEmpty()) {
+                            remote.submit(sid, userText, clientId, locationJson)
+                        } else {
+                            // 文字和附件一起提交：服务端把它们存成同一条消息、跑同一个回合，
+                            // 模型因此只回一次话。分成两轮会让同一句话得到两条回复。
+                            remote.submitWithAttachments(
+                                sessionId = sid,
+                                text = userText,
+                                clientMessageId = clientId,
+                                attachments = attachments.map {
+                                    JSONObject().put("upload_id", it.uploadId)
+                                        .put("kind", it.kind.name.lowercase())
+                                        .put("name", it.name)
+                                        // duration_s 只有视频带（服务端契约：可选 int 0..86400）；
+                                        // 图片/文件不带这个 key，零时长也不写（没有可信值就别声称）
+                                        .apply { it.durationSeconds?.let { d -> put("duration_s", d) } }
+                                },
+                                location = locationJson,
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // 取消过后仍然 409（多半是别的设备占着这一轮）：不再往上抛裸异常——
+                // 按机读 code 交给界面，文案走 ChatStrings.previousTurnRunning()。
+                if ((e as? AgentChatRemote.Failure)?.status == 409) {
+                    emit(ChatStreamEvent.Error(describeAgentError("conflict"), code = ChatStreamEvent.Error.CODE_PREVIOUS_TURN_RUNNING))
+                    return@flow
+                }
+                throw e
             }
             collectTurn(
                 sid,
@@ -173,7 +202,7 @@ class AgentBackedChatRepository(
         val sid = resolveSessionId(sessionId, roleId, characterId)
         val assistantId = "local-assistant-${System.currentTimeMillis()}"
         if (!MigrationGuard.begin()) {
-            emit(ChatStreamEvent.Error("上一轮回复还没结束"))
+            emit(ChatStreamEvent.Error(describeAgentError("conflict"), code = ChatStreamEvent.Error.CODE_PREVIOUS_TURN_RUNNING))
             return@flow
         }
         try {
@@ -216,6 +245,9 @@ class AgentBackedChatRepository(
             assistantLocalId = assistantLocalId,
             userMessageId = userServerId,
             persist = { fullText -> persistTurn(sessionId, clientMessageId, userText, persistUser, fullText) },
+            persistWithAssistantId = { fullText, assistantId ->
+                persistTurn(sessionId, clientMessageId, userText, persistUser, fullText, assistantId)
+            },
         )
     }
 
@@ -225,6 +257,7 @@ class AgentBackedChatRepository(
         userText: String?,
         persistUser: Boolean,
         reply: String,
+        assistantMessageId: String? = null,
     ) {
         if (reply.isEmpty()) return
         withContext(Dispatchers.IO) {
@@ -242,7 +275,7 @@ class AgentBackedChatRepository(
             local.persist(
                 sessionId,
                 ChatMessage(
-                    id = "local-assistant-${System.currentTimeMillis()}",
+                    id = assistantMessageId ?: "local-assistant-${System.currentTimeMillis()}",
                     role = ChatRole.ASSISTANT, text = reply,
                     createdAtMillis = System.currentTimeMillis(),
                 ),
@@ -250,9 +283,101 @@ class AgentBackedChatRepository(
         }
     }
 
+    /**
+     * A40「插话」：把一条排队文字立即提交（服务端按回合阶段裁决 merge/steer/queue/start）。
+     *
+     * 与 [sendMessageStream] 的关键差别：**这里不等回合**。回合进行中的提交在服务端不会
+     * 409（Lua 判定直接给出裁决），所以没有 cancel-before-retry 那一段；merged/steered
+     * 的回复会出现在**当前**事件流里（`turn.restarted` 已折叠），queued/started 由
+     * [takeCaughtTurn] 在本轮收尾后接住。失败返回 ok=false——调用方把文字放回输入框。
+     */
+    override suspend fun steerQueuedMessage(
+        sessionId: Long,
+        userText: String,
+        characterId: Int?,
+        roleId: String?,
+        clientMessageId: String,
+    ): com.openapi.feature.chat.domain.model.SteerResult = withContext(Dispatchers.IO) {
+        val sid = resolveSessionId(sessionId, roleId, characterId)
+        val receipt = runCatching { remote.submit(sid, userText, clientMessageId, null) }.getOrNull()
+            ?: return@withContext com.openapi.feature.chat.domain.model.SteerResult(false)
+        // disposition 缺失 = 旧服务端或 duplicate 回执：宁可当失败（文字回输入框可重发），
+        // 绝不静默丢一条用户输入。
+        val disposition = receipt.disposition
+            ?: return@withContext com.openapi.feature.chat.domain.model.SteerResult(false)
+        val mapped = when (disposition) {
+            "merged" -> com.openapi.feature.chat.domain.model.SteerDisposition.MERGED
+            "steered" -> com.openapi.feature.chat.domain.model.SteerDisposition.STEERED
+            "queued" -> com.openapi.feature.chat.domain.model.SteerDisposition.QUEUED
+            "started" -> com.openapi.feature.chat.domain.model.SteerDisposition.STARTED
+            else -> null
+        } ?: return@withContext com.openapi.feature.chat.domain.model.SteerResult(false)
+        // submit 已成功：本地缓存这条用户消息（离线重启后气泡与历史能对上）。
+        local.persist(
+            sid,
+            ChatMessage(
+                id = clientMessageId, role = ChatRole.USER, text = userText,
+                createdAtMillis = System.currentTimeMillis(),
+                delivery = com.openapi.feature.chat.domain.model.DeliveryStatus.SENT,
+            ),
+        )
+        com.openapi.feature.chat.domain.model.SteerResult(
+            ok = true,
+            disposition = mapped,
+            messageId = receipt.messageId,
+            turnId = receipt.turnId,
+        )
+    }
+
+    /**
+     * A40：接住「插话」裁决为 queued/started 时服务端开的那条回合。
+     *
+     * 订阅时机在**上一轮事件流收尾之后**（ReplyStreamer 的 runTurn 末尾），因此不会与
+     * 上一轮的连接串台。新订阅 = 只看未来事件 + 活跃回合的 snapshot：排空回合若已开始，
+     * snapshot 补齐已生成的部分，一个字不丢。用户消息服务端已落库（[userServerId] 进 Done），
+     * 本地只补助手行。
+     */
+    override fun takeCaughtTurn(
+        sessionId: Long,
+        skipTurnId: String?,
+        userServerId: Long?,
+        expectedTurnId: String?,
+    ): Flow<ChatStreamEvent> = flow {
+        if (sessionId <= 0) return@flow
+        val assistantId = "local-assistant-${System.currentTimeMillis()}"
+        TurnEventCollector(
+            open = { lastEventId -> remote.events(sessionId, lastEventId) },
+            parse = ::parseAgentEvent,
+        ).collect(
+            emit = { emit(it) },
+            expectedTurnId = expectedTurnId,
+            assistantLocalId = assistantId,
+            userMessageId = userServerId?.takeIf { it > 0 }?.toString(),
+            persist = { fullText -> persistTurn(sessionId, null, null, false, fullText) },
+            persistWithAssistantId = { fullText, assistantId ->
+                persistTurn(sessionId, null, null, false, fullText, assistantId)
+            },
+            skipTurnId = skipTurnId,
+        )
+    }
+
     // ------------------------------------------------------------ 历史
 
-    override suspend fun loadHistoryPage(sessionId: Long, beforeId: Long?, limit: Int): HistoryPage {
+    override suspend fun loadHistoryPage(sessionId: Long, beforeId: Long?, limit: Int): HistoryPage =
+        loadHistoryPageInternal(sessionId, beforeId, limit, hydrate = true)
+
+    override suspend fun loadLatestHistoryPageFast(sessionId: Long, limit: Int): HistoryPage =
+        loadHistoryPageInternal(sessionId, beforeId = null, limit = limit, hydrate = false)
+
+    override suspend fun hydrateHistoryImages(messages: List<ChatMessage>): List<ChatMessage> =
+        hydrateImages(messages)
+
+    private suspend fun loadHistoryPageInternal(
+        sessionId: Long,
+        beforeId: Long?,
+        limit: Int,
+        hydrate: Boolean,
+    ): HistoryPage {
         if (sessionId <= 0) return HistoryPage(emptyList(), hasMore = false)
         val safeLimit = limit.coerceIn(1, 100)
         val page = runCatching { withContext(Dispatchers.IO) { remote.history(sessionId, beforeId, safeLimit) } }
@@ -268,7 +393,7 @@ class AgentBackedChatRepository(
                 local.cacheRemote(sessionId, messages, replaceAll = beforeId == null)
             }
         }
-        return HistoryPage(hydrateImages(messages), page.hasMore)
+        return HistoryPage(if (hydrate) hydrateImages(messages) else messages, page.hasMore)
     }
 
     /**
@@ -292,6 +417,41 @@ class AgentBackedChatRepository(
         val ok = runCatching { withContext(Dispatchers.IO) { remote.deleteMessage(id) } }.isSuccess
         if (ok) withContext(Dispatchers.IO) { local.delete(messageId) }
         return ok
+    }
+
+    /**
+     * W2 反馈持久化：`PUT /sessions/{sid}/messages/{mid}/feedback`。
+     *
+     * `local-*` 这类还没拿到服务端正式 id 的气泡发不出去（服务端不认），直接 false，
+     * 调用方回滚乐观态——不能假装写成功过。404（用户自己的消息/别人的/已删/会话对不上）
+     * 同样落到 false：契约把「不可评价」表达成 404，端侧不需要细分。
+     */
+    override suspend fun setFeedback(sessionId: Long, messageId: String, feedback: String?): Boolean {
+        val id = messageId.toLongOrNull() ?: return false
+        if (sessionId <= 0) return false
+        return runCatching {
+            withContext(Dispatchers.IO) { remote.putFeedback(sessionId, id, feedback) }
+        }.onFailure { LogUtil.w("$TAG feedback failed msg=$messageId: ${it.message}") }.isSuccess
+    }
+
+    /**
+     * 只删本地缓存行，不问服务端——乐观删除（MessageRemoval）在界面移除的同一刻调它。
+     * 缓存行留着的话，「切会话先顶缓存」和兜底对齐会把刚删掉的消息再画出来。
+     */
+    override suspend fun deleteLocalMessage(messageId: String) {
+        withContext(Dispatchers.IO) { local.delete(messageId) }
+    }
+
+    /**
+     * 服务端取消（`POST /sessions/{id}/cancel`）。失败只记日志、不外抛：
+     * 「停止」的本地收尾已经做完了，取消是补上服务端那一侧，它挂了不能让停止本身变成一次失败。
+     */
+    override suspend fun cancelTurn(sessionId: Long) {
+        if (sessionId <= 0) return
+        android.util.Log.i("TurnTrace", "cancelTurn POST session=$sessionId")
+        runCatching { withContext(Dispatchers.IO) { remote.cancel(sessionId) } }
+            .onSuccess { android.util.Log.i("TurnTrace", "cancelTurn ok session=$sessionId") }
+            .onFailure { LogUtil.w("$TAG cancel turn failed session=$sessionId: ${it.message}") }
     }
 
     override suspend fun clearLocalMessages(sessionId: Long) {
@@ -323,7 +483,7 @@ class AgentBackedChatRepository(
             val trimmed = name.trim()
             if (trimmed.isEmpty()) return@withContext null
             val role = roleId?.takeIf { it.isNotBlank() }
-                ?: characterId?.takeIf { it > 0 }?.let { "u_$it" }
+                ?: characterId?.takeIf { it > 0 }?.let(CharacterIds::toRoleId)
                 ?: FALLBACK_ROLE_ID
             runCatching {
                 remote.createSession(role, trimmed).toChatSession().also { local.cacheSession(it) }

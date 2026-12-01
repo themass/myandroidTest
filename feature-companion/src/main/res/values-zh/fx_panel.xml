@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenDesign 03 FX 面板中文文案（与 values/fx_panel.xml 同键）。 -->
+<resources>
+    <string name="companion_fx_panel_title">特效与贴纸</string>
+    <string name="companion_fx_section_her">她的舞台特效</string>
+    <string name="companion_fx_section_user">我的贴纸</string>
+    <string name="companion_fx_entry">特效面板</string>
+    <string name="companion_fx_done">完成</string>
+    <string name="companion_fx_loading">正在读取她的贴纸…</string>
+    <string name="companion_fx_load_failed">她的贴纸没能读出来。</string>
+    <string name="companion_fx_stickers_empty">她还没有贴纸。舞台特效照常可用。</string>
+    <string name="companion_fx_sticker_unsupported">这台设备上还没有这个素材</string>
+    <string name="companion_fx_sticker_camera_off">打开人脸相机后才能贴贴纸</string>
+    <string name="companion_fx_enable_camera">打开人脸相机</string>
+    <string name="companion_fx_reason_reduced_motion">系统已开启减弱动态效果</string>
+    <string name="companion_fx_reason_particles_off">已关闭氛围粒子</string>
+    <string name="fx_fallback_label">%1$s</string>
+
+    <string name="fx_label_pat_head">摸头爱心</string>
+    <string name="fx_label_wave">挥手光弧</string>
+    <string name="fx_label_connected">接通花瓣</string>
+    <string name="fx_label_swipe">滑动流光</string>
+    <string name="fx_label_cat_ears">猫耳</string>
+    <string name="fx_label_star_eyes">星星眼</string>
+    <string name="fx_label_blush">脸红</string>
+    <string name="fx_label_bubbles">气泡</string>
+    <string name="fx_label_halo">光环</string>
+    <string name="fx_label_sparkle">指尖闪光</string>
+    <string name="fx_label_fireworks">烟花</string>
+    <string name="fx_label_coins">金币雨</string>
+    <string name="fx_label_lightning">闪电</string>
+    <string name="fx_label_give_flowers">送花</string>
+    <string name="fx_label_heart_rain">爱心雨</string>
+    <string name="fx_label_snow">雪花飘落</string>
+    <string name="fx_label_rain">雨滴</string>
+    <string name="fx_label_spotlight">追光</string>
+    <string name="fx_label_thunder">打雷雷雨</string>
+    <string name="fx_label_wind">刮风</string>
+    <string name="fx_label_sunlight">阳光</string>
+    <string name="fx_label_rainbow">彩虹</string>
+    <string name="fx_label_shooting_stars">流星坠落</string>
+    <string name="fx_label_fireflies">萤火虫</string>
+    <string name="fx_label_sakura">樱花飘落</string>
+    <string name="fx_label_starry_sky">星空银河</string>
+    <string name="fx_label_red_envelope">红包雨</string>
+    <string name="fx_label_music_notes">音乐音符</string>
+    <!-- 6a 粒子通道（转正前只由 dh-lab 调试面板触发）。措辞红线：SCREEN 锚点不跟随部件，
+         「蝴蝶绕身」可以写，「停在肩上」是承诺一件不会发生的事（报告 S5）。 -->
+    <string name="fx_label_butterfly">蝴蝶绕身</string>
+</resources>

@@ -36,9 +36,20 @@ data class ChatUiState(
     val voiceDraft: VoiceDraft? = null,
     /** 正在播放朗读的那条助手消息 id。 */
     val speakingMessageId: String? = null,
-    /** 点过赞 / 踩的助手消息 id。 */
-    val likedIds: Set<String> = emptySet(),
-    val dislikedIds: Set<String> = emptySet(),
+    /**
+     * 「喜欢/不喜欢」的**乐观覆盖层**：只装「点击已生效、PUT 还在飞」的那几百毫秒。
+     *
+     * 权威是消息行自带的 [com.openapi.feature.chat.domain.model.ChatMessage.feedback]
+     * （服务端 `ca_chat_message.feedback` 列的本机镜像，历史只在有值时带这个键）。渲染口径只有一条
+     * （见 [ui.ChatItemMapper]）：**有覆盖层条目就用它，没有就退回消息行自己的值**。
+     * 条目值可为 null——那是「用户刚点了取消」的墓碑；缺条目才是「跟随服务端」，
+     * 两者必须分开：取消后若直接退回旧行值，会把刚取消掉的赞又画回来。
+     * PUT 失败时 [FeedbackActions.rollback] 撤掉条目，界面自动落回服务端真相。
+     *
+     * 取代旧的 likedIds/dislikedIds 两个集合：两个集合表达不了「取消」这第三态，
+     * 切会话/刷历史时还各自漂移。
+     */
+    val feedback: Map<String, String?> = emptyMap(),
     /** 待发送的附件草稿（图片或文件），显示在输入栏上方，发送时和文字一起发出。 */
     val drafts: List<DraftAttachment> = emptyList(),
     /**
@@ -57,10 +68,24 @@ data class ChatUiState(
     /**
      * 生成中按发送排队的纯文字（FIFO，按 Enter 顺序）。语义照搬
      * `app/.../agent/AgentChatState.kt` 的 `QueuedInput`：回合自然结束后由
-     * [ReplyStreamer] 取队首续发；用户点停止则清空（中断意图明确）。
+     * [ReplyStreamer] 取队首续发；用户点停止时保留，等用户继续操作。
      * 只有纯文字走这里——附件/编辑/位置在生成中仍被现有的闸挡住。
+     *
+     * A40：每条带一个本机等 id。「插话」要把这条立刻提交给服务端，并让本机
+     * 新插入的用户气泡用它当 clientMessageId（服务端按它去重、Done 里带回正式
+     * id 后气泡直接换 id）——按 index 定位会在异步回来时错位（队列可能已经变了），
+     * 所以定位必须靠 id。
      */
-    val queued: List<String> = emptyList(),
+    val queued: List<QueuedText> = emptyList(),
+    /**
+     * 「生成中发消息」的模式。默认 [SendMode.Queue]：纯文字先进入本地 FIFO，
+     * 自然结束后续发。[SendMode.Immediate] 可由用户显式选择，由服务端裁决。A36/A40 的
+     * 本地 FIFO + 徽标。值由 ChatRoute 从 prefs 载入并推进；判定一律走 [ChatTurnGate]。
+     *
+     * 放在状态里而不是让各 Action 自己读 prefs：模式必须在纯 JVM 单测里可钉，
+     * 而且要能保证「同一击发送」里各处读到的是同一个值。
+     */
+    val sendMode: SendMode = SendMode.Queue,
 ) {
     /**
      * 文字/附件有内容就能按：生成中不再禁发送键——纯文字走 [queued] 排队，
@@ -71,6 +96,12 @@ data class ChatUiState(
     val selectedCharacter: ChatCharacterOption?
         get() = characters.firstOrNull { it.id == selectedCharacterId }
 }
+
+/**
+ * followup 队列里的一条文字。id 是本机生成的稳定标识（A40：插话/打断要按它定位，
+ * index 在异步操作回来时可能已经错位）。
+ */
+data class QueuedText(val id: String, val text: String)
 
 /** 输入栏里待发送的一个附件。 */
 data class DraftAttachment(

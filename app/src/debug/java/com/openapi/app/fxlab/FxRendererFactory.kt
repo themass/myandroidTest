@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import com.openapi.feature.camerafx.CameraFxStickerRenderer
 import com.openapi.feature.camerafx.StickerPlacementPx
 import com.openapi.feature.companion.fx.LottieFxLayer
+import com.openapi.feature.companion.fx.particles.ParticleKind
 
 /** Which renderer a scene gets for an engine — kept beside the engine enum for review. */
 enum class RendererKind { LOTTIE_LAYER, RIVE, GL, AGSL, THREE }
@@ -41,7 +42,13 @@ fun labEffectActive(gestureId: String?, stopSeq: Long): Boolean = gestureId != n
  * re-invokes the renderer per recomposition; this slot is how 停/replay reaches it —
  * the closure must not hardcode active/tick (final review Important #2).
  */
-data class LabCueSlot(val active: Boolean, val tick: Long, val cueId: String?)
+data class LabCueSlot(
+    val active: Boolean,
+    val tick: Long,
+    val cueId: String?,
+    /** AGSL 子特效；只有 AGSL 分支读它（相机闭包每帧重进，靠这个槽位拿到选择）。 */
+    val agslEffect: AgslEffectId = defaultAgslEffectId(),
+)
 
 /**
  * Unavailable camera engine: draw nothing. Passing null would hand the camera module
@@ -80,7 +87,13 @@ fun cameraRendererFor(engine: FxEngineId, slot: LabCueSlot): CameraFxStickerRend
         )
     }
     FxEngineId.AGSL_SHADER -> { _, modifier: Modifier ->
-        AgslGlowOverlay(active = slot.active, modifier = modifier)
+        // 相机侧同样吃 slot.tick：「停」后再触发同一条 cue，AGSL 时间轴从零重播。
+        AgslGlowOverlay(
+            active = slot.active,
+            modifier = modifier,
+            effect = slot.agslEffect,
+            tick = slot.tick,
+        )
     }
 }
 
@@ -98,7 +111,8 @@ fun LabEffectLayer(state: LabUiState, modifier: Modifier = Modifier) {
             gestureSeq = state.gestureSeq,
             reducedMotion = false,
             particles = true,
-            stageZoomed = false,
+            // 不传 stage：这页没有舞台捏合，默认 IDENTITY（不跟随）就是它该有的语义。
+            // （旧参数 stageZoomed 已随「叠加层跟随舞台变换」退役，见 FxRenderPolicy。）
             modifier = modifier,
         )
         // 停之后四个自研后端全部不渲染：待机循环（ambient GL / 呼吸 AGSL / rAF Three）
@@ -121,6 +135,9 @@ fun LabEffectLayer(state: LabUiState, modifier: Modifier = Modifier) {
         RendererKind.AGSL -> AgslGlowOverlay(
             active = active && state.gestureId != null,
             modifier = modifier,
+            effect = state.agslEffect,
+            // 停后同一 cue 再触发：replayTick 变化 → 时间轴从零重播。
+            tick = replayTick(state.gestureSeq, state.stopSeq),
         )
         RendererKind.THREE -> ThreeOverlay(
             active = active,

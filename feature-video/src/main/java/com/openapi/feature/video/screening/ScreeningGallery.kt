@@ -21,6 +21,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,7 +48,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * 没通就报错误 + 重试，通了没数据就是空——这里没有任何随包样例数据。
  *
  * 与设计稿一致的点：
- * - 封面用双列受控瀑布流（按各自的宽高比），不是等高卡片；
+ * - 封面用三列受控瀑布流（按各自的宽高比），不是等高卡片；
  * - 图集内是规则缩略图网格，点第 N 张就从第 N 张全屏，返回还在原来的滚动位置（列表状态由
  *   `rememberLazyListState` 持有，没有被重建）；
  * - 全屏支持左右滑动、双指缩放、位置计数；缩放后拖动查看细节。
@@ -73,15 +74,19 @@ internal fun ScreeningGallery(
 
     val pagerScope = rememberCoroutineScope()
     val covers = remember(channelParam) {
-        FeedPager(pagerScope, fetch = { start -> store.albums(channelParam ?: "", start) })
+        // 图集列表级不带搜索：旧 ImgChannleBodyFragment 的 URL 就没有 keyword 槽位，
+        // 服务端这个接口也从没按 keyword 查过——搜索只接在真正支持的四个列表页上。
+        FeedPager(pagerScope, fetch = { start, _ -> store.albums(channelParam ?: "", start) })
     }
     val selected = album
     var tailItemUrl by remember(selected) { mutableStateOf<String?>(null) }
     val shots = remember(selected) {
-        FeedPager(pagerScope, fetch = { start ->
-            val itemUrl = tailItemUrl
-            if (itemUrl == null) store.albumImages(selected?.imageListKey() ?: "", start)
-            else store.imageItemPage(itemUrl, start)
+        FeedPager(pagerScope, fetch = { start, keyword ->
+            // 尾续只对「没有搜索词」生效（用户 2026-11-26：走到尾续后新搜索被静默丢词——
+            // 旧写法只看 tailItemUrl，置位后 keyword 再也进不了请求）。带词一律走回
+            // img/items/img.json；回到无词态才继续 item/page.json 的尾续。
+            if (albumImagesUseTail(tailItemUrl, keyword)) store.imageItemPage(tailItemUrl!!, start)
+            else store.albumImages(selected?.imageListKey() ?: "", start, keyword)
         })
     }
     // 没有频道参数或没有册子参数就没有可请求的 key：不发无意义的请求，直接给空态
@@ -149,15 +154,25 @@ internal fun lightboxImageUrl(shot: RemoteEntry): String? =
 /** item/page.json 的 key 是尾部图片行自己的 actionUrl。 */
 internal fun galleryTailItemUrl(shot: RemoteEntry?): String? =
     shot?.actionUrl?.takeIf { it.isNotBlank() }
+/**
+ * 封面瀑布流的列数。旧 View 版图集（`ImgChannleBodyFragment` 那条链）网格 span 本来就是 3，
+ * Compose 迁移时手写瀑布流写成 2 列，和旧版、和同 App 其它图集页都对不上（台账 A27）。
+ * 抽成常量 + [albumCoverColumn] 纯函数：列分配是纯索引算术，能被 JVM 单测钉住。
+ */
+internal const val ALBUM_COVER_COLUMNS = 3
+
+/** 第 [index] 个封面落在哪一列：按列轮转，列内保持服务端返回顺序。 */
+internal fun albumCoverColumn(index: Int): Int = index % ALBUM_COVER_COLUMNS
+
+/** 第 [column] 列的封面（保持原顺序）。[items] 为服务端返回的完整列表。 */
+internal fun <T> albumCoverColumnItems(items: List<T>, column: Int): List<T> =
+    items.filterIndexed { index, _ -> albumCoverColumn(index) == column }
 
 @Composable
 private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteEntry) -> Unit, onExit: () -> Unit) {
     val listState = state
     val seen = remember { mutableSetOf<String>() }
-    LaunchedEffect(listState, pager) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .distinctUntilChanged().collect { index -> if (index >= pager.items.size - 6) pager.loadMore() }
-    }
+    feedShouldLoadMore(listState, pager)
     val shown = pager.items
     FeedListShell(
         pager = pager,
@@ -167,7 +182,9 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
         detail = feedToolbarDetail(pager.loading, shown.size, "本"),
     ) {
         item {
-            Text("一册一个地方，\n翻到最后一张为止。", color = White, fontSize = 37.sp, lineHeight = 42.sp, fontWeight = FontWeight.Black)
+            // 同声音馆：单句限一行，不硬折行（台账 A29）。
+            Text("一册一地方，翻到末页。", color = White, fontSize = ScreeningTypography.hero, lineHeight = ScreeningTypography.heroLineHeight,
+                fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
             FeedError(pager.error, pager::reload)
             Spacer(Modifier.height(12.dp))
             // 首屏加载只留扫光骨架一种信号，不再叠转圈（用户点过名）
@@ -179,25 +196,27 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
             item { Text("这里还没有图集，返回换个频道试试。", Modifier.padding(14.dp), color = Muted) }
         }
         if (shown.isNotEmpty()) item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                repeat(2) { column ->
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        shown.filterIndexed { index, _ -> index % 2 == column }.forEachIndexed { index, book ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(ALBUM_COVER_COLUMNS) { column ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        albumCoverColumnItems(shown, column).forEachIndexed { index, book ->
                             Column(Modifier.enterFeedItem(seen, book.key, index).pressable(Tile) { onOpen(book) }) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(book.ratio.coerceIn(0.6f, 1.7f))) {
                                     EntryCover(book, Modifier.matchParentSize())
                                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33141729), Ink))))
+                                    // 三列后列宽只有原来的 2/3：徽标和标题都要收一档，
+                                    // 否则 11.sp 徽标加 19.sp 标题会挤在 1/3 屏宽里互相顶掉。
                                     if (book.description.isNotBlank()) {
                                         Text(
                                             book.description,
-                                            Modifier.align(Alignment.TopEnd).padding(8.dp)
-                                                .background(Ink.copy(alpha = .72f), RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                                .background(Ink.copy(alpha = .72f), RoundedCornerShape(5.dp))
+                                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                                            fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Column(Modifier.align(Alignment.BottomStart).padding(11.dp)) {
-                                        Text(book.title, color = White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(Modifier.align(Alignment.BottomStart).padding(9.dp)) {
+                                        Text(book.title, color = White, fontSize = ScreeningTypography.item, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -206,7 +225,8 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
                 }
             }
         }
-        item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, pager.loading && shown.isEmpty()) }
+        item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore,
+            pager.loading && shown.isEmpty(), empty = shown.isEmpty()) }
     }
 }
 
@@ -214,10 +234,7 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
 private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Unit, onOpen: (Int) -> Unit) {
     val state = rememberLazyListState()
     val seen = remember { mutableSetOf<String>() }
-    LaunchedEffect(state, pager) {
-        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .distinctUntilChanged().collect { index -> if (index >= pager.items.size - 9) pager.loadMore() }
-    }
+    feedShouldLoadMore(state, pager)
     val shots = pager.items
     FeedListShell(
         pager = pager,
@@ -225,6 +242,8 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Uni
         title = book.title,
         onBack = onBack,
         detail = feedToolbarDetail(pager.loading, shots.size, "张"),
+        // 搜索（用户点名）：对齐旧 ImgChannelImgListFragment——img/items/img.json 带 keyword。
+        searchable = true,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
     ) {
         item {
@@ -232,7 +251,7 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Uni
                 EntryCover(book, Modifier.matchParentSize())
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Ink))))
                 Column(Modifier.align(Alignment.BottomStart).padding(19.dp)) {
-                    Text(book.title, color = White, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black,
+                    Text(book.title, color = White, fontSize = ScreeningTypography.featureTitle, lineHeight = ScreeningTypography.featureTitleLineHeight, fontWeight = FontWeight.Black,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (book.description.isNotBlank()) Text(book.description, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -243,9 +262,11 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Uni
                 ListSkeleton(rows = 2, rowHeight = 120.dp)
             }
         }
-        if (!pager.loading && shots.isEmpty()) item { Text("这一册还没有图片，返回换一册。", Modifier.padding(14.dp), color = Muted) }
+        // 空态按搜索态分支（用户 2026-11-26：搜 0 结果仍印列表口径，看不出是「没搜到」）。
+        if (!pager.loading && shots.isEmpty()) item { Text(feedEmptyCopy(pager.keyword, "这一册还没有图片，返回换一册。"), Modifier.padding(14.dp), color = Muted) }
         items(shots.chunked(3)) { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEachIndexed { column, shot ->
                     val index = shots.indexOf(shot)
                     Box(
@@ -267,9 +288,12 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Uni
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+                // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
+                FeedGridAdSlot(shots.indexOf(row.last()))
+            }
             Spacer(Modifier.height(5.dp))
         }
-        item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore) }
+        item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = shots.isEmpty()) }
     }
 }
 
@@ -281,6 +305,7 @@ private fun Lightbox(
     onMove: (Int) -> Unit,
     onTail: (RemoteEntry) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val pager = rememberPagerState(initialPage = start.coerceIn(shots.indices)) { shots.size }
     var chrome by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -343,6 +368,18 @@ private fun Lightbox(
                 // 「收藏 / 下载」两个键以前是空实现（点了没反应），随死代码一并撤掉；
                 // 做真功能时再加回来。
                 Spacer(Modifier.weight(1f))
+                // 分享（A40 用户 2026-11-26）：发当前这一张的身份地址；没有地址不出现按钮。
+                val shareShot = shots.getOrNull(pager.currentPage)
+                val shareUrl = shareShot?.let { lightboxImageUrl(it) }
+                if (!shareUrl.isNullOrBlank()) {
+                    IconButton(onClick = {
+                        com.openapi.common.ui.share.ShareKit.shareText(
+                            context, shareUrl, subject = shareShot.title,
+                        )
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "分享", tint = White)
+                    }
+                }
                 Text("双指缩放 · 左右滑动", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically))
             }
         }

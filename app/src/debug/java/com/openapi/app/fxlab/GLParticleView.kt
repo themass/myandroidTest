@@ -13,6 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import com.openapi.feature.camerafx.StickerPlacementPx
+// 模拟内核现在只有一份，在主线的 fx 粒子通道里（Lab 不再自带一份——两份 sim = 漂移源头，
+// 而 Lab 的读数必须是将来会上线的那份代码的读数）。
+import com.openapi.feature.companion.fx.particles.FxParticleSim
+import com.openapi.feature.companion.fx.particles.ParticleKind
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

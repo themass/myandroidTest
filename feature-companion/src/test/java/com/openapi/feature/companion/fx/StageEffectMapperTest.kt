@@ -50,9 +50,11 @@ class StageEffectMapperTest {
     fun everyRegisteredAssetExistsOnDisk() {
         // 白名单与资产文件必须同步：词表加了 id 但忘放 JSON，运行时永远「加载…」，
         // 单测先把这层钉住（src/main/assets 从测试工作目录直达）。
+        // 6a 粒子通道的条目**没有 json**（由 FxParticleSim 出图）——按通道分支跳过；
+        // 「通道条目不该有 json」反向钉在 StageParticleChannelTest。
         val assetsDir = java.io.File("src/main/assets/fx")
         assertTrue("找不到 $assetsDir.absolutePath", assetsDir.isDirectory)
-        for (spec in FxAssets.all) {
+        for (spec in FxAssets.all.filter { !it.particleChannel }) {
             val f = java.io.File(assetsDir, "${spec.assetId}.json")
             assertTrue("缺资产：${spec.assetId}", f.isFile)
             assertTrue("${spec.assetId} 超过 100KB", f.length() <= 100_000L)

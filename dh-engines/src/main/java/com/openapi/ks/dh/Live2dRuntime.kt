@@ -35,7 +35,7 @@ class Live2dRuntime internal constructor(
     private val modelDirName: String,
     private val modelJsonName: String,
     private val viewBuilder: ViewBuilder? = null,
-) {
+) : Live2dNativeOwnership.Evictable {
 
     /** Everything [Live2dRuntime] needs from the outside world; tests inject a fake. */
     internal interface Env {
@@ -75,6 +75,8 @@ class Live2dRuntime internal constructor(
     private var started = false
     private var released = false
     private var gazeCaptured = false
+    /** EGL 重建自恢复决策层（buildGlView 期创建；GL 线程读写，主线程只在 changeModel 投递时读）。 */
+    private var glSceneRef: Live2dGlSceneRenderer? = null
 
     /**
      * 改 Cubism 场景的 JNI 调用（expression / mouth / gaze 触点）必须与
@@ -128,34 +130,46 @@ class Live2dRuntime internal constructor(
         JniBridgeJava.SetContext(appContext ?: host.applicationContext)
         val modelPath = File(root, modelDirName).absolutePath + File.separator
         val json = modelJsonName
-        var modelLoadedOnGl = false
+        // EGL 重建自恢复（真机潜在白屏，2026-11-28 P0-A 排查取证）：旧版 modelLoadedOnGl
+        // 闩锁只上装首次 surface——GLSurfaceView 默认不保留 EGL context，后台回前台 /
+        // surface 重建后 Cubism 的纹理/着色器句柄全失效且不重载，舞台永黑不自愈。
+        // 现在每次 onSurfaceCreated 都重新上装**当前**模型；决策层纯 JVM 单测钉死
+        // （Live2dGlSceneRendererTest）。fork .so 的 OnStart 幂等 + ChangeModelTo
+        // 先载后拆，重复 prepare 安全（见 live2d-native-fork.patch）。
+        val glScene = Live2dGlSceneRenderer(
+            onSurfaceCreatedNative = { JniBridgeJava.nativeOnSurfaceCreated() },
+            onSurfaceChangedNative = { w, h -> JniBridgeJava.nativeOnSurfaceChanged(w, h) },
+            onDrawFrameNative = { JniBridgeJava.nativeOnDrawFrame() },
+            prepareScene = { path, modelJson -> prepareLive2dScene(path, modelJson) },
+            ownerQuery = { nativeOwnership.isOwner(this) },
+            onSceneReloaded = {
+                // GL 重建会清掉 native 触摸捕获：复位闩锁，下一次注视重新 capture。
+                gazeCaptured = false
+                Log.i(TAG, "GL scene re-prepared after EGL recreation: $json")
+            },
+            initialModelPath = modelPath,
+            initialModelJson = json,
+        )
         val view = GLSurfaceView(host).apply {
             setEGLContextClientVersion(2)
             setRenderer(object : GLSurfaceView.Renderer {
-                override fun onSurfaceCreated(gl: GL10, config: EGLConfig) {
-                    JniBridgeJava.nativeOnSurfaceCreated()
-                    if (!modelLoadedOnGl) {
-                        modelLoadedOnGl = true
-                        JniBridgeJava.nativeProjectChangeTo(modelPath, json)
-                        JniBridgeJava.nativeAutoBlinkEyes(true)
-                        Log.i(TAG, "model load on GL surface: $json")
-                    }
-                }
+                override fun onSurfaceCreated(gl: GL10, config: EGLConfig) = glScene.onSurfaceCreated()
 
-                override fun onSurfaceChanged(gl: GL10, width: Int, height: Int) {
-                    JniBridgeJava.nativeOnSurfaceChanged(width, height)
-                }
+                override fun onSurfaceChanged(gl: GL10, width: Int, height: Int) =
+                    glScene.onSurfaceChanged(width, height)
 
-                override fun onDrawFrame(gl: GL10) {
-                    JniBridgeJava.nativeOnDrawFrame()
-                }
+                override fun onDrawFrame(gl: GL10) = glScene.onDrawFrame()
             })
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
+        // [ownership] 先登记归属再 OnStart：native 场景是进程级单例，归属登记决定
+        // 谁有权拆它（见 Live2dNativeOwnership；fork v2 的 OnStart 已改幂等）。
+        nativeOwnership.claim(this)
         JniBridgeJava.nativeOnStart()
         // view 还没挂上就允许 setExpression 等调用（先建 view 后触发的顺序在通话页成立），
         // 此刻起所有场景变更走 GL 队列；queueEvent 在 surface 未创建时也会排队给 GL 线程。
         dispatcher = JniDispatcher { block -> view.queueEvent(block) }
+        glSceneRef = glScene
         started = true
         surface = view
         return view
@@ -205,21 +219,31 @@ class Live2dRuntime internal constructor(
     }
 
     /**
-     * 同一块 GLSurfaceView 上换模型目录（不换 View、不拆 Cubism 全流程）。
-     * 通话页切 ATRI/Amadeus/Yuuka 走这条路，避免 replaceWith 整引擎时的黑屏闪一下。
+     * 同一块 GLSurfaceView 上换模型目录（**真机已证实不安全，通话页不得调用**）。
+     *
+     * 2026-12-01 V2279A 黑屏：热切换拆旧模型时断开了已挂接的 EGL window，却没把新
+     * window 接回去——logcat 里 `hotswap model->Amadeus` 后紧跟 SurfaceView
+     * `disconnect` / `EGLNativeWindowType disconnect failed`，之后每帧画到失效窗口，
+     * 切回原形象也不恢复（只有新 Activity/新 GLSurfaceView 才救得回）。预编译 .so
+     * 不改，所以通话页换形象走**引擎实例重建**（feature-companion 的
+     * Live2dModelSwitchPolicy.REBUILD_ENGINE）。本方法保留为模块内部 API/线程纪律测试用。
      */
-    fun changeModel(modelDirName: String, modelJsonName: String = "$modelDirName.model3.json") {
+    internal fun changeModel(modelDirName: String, modelJsonName: String = "$modelDirName.model3.json") {
         if (!started || released || modelDirName.isEmpty()) return
         val root = env.cacheRoot() ?: return
         // 热切换同样过版本闸：native 换模型失败后旧场景已被拆，逐帧渲染空指针 SIGSEGV。
         if (env.gateRejectFor(modelDirName, modelJsonName) != null) return
         val modelPath = File(root, modelDirName).absolutePath + File.separator
         val d = dispatcher ?: return
+        val scene = glSceneRef
         runCatching {
             d.post {
                 runCatching {
-                    JniBridgeJava.nativeProjectChangeTo(modelPath, modelJsonName)
-                    JniBridgeJava.nativeAutoBlinkEyes(true)
+                    // prepareAndTrack：成功才把「当前模型」指向新目录——EGL 重建后的
+                    // 重上装必须装用户切到的那张，而不是回落初始 ATRI（fork 先载后拆，
+                    // 失败时屏幕上还是旧模型，跟踪不能跟着脏）。
+                    if (scene != null) scene.prepareAndTrack(modelPath, modelJsonName)
+                    else prepareLive2dScene(modelPath, modelJsonName)
                 }
             }
         }
@@ -255,6 +279,21 @@ class Live2dRuntime internal constructor(
         }
     }
 
+    /**
+     * 被后来者接管 native 场景时回调（[Live2dNativeOwnership.claim] 内，主线程）。
+     *
+     * 关键：**当场停掉自己的 GL 线程**。native 场景是进程级单例，旧实例的 GLThread 若继续
+     * 逐帧 nativeOnDrawFrame，就是第二个 EGL 上下文在喂同一个 LAppDelegate/LAppLive2DManager
+     * ——真机上既可能崩（fork v2 的 C++ 空守卫只是兜底），也让新形象「加载成功但画不出人」。
+     * 只把 native 拆除让给新人格是不够的（那是 release 侧的守卫）。
+     */
+    override fun onEvictedFromNativeScene() {
+        if (released) return
+        Log.i(TAG, "evicted from native scene — pausing own GL thread")
+        runCatching { surface?.onPause() }
+        started = false
+    }
+
     fun release() {
         if (released) return
         released = true
@@ -263,8 +302,12 @@ class Live2dRuntime internal constructor(
         // libchatwaifu-live2d.so 里 null 解引用。GLSurfaceView.onPause() 会阻塞到 GL 线程退出
         // 渲染循环并释放 EGL surface —— 任何 native 拆除之前必须先执行它。
         runCatching { surface?.onPause() }
+        // [ownership] native 场景是进程级单例：只有当前主人能拆它。被后来者逐出的旧实例
+        // 在这里照常 nativeOnStop/OnDestroy，会 CubismFramework::Dispose 掉新主人正在显示
+        // 的场景（加载成功但画不出人），并与新主人的渲染抢同一单例（真机 2026-11-25）。
+        val ownedHere = nativeOwnership.release(this)
         runCatching {
-            if (started) {
+            if (started && ownedHere) {
                 JniBridgeJava.nativeOnStop()
                 JniBridgeJava.nativeOnDestroy()
             }
@@ -310,6 +353,14 @@ class Live2dRuntime internal constructor(
     }
 
     companion object {
+        /**
+         * 进程级 native 场景归属（`libchatwaifu-live2d.so` 的 LAppDelegate /
+         * LAppLive2DManager 是进程全局单例，堆上却可以活着多个 Live2dRuntime）。
+         * 真机 ADY-AL00 2026-11-25 两类 SIGSEGV 的 Kotlin 侧根因：旧实例 release 时拆掉
+         * 新实例正在渲染的共享场景。claim/release 均在主线程（buildGlView / release）。
+         */
+        private val nativeOwnership = Live2dNativeOwnership()
+
         const val DEFAULT_MODEL_DIR = "ATRI"
         const val REASON_NOT_DOWNLOADED = "未下载"
         const val REASON_NATIVE_MISSING = "native 库缺失"

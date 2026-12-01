@@ -12,7 +12,6 @@ import com.openapi.feature.chat.R
  */
 class ResourceChatStrings(private val context: Context) : ChatStrings {
     override fun historyLoadOlderFailed() = context.getString(R.string.chat_load_older_failed)
-    override fun stoppedNoReply() = context.getString(R.string.chat_stopped_no_reply)
     override fun emptyReply() = context.getString(R.string.chat_empty_reply)
     override fun replyFailed() = context.getString(R.string.chat_reply_failed)
     override fun replyTruncated() = context.getString(R.string.chat_reply_truncated)
@@ -36,4 +35,7 @@ class ResourceChatStrings(private val context: Context) : ChatStrings {
     override fun videoNotMp4() = context.getString(R.string.chat_video_not_mp4)
     override fun locationFailed() = context.getString(R.string.chat_location_failed)
     override fun attachmentLimitReached(max: Int) = context.getString(R.string.chat_attachment_limit_reached, max)
+    override fun turnTimeout() = context.getString(R.string.chat_turn_timeout)
+    override fun previousTurnRunning() = context.getString(R.string.chat_previous_turn_running)
+    override fun steerSendFailed() = context.getString(R.string.chat_steer_send_failed)
 }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「她长什么样」形象列表中文文案（与 values/her_list.xml 同键）。 -->
+<resources>
+    <string name="her_list_section_local">本机形象</string>
+    <string name="her_list_section_trial_live2d">试验形象 · Live2D</string>
+    <string name="her_list_section_trial_vrm">试验形象 · VRM</string>
+
+    <string name="her_status_local">本机</string>
+    <string name="her_status_trial">试验</string>
+    <string name="her_status_trial_ready">试验 · 已就绪</string>
+    <string name="her_status_trial_needs_engine_assets">试验 · 缺引擎素材</string>
+
+    <string name="her_local_hint">点一下就让她用这个形象，之后随时可换回。</string>
+    <string name="her_trial_hint">点一下把这个测试模型装到本机，之后她就用它。</string>
+    <string name="her_trial_installing">正在安装…</string>
+    <string name="her_trial_failed">这个试验形象装不上：%1$s</string>
+    <string name="her_trial_notice">试验形象是只随 debug 构建带的测试模型，不会作为她的形象上架。</string>
+</resources>

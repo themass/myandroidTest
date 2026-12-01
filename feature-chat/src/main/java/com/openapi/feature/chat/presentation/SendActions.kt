@@ -7,6 +7,7 @@ import com.openapi.feature.chat.domain.model.DeliveryStatus
 import com.openapi.feature.chat.domain.model.FileAttachment
 import com.openapi.feature.chat.domain.model.ImageAttachment
 import com.openapi.feature.chat.domain.model.MessageKind
+import com.openapi.feature.chat.domain.model.SteerDisposition
 import com.openapi.feature.chat.domain.repository.ChatRepository
 import com.openapi.speech.audio.AudioPlayer
 import kotlinx.coroutines.CoroutineScope
@@ -42,12 +43,18 @@ internal class SendActions(
         // 生成中：只有纯文字走排队（ChatUiState.queued，FIFO，回合自然结束后由
         // ReplyStreamer 取队首续发）。编辑/附件/位置维持旧的「生成中不能发」闸：
         // 编辑的目标消息可能已被这一轮改变，附件要等上传窗口，都不适合插进队列。
-        if (snapshot.sending) {
-            if (editingId == null && drafts.isEmpty() && snapshot.locationDraft == null && text.isNotEmpty()) {
-                state.update { it.copy(input = "") }
-                sendText(text)
+        // 判据来自 [ChatTurnGate]（读侧唯一入口）；text.isEmpty() 的特例留在这里：
+        // 空输入能走到这里只可能是草稿撑起了 canSend。
+        when (ChatTurnGate.of(snapshot).sendPath()) {
+            ChatTurnGate.SendPath.BlockedTurnRunning -> return
+            ChatTurnGate.SendPath.Queue -> {
+                if (editingId == null && drafts.isEmpty() && snapshot.locationDraft == null && text.isNotEmpty()) {
+                    state.update { it.copy(input = "") }
+                    sendText(text)
+                }
+                return
             }
-            return
+            ChatTurnGate.SendPath.Direct -> Unit
         }
         if (editingId != null && drafts.isEmpty()) {
             submitEdit(editingId, text)
@@ -100,10 +107,13 @@ internal class SendActions(
 
     fun sendText(text: String) {
         if (text.isBlank()) return
-        if (state.value.sending) {
-            // 生成中不直发：按 Enter 顺序入队（FIFO），回合**自然结束**后由
-            // ReplyStreamer 取队首续发；用户点停止会清空队列（见 ReplyStreamer.cancel）。
-            state.update { it.copy(queued = it.queued + text) }
+        val gate = ChatTurnGate.of(state.value)
+        if (gate.textSendPath() == ChatTurnGate.SendPath.Queue) {
+            // 排队模式（D1 开关的另一侧）：生成中不直发——按 Enter 顺序入队（FIFO），
+            // 回合**自然结束**后由 ReplyStreamer 取队首续发；普通停止保留队列但不会自动续发。
+            // A40：入队即带本机 id——「插话」要把这个 id 当 clientMessageId 提交给服务端，
+            // 气泡与队列条目从此同一个 id，异步回执回来也不会错位。
+            state.update { it.copy(queued = it.queued + QueuedText(id = "q-" + System.nanoTime(), text = text)) }
             return
         }
         val now = System.currentTimeMillis()
@@ -115,7 +125,135 @@ internal class SendActions(
             delivery = DeliveryStatus.SENDING,
         )
         state.update { it.copy(messages = it.messages + user, editingMessageId = null) }
+        if (gate.sending) {
+            // D1 即时发送（默认）：生成中也**直接 submit**——服务端单一裁决
+            // （merged 原地重跑 / queued 排空成新回合），绝不本地排队。
+            // 不走 streamer.stream：那条路带 MigrationGuard，同会话在飞回合会被 409 拦下；
+            // submit 在回合进行中不 409（服务端直接给裁决），接住回合同样复用 noteCaughtTurn。
+            submitNow(text, user.id)
+            return
+        }
         streamer.stream(text, userMessageId = user.id, persistUser = true)
+    }
+
+    /**
+     * 立刻提交这条文字（气泡已在屏上，id = [bubbleId] = clientMessageId），按服务端裁决收尾：
+     * queued/started 登记接住回合（A40 的 noteCaughtTurn 路径原样复用）；
+     * merged/steered 会作为当前事件流的 restarted/input 事件自然到达，这里无事可做；
+     * 失败（网络/旧服务端缺 disposition）把文字放回输入框、撤掉气泡——任何路径都不丢一条用户输入。
+     */
+    private fun submitNow(text: String, bubbleId: String) {
+        scope.launch {
+            val snapshot = state.value
+            val sid = repository.currentSessionId()
+            val result = repository.steerQueuedMessage(
+                sid, text, snapshot.selectedCharacterId, snapshot.selectedRole?.id,
+                clientMessageId = bubbleId,
+            )
+            if (!result.ok) {
+                state.update { s ->
+                    s.copy(
+                        messages = s.messages.filterNot { it.id == bubbleId },
+                        input = if (s.input.isBlank()) text else s.input + "\n" + text,
+                        error = strings.steerSendFailed(),
+                    )
+                }
+                return@launch
+            }
+            when (result.disposition) {
+                // 排空/新开回合：本轮事件流收尾后由 ReplyStreamer 接住展示。
+                // started 时回执带新回合 id（精确锁扣）；queued 时带的是当时在跑的回合
+                // （要跳过它，认之后出现的第一条别的回合）。
+                SteerDisposition.QUEUED -> streamer.noteCaughtTurn(sid, skipTurnId = result.turnId, bubbleId = bubbleId, userServerId = result.messageId, expectedTurnId = null)
+                SteerDisposition.STARTED -> streamer.noteCaughtTurn(sid, skipTurnId = null, bubbleId = bubbleId, userServerId = result.messageId, expectedTurnId = result.turnId)
+                // merged/steered：当前事件流自己会收到 restarted/input 事件，无需额外动作。
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * A40「插话」：把第 [index] 条排队文字**立刻**提交给服务端（不等本轮结束）。
+     *
+     * 服务端按回合阶段裁决（见 ChatRepository.steerQueuedMessage 的契约）：
+     * merged/steered 并进当前回合的事件流（界面什么都不用多做，`turn.restarted`
+     * 会清掉旧半截）；queued/started 由 [ReplyStreamer.noteCaughtTurn] 登记，
+     * 本轮收尾后接住服务端开的新回合。
+     *
+     * 提交失败（网络、服务端拒绝）：这条**放回输入框**并提示——文字绝不丢，
+     * 用户可以改一下再发。气泡同步撤掉（它从未真正发出）。
+     */
+    fun steerQueued(index: Int) {
+        val entry = state.value.queued.getOrNull(index) ?: return
+        // 先原子地摘出队列并插气泡：气泡 id = 队列条目 id = clientMessageId，三合一。
+        state.update { s ->
+            val now = System.currentTimeMillis()
+            s.copy(
+                queued = s.queued.filterNot { it.id == entry.id },
+                messages = s.messages + ChatMessage(
+                    id = entry.id, role = ChatRole.USER, text = entry.text,
+                    createdAtMillis = now, delivery = DeliveryStatus.SENDING,
+                ),
+            )
+        }
+        scope.launch {
+            val snapshot = state.value
+            val sid = repository.currentSessionId()
+            val result = repository.steerQueuedMessage(
+                sid, entry.text, snapshot.selectedCharacterId, snapshot.selectedRole?.id,
+                clientMessageId = entry.id,
+            )
+            if (!result.ok) {
+                // 放回输入框（同「撤回」的行为），撤掉那条永远不会完成的气泡。
+                state.update { s ->
+                    s.copy(
+                        messages = s.messages.filterNot { it.id == entry.id },
+                        input = if (s.input.isBlank()) entry.text else s.input + "\n" + entry.text,
+                        error = strings.steerSendFailed(),
+                    )
+                }
+                return@launch
+            }
+            when (result.disposition) {
+                // 排空/新开回合：本轮事件流收尾后由 ReplyStreamer 接住展示。
+                // started 时回执带新回合 id（精确锁扣）；queued 时带的是当时在跑的回合
+                // （要跳过它，认之后出现的第一条别的回合）。
+                SteerDisposition.QUEUED -> streamer.noteCaughtTurn(sid, skipTurnId = result.turnId, bubbleId = entry.id, userServerId = result.messageId, expectedTurnId = null)
+                SteerDisposition.STARTED -> streamer.noteCaughtTurn(sid, skipTurnId = null, bubbleId = entry.id, userServerId = result.messageId, expectedTurnId = result.turnId)
+                // merged/steered：当前事件流自己会收到 restarted/input 事件，无需额外动作。
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * 「停止当前并优先回答最新一条」：将队列中最新输入提到队首、保留其余 FIFO，
+     * 并请求取消当前回合；服务端确认取消后，事件流收尾并续发队首。
+     * 若此刻回合已结束（竞态），直接发送这条最新输入。
+     */
+    fun interruptQueued(index: Int) {
+        val snapshot = state.value
+        val entry = snapshot.queued.lastOrNull() ?: return
+        // UI 只对最新一条暴露此动作；如果旧界面/回调携带了其他 index，也始终执行最新优先语义。
+        if (!streamer.isReplyActive()) {
+            // 没有活跃回合：无需取消，摘下队头直接发（等同正常发送）。
+            state.update { s -> s.copy(queued = s.queued.filterNot { it.id == entry.id }) }
+            val now = System.currentTimeMillis()
+            val user = ChatMessage(
+                id = entry.id, role = ChatRole.USER, text = entry.text,
+                createdAtMillis = now, delivery = DeliveryStatus.SENDING,
+            )
+            state.update { s -> s.copy(messages = s.messages + user) }
+            streamer.stream(entry.text, userMessageId = entry.id, persistUser = true)
+            return
+        }
+        state.update { s ->
+            val rest = s.queued.filterNot { it.id == entry.id }
+            s.copy(queued = listOf(entry) + rest)
+        }
+        // 服务端取消 → 当前流收到 turn.cancelled → Done → runTurn 末尾排空队首（就是这条）。
+        // 失败静默（仓库实现内部记日志）：最坏情况是当前回合跑完才轮到这个队首，顺序仍正确。
+        scope.launch { repository.cancelTurn(repository.currentSessionId()) }
     }
 
     fun attachmentPicked(
@@ -129,7 +267,8 @@ internal class SendActions(
          */
         ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     ) {
-        if (state.value.sending) return
+        // 生成中不接新附件（上传窗口属于下一个回合）——判据见 ChatTurnGate.allowAttachmentPick
+        if (!ChatTurnGate.of(state.value).allowAttachmentPick) return
         scope.launch {
             val keep = stagedBytesStillInUse()
             val outcome = withContext(ioDispatcher) { AttachmentStager.stage(context, kind, uri, keep) }
@@ -177,7 +316,7 @@ internal class SendActions(
     private fun rejectIfOverLimit(kind: MessageKind, staged: StagedAttachment) {
         if (!composer.addDraft(kind, staged)) {
             state.update {
-                it.copy(error = strings.attachmentLimitReached(com.openapi.common.media.MAX_MESSAGE_IMAGES))
+                it.copy(error = strings.attachmentLimitReached(com.openapi.common.media.MAX_IMAGES_PER_MESSAGE_PICK))
             }
         }
     }
@@ -189,7 +328,7 @@ internal class SendActions(
         /** 测试接缝，同 [attachmentPicked]；界面调用方一律用默认值。 */
         ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     ) {
-        if (uris.isEmpty() || state.value.sending) return
+        if (uris.isEmpty() || !ChatTurnGate.of(state.value).allowAttachmentPick) return
         scope.launch {
             val keep = stagedBytesStillInUse()
             for (uri in uris) {
@@ -201,7 +340,7 @@ internal class SendActions(
                         // 剩下几张也解码压缩一遍，白费等用户看着进度条跑完。
                         if (!composer.addDraft(MessageKind.IMAGE, staged)) {
                             state.update {
-                                it.copy(error = strings.attachmentLimitReached(com.openapi.common.media.MAX_MESSAGE_IMAGES))
+                                it.copy(error = strings.attachmentLimitReached(com.openapi.common.media.MAX_IMAGES_PER_MESSAGE_PICK))
                             }
                             return@launch
                         }

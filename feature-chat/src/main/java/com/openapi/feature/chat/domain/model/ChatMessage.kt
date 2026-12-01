@@ -131,7 +131,47 @@ data class ChatMessage(
      * 历史刷新用它把服务端行和本地富内容行（语音/图片）对成同一条；只存在于运行时，不落库。
      */
     val clientMessageId: String? = null,
+    /**
+     * 服务端把这条回复标记为**被中断**（历史 JSON 的 `interrupted`）。
+     *
+     * 与端上的 [pending] 不是一回事：pending 是「本机正在等这一轮」，
+     * interrupted 是「这一轮在服务端被打断过、内容是不完整的」（可能是别的设备、
+     * 也可能是一次网络中断后服务端自己收的尾）。以前这个布尔在 VO 里解析了、
+     * 映射时被丢掉，于是历史里一条半截回复和一条完整回复在端上完全无法区分。
+     */
+    val interrupted: Boolean = false,
+    /**
+     * A43-#10（QUEUE 模式）：这条用户消息来自本地排队队列的**排空续发**——
+     * 气泡是在回合结束后才冒出来的，不带标记用户会以为它丢了（或自己没按过发送）。
+     * 只存在于运行时：历史里的消息没有「刚排空」这回事。渲染见 chatkit `queuedSend`。
+     */
+    val fromQueue: Boolean = false,
+    /**
+     * 「喜欢/不喜欢」（W2 反馈持久化）。取值只有 [Feedback.Like] / [Feedback.Dislike]，null = 无反馈。
+     *
+     * 权威是服务端 `ca_chat_message.feedback` 一列（切换覆盖、null 取消；契约一手核对自
+     * agent-docs main 的 `chat.py::put_feedback`）；历史 JSON **只在有值时带**这个键，
+     * 端上缺键按无反馈解析。只存在于运行时：本地 Room 缓存行不存它
+     * （服务端每次拉历史带回，缓存里再存一份反而会漂）。
+     */
+    val feedback: String? = null,
 )
+
+/**
+ * 反馈取值的单一来源（服务端 `Literal["like","dislike"] | None` 的端侧镜像）。
+ * 字面量只在这里出现一次：解析、乐观更新、映射三处共用，改协议只改这一处。
+ */
+object Feedback {
+    const val Like = "like"
+    const val Dislike = "dislike"
+
+    /** 服务端/脏值归一：认不出的值一律按无反馈，绝不让界面画出一个协议外的选中态。 */
+    fun normalize(raw: String?): String? = when (raw) {
+        Like -> Like
+        Dislike -> Dislike
+        else -> null
+    }
+}
 
 /**
  * 可选人设（服务端 setting_character 表，`/user/setting/character.json`）。

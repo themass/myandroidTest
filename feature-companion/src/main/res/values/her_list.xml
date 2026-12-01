@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  「她长什么样」形象列表（OpenDesign 02）的两档非服务端形象文案（生产态文案，
+  与 FX 面板同一纪律：决策层不硬编码中文，卡片给标识、UI 查资源）。
+  分档标题与状态角标由 HerCardLabels 映射；漏登记由 HerListStringsTest 钉红。
+-->
+<resources>
+    <string name="her_list_section_local">On this device</string>
+    <string name="her_list_section_trial_live2d">Experimental · Live2D</string>
+    <string name="her_list_section_trial_vrm">Experimental · VRM</string>
+
+    <string name="her_status_local">On this device</string>
+    <string name="her_status_trial">Trial</string>
+    <string name="her_status_trial_ready">Trial · ready</string>
+    <string name="her_status_trial_needs_engine_assets">Trial · needs engine assets</string>
+
+    <string name="her_local_hint">Tap to have her use this look; you can switch back any time.</string>
+    <string name="her_trial_hint">Tap to install this test model on this device, then she uses it.</string>
+    <string name="her_trial_installing">Installing…</string>
+    <string name="her_trial_failed">Couldn\'t install this trial model: %1$s</string>
+    <string name="her_trial_notice">Trial looks are test models that ship only in debug builds. They are never published as her looks.</string>
+</resources>

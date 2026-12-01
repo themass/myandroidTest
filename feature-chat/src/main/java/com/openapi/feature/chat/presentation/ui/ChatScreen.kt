@@ -85,10 +85,22 @@ fun ChatScreen(
     voiceStyle: VoiceStyle,
     composerActions: List<ComposerAction>,
     onVoiceStyleChange: (VoiceStyle) -> Unit,
+    /**
+     * D1「生成中发消息」两态开关的回调（值本体在 [ChatUiState.sendMode]，
+     * ChatRoute 负责持久化到 prefs）。不传 = 这一页不提供该设置（开关隐藏）。
+     */
+    onSendModeChange: ((com.openapi.feature.chat.presentation.SendMode) -> Unit)? = null,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
+    /** A36②：停止生成——入口挂在生成中的气泡上（ChatMessageList），不再占用输入栏发送键位。 */
     onStop: () -> Unit,
     onRemoveDraft: (String) -> Unit,
+    /** A36①：从「N 条排队中」徽标里撤回第 index 条（回到输入框）。 */
+    onRemoveQueued: (Int) -> Unit = {},
+    /** A40：「插话」——把第 index 条排队文字立刻提交服务端。 */
+    onPromoteQueued: (Int) -> Unit = {},
+    /** 停止当前回复并优先回答最新排队消息。 */
+    onInterruptQueued: (Int) -> Unit = {},
     /** 长按草稿托盘里的图片再编辑（S3）。不传 = 该页不提供编辑。 */
     onEditDraftImage: (String) -> Unit = {},
     onCancelEdit: () -> Unit = {},
@@ -125,8 +137,8 @@ fun ChatScreen(
 ) {
     val playback by AudioPlayer.state.collectAsState()
     val identity = state.assistantIdentity()
-    val items = remember(state.messages, playback, state.speakingMessageId, state.likedIds, state.dislikedIds) {
-        ChatItemMapper.map(state.messages, playback, state.speakingMessageId, state.likedIds, state.dislikedIds)
+    val items = remember(state.messages, playback, state.speakingMessageId, state.feedback) {
+        ChatItemMapper.map(state.messages, playback, state.speakingMessageId, state.feedback)
     }
     val byId = remember(state.messages) { state.messages.associateBy { it.id } }
     // stringResource 不能在 remember 的计算块里调用（@DisallowComposableCalls），先取出来
@@ -170,8 +182,9 @@ fun ChatScreen(
             recording = state.recording,
             transcribing = state.transcribing,
             liveTranscript = state.partialText,
-            // followup 队列的可见反馈：输入栏上方「N 条排队中」
-            queuedCount = state.queued.size,
+            // followup 队列的可见反馈：输入栏上方「N 条排队中」徽标（可展开撤回）。
+            // chatkit 只画文字（按 index 回调），QueuedText 的本机 id 留在 feature-chat。
+            queued = state.queued.map { it.text },
         )
     }
     val voiceLevel by com.openapi.speech.audio.VoiceRecorder.level.collectAsState()
@@ -197,22 +210,15 @@ fun ChatScreen(
                 onMenuClick = onMenuClick,
             )
 
-            if (state.hasMoreHistory) {
-                TextButton(
-                    onClick = onLoadOlder,
-                    enabled = !state.loadingOlder,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        stringResource(if (state.loadingOlder) R.string.chat_loading_older else R.string.chat_load_older),
-                        color = AppColors.Primary,
-                    )
-                }
-            }
+            // 「加载更早」不再有常驻按钮（任务 4）：滚到顶自动加载，
+            // 加载进行中由列表顶部的细进度条报告（见 ChatMessageList 的 loadingOlder）。
 
             ChatMessageList(
                 items = items,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                hasMoreHistory = state.hasMoreHistory,
+                loadingOlder = state.loadingOlder,
+                onLoadOlder = onLoadOlder,
                 selection = selection,
                 attachmentActions = AttachmentActions::actionsFor,
                 attachmentInfo = { target -> AttachmentActions.infoFor(appContext, target) },
@@ -250,10 +256,18 @@ fun ChatScreen(
                     val message = byId[item.id] ?: return@ChatMessageList
                     when (action) {
                         MessageAction.Delete -> deleteTarget = message
-                        MessageAction.Dislike -> feedbackTarget = message
+                        // 踩有两层意思，都要发生：①评价本身（like|dislike 落库，走 onMessageAction →
+                        // ViewModel 的乐观写）；②可选的文字评论（弹框，旧表单链路）。
+                        // 只弹框不记账的话，用户点完踩直接关掉框，评价就丢了。
+                        MessageAction.Dislike -> {
+                            onMessageAction(message, action)
+                            feedbackTarget = message
+                        }
                         else -> onMessageAction(message, action)
                     }
                 },
+                // A36②：停止生成挂在正在生成的气泡下方，发送键位让给发送（不再一进生成中就变取消键）
+                onStopGenerating = onStop,
                 emptyContent = {
                     // 读失败不能画成空会话：那和「历史被清空」没有区别。
                     when (val empty = emptyStateFor(state)) {
@@ -288,8 +302,10 @@ fun ChatScreen(
                 onVoiceStyleChange = onVoiceStyleChange,
                 onTextChange = onInputChange,
                 onSend = onSend,
-                onStop = onStop,
                 onRemoveDraft = onRemoveDraft,
+                onRemoveQueued = onRemoveQueued,
+                onPromoteQueued = onPromoteQueued,
+                onInterruptQueued = onInterruptQueued,
                 onEditDraftImage = onEditDraftImage,
                 onVoiceStart = onVoiceRecordStart,
                 onVoiceStop = onVoiceRecordStop,
@@ -327,6 +343,8 @@ fun ChatScreen(
             onRename = onRenameSession,
             onDelete = onDeleteSession,
             onClearCurrent = onClearConversation,
+            sendMode = state.sendMode,
+            onSendModeChange = onSendModeChange,
             onDismiss = { onSessionsVisibleChange(false) },
         )
     }

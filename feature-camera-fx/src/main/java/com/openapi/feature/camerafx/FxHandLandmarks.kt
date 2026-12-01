@@ -23,3 +23,7 @@ val HAND_CONNECTIONS: Array<IntArray> = arrayOf(
 
 /** 指尖索引，供手势启发式用。 */
 val HAND_FINGER_TIPS: IntArray = intArrayOf(4, 8, 12, 16, 20)
+
+/** 拇指尖 / 食指尖：手指框的两个角来源（交互参考 finger-frame-effect-ai，只借设计不借代码）。 */
+const val THUMB_TIP = 4
+const val INDEX_TIP = 8

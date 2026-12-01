@@ -10,6 +10,7 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -27,6 +28,13 @@ data class FaceFx(
     val headTop: Point2d?,
     val eyeLine: Segment2d?,
     val tiltDeg: Float,
+    /**
+     * 唇锚点 = 外唇 landmark 均值（[mouthAnchor]），每帧算一次挂在帧上。
+     *
+     * 挂在这里而不是让贴纸层每帧自己均值：面板判定、预览绘制、HUD 必须用同一个数，
+     * 否则「同一张贴纸在两个地方位置不同」这种 bug 查起来极贵。
+     */
+    val mouth: Point2d? = null,
 )
 
 data class PoseFx(val segments: List<Segment2d>)
@@ -64,16 +72,29 @@ data class FrameFx(
  *
  * 线程：CameraX analysis executor。结果经 [onFrame] 交给 StateFlow（线程安全）。
  * 背压：KEEP_ONLY_LATEST + inFlight 丢帧——识别慢于 30fps 是预期，绝不排队积压。
+ *
+ * 关闭：[close] 把模型释放排入 [analysisExecutor]（见 [FxCloseGate]）。
+ * **调用方纪律：先 [close] 再 `analysisExecutor.shutdown()`，且 dispose 时先解绑相机**——
+ * 顺序走反就是真机 SIGSEGV 的原样复刻。
  */
 class FxAnalyzer(
     private val context: Context,
+    private val analysisExecutor: Executor,
     private val onFrame: (FrameFx) -> Unit,
     private val onFatal: (String) -> Unit,
     /** 姿态/手部每 N 帧跑一次（脸每帧都跑）：三模型全帧 ~12fps，降半 pose+hand 换帧率。 */
     private val poseEvery: Int = 2,
+    /**
+     * 预览画面回调（真机 P0-A：通话页小窗换「分析帧直绘」路径，见 CameraFxGrantedContent
+     * 的 [framePreview]）。收到的是**正立、未镜像、已裁到 crop** 的帧，长边 ≤ [PREVIEW_MAX_DIM]；
+     * 所有权移交调用方（不回收，交给 GC）。在 detect 之前发布——模型慢/挂不影响预览。
+     */
+    private val onPreviewFrame: ((android.graphics.Bitmap) -> Unit)? = null,
 ) : ImageAnalysis.Analyzer {
 
     private val inFlight = AtomicBoolean(false)
+    /** 关闭协议（纯 JVM 决策层，FxCloseGateTest 钉死）：closed 标志 + 释放排入分析队列。 */
+    private val closeGate = FxCloseGate(this::releaseModels)
     private var face: FaceLandmarker? = null
     private var pose: PoseLandmarker? = null
     private var hand: HandLandmarker? = null
@@ -94,7 +115,9 @@ class FxAnalyzer(
         emptyList()
 
     override fun analyze(image: ImageProxy) {
-        if (disabled) {
+        // 关闭已开始（模型可能已排队释放）：入口直接丢帧，绝不进 detectForVideo。
+        // 崩溃真因就是漏了这一段——见 FxCloseGate 的注释。
+        if (closeGate.isClosed() || disabled) {
             image.close()
             return
         }
@@ -121,6 +144,9 @@ class FxAnalyzer(
                 android.graphics.Bitmap.createBitmap(full, crop.left, crop.top, crop.width(), crop.height())
                     .also { full.recycle() }
             }
+            // 预览直绘路径：在 detect 之前发布（模型慢/挂不断预览），且发布的是**独立副本**
+            // ——bmp 随后照常 recycle，UI 持有的副本归 GC（见构造器 onPreviewFrame 注释）。
+            onPreviewFrame?.let { cb -> cb(previewCopy(bmp)) }
             val mp = BitmapImageBuilder(bmp).build()
             val ipOptions = ImageProcessingOptions.builder().setRotationDegrees(rotation).build()
             val tsNanos = System.nanoTime()
@@ -164,6 +190,18 @@ class FxAnalyzer(
             image.close()
             inFlight.set(false)
         }
+    }
+
+    /**
+     * 预览副本：水平镜像（前摄「用户所见」，与 overlay 的 mirrorX=true 同一口径）
+     * + 长边压缩（[previewDownscaleSize]）。独立于 [bmp]（后者随后 recycle），归 GC。
+     */
+    private fun previewCopy(src: android.graphics.Bitmap): android.graphics.Bitmap {
+        val (w, h) = previewDownscaleSize(src.width, src.height)
+        if (w <= 0 || h <= 0) return src.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        val m = android.graphics.Matrix()
+        m.preScale(-w.toFloat() / src.width, h.toFloat() / src.height)
+        return android.graphics.Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
     }
 
     private fun ensureLoaded() {
@@ -216,6 +254,7 @@ class FxAnalyzer(
         val faces = faceLandmarks.map { lm ->
             val oval = pick(lm, FACE_OVAL)
             val bounds = faceBounds(oval)
+            val lips = pick(lm, FACE_LIPS_OUTER)
             val eyes = if (lm.size > max(FACE_IRIS_CENTER_LEFT, FACE_IRIS_CENTER_RIGHT)) {
                 Segment2d(lm[FACE_IRIS_CENTER_LEFT].toPoint(), lm[FACE_IRIS_CENTER_RIGHT].toPoint())
             } else {
@@ -228,13 +267,15 @@ class FxAnalyzer(
                     FacePolyline(pick(lm, FACE_BROW_RIGHT), closed = false),
                     FacePolyline(pick(lm, FACE_EYE_LEFT), closed = true),
                     FacePolyline(pick(lm, FACE_EYE_RIGHT), closed = true),
-                    FacePolyline(pick(lm, FACE_LIPS_OUTER), closed = true),
+                    FacePolyline(lips, closed = true),
                 ).filter { it.points.size >= 2 },
                 bounds = bounds,
                 headTop = headTopAnchor(oval, bounds),
                 eyeLine = eyes,
                 // HUD 显示用户所见（前摄预览镜像空间）的角度
                 tiltDeg = eyes?.let { lineTiltDegrees(it.a, it.b, mirrorX = true) } ?: 0f,
+                // 胡子贴纸的挂点：复用同一次唇部采样，不再解一遍 landmark。
+                mouth = mouthAnchor(lips),
             )
         }
         val poses = poseLandmarks.map { lm ->
@@ -276,8 +317,16 @@ class FxAnalyzer(
         }
     }
 
-    /** Activity 销毁时调用：释放 native 模型资源。 */
+    /**
+     * 开始关闭：置 closed（后续帧入口丢弃）并把 [releaseModels] 排入 [analysisExecutor]，
+     * 保证释放发生在所有已接受的在途帧之后。幂等；从任意线程调用安全。
+     */
     fun close() {
+        closeGate.closeOn(analysisExecutor)
+    }
+
+    /** 只在分析 executor 上执行（由 [FxCloseGate] 串行保证），与 detect 不交错。 */
+    private fun releaseModels() {
         face?.close()
         pose?.close()
         hand?.close()

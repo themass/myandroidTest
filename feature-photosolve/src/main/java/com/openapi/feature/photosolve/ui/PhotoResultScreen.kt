@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,9 +54,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.openapi.common.ui.theme.AppColors
 import com.openapi.feature.photosolve.R
+import com.openapi.feature.photosolve.SolveTypography
 import com.openapi.feature.photosolve.markdown.MathText
 import com.openapi.feature.photosolve.presentation.PhotoSolveResult
 
@@ -146,66 +149,7 @@ fun PhotoResultScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            SectionLabel(stringResource(R.string.result_question_label))
-            MathText(
-                markdown = result.recognizedQuestion,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 17.sp,
-            )
-
-            if (result.thinking.isNotBlank()) {
-                Spacer(Modifier.height(20.dp))
-                ThinkingSection(result.thinking)
-            }
-
-            if (result.steps.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp))
-                SectionLabel(stringResource(R.string.result_steps_label))
-                result.steps.forEachIndexed { index, step ->
-                    Row(
-                        modifier = Modifier.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        // 编号：accent 色 + 等宽数字，和正文拉开层次（样稿里的 01/02 编号样式）
-                        Text(
-                            String.format("%02d", index + 1),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        MathText(
-                            markdown = step,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp,
-                        )
-                    }
-                }
-            }
-
-            if (result.finalAnswer.isNotBlank()) {
-                Spacer(Modifier.height(20.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = AppColors.SuccessContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(
-                            stringResource(R.string.result_answer_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AppColors.Success,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        MathText(
-                            markdown = result.finalAnswer,
-                            color = AppColors.Success,
-                            fontSize = 18.sp,
-                        )
-                    }
-                }
-            }
+            SolveResultSections(result)
 
             Spacer(Modifier.height(32.dp))
             Button(onClick = onRetake, modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -218,6 +162,81 @@ fun PhotoResultScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.result_exit))
+            }
+        }
+    }
+}
+
+/**
+ * 结果正文：题目 → 思考过程（折叠）→ 步骤 → 答案卡。
+ *
+ * **结果页和历史详情页共用这一份**（历史上两处各写各的，结果页把字号从 20/16/20sp 收到
+ * 17/15/18sp，详情页没跟着改，用户从历史进去看到的还是旧的大字号）。
+ * A42-#1：字号**值**不再写在这里——四档全部取自 [SolveTypography]（question/step/
+ * thinking/answer），这里是唯一的引用点；守卫 `PhotosolveTypographyGuardTest` 钉住
+ * 「页面级不得出现字面量 sp」。
+ */
+@Composable
+fun SolveResultSections(result: PhotoSolveResult, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        SectionLabel(stringResource(R.string.result_question_label))
+        MathText(
+            markdown = result.recognizedQuestion,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = SolveTypography.question,
+        )
+
+        if (result.thinking.isNotBlank()) {
+            Spacer(Modifier.height(20.dp))
+            ThinkingSection(result.thinking)
+        }
+
+        if (result.steps.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            SectionLabel(stringResource(R.string.result_steps_label))
+            result.steps.forEachIndexed { index, step ->
+                Row(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    // 编号：accent 色 + 等宽数字，和正文拉开层次（样稿里的 01/02 编号样式）
+                    Text(
+                        String.format("%02d", index + 1),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    MathText(
+                        markdown = step,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = SolveTypography.step,
+                    )
+                }
+            }
+        }
+
+        if (result.finalAnswer.isNotBlank()) {
+            Spacer(Modifier.height(20.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.SuccessContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        stringResource(R.string.result_answer_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AppColors.Success,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    MathText(
+                        markdown = result.finalAnswer,
+                        color = AppColors.Success,
+                        fontSize = SolveTypography.answer,
+                    )
+                }
             }
         }
     }
@@ -280,22 +299,32 @@ fun ThinkingSection(
         }
         AnimatedVisibility(visible = expanded) {
             Column(Modifier.padding(top = 8.dp)) {
-                // 与正式步骤区分：小一号（14sp）+ secondary 色，样稿里的 supporting 档
+                // 与正式步骤区分：退到 thinking 档 + secondary 色，样稿里的 supporting 档
                 MathText(
                     markdown = thinking,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
+                    fontSize = SolveTypography.thinking,
                 )
             }
         }
     }
 }
 
-/** 折叠时的摘要：第一句，长度受限。 */
-private fun summaryOf(text: String): String {
+/**
+ * 折叠时的摘要：第一句，长度受限。internal 以便单测（排版规则不能只靠肉眼验）。
+ *
+ * 句子结束判定只认中文句读 `。` `；`；半角 `.` 仅当**不是**小数点（前后都是数字，如 `x=1.5`）
+ * 才算句末——否则「设 x=1.5，则……」会被截成「设 x=1.」。
+ */
+internal fun summaryOf(text: String): String {
     val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
     if (firstLine.isEmpty()) return text.trim().take(60)
-    val cut = firstLine.indexOfFirst { it == '。' || it == '；' || it == '.' }
+    val cut = firstLine.indices.firstOrNull { i ->
+        val ch = firstLine[i]
+        ch == '。' || ch == '；' ||
+            (ch == '.' && !(firstLine.getOrNull(i - 1)?.isDigit() == true &&
+                firstLine.getOrNull(i + 1)?.isDigit() == true))
+    } ?: -1
     val sentence = if (cut > 8) firstLine.substring(0, cut + 1) else firstLine
     return if (sentence.length > 80) sentence.take(80) + "…" else sentence
 }
@@ -314,32 +343,18 @@ fun ResultPlaceholder(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 历史详情底部的一排操作。 */
+/** 历史详情底部只保留主操作；管理动作统一收在顶栏「⋯」菜单。 */
 @Composable
 fun HistoryDetailActions(
-    favorite: Boolean,
-    onFavorite: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
     onRetake: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Button(
+        onClick = onRetake,
         modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(onClick = onFavorite, modifier = Modifier.weight(1f)) {
-            Text(stringResource(if (favorite) R.string.history_unfavorite else R.string.history_favorite))
-        }
-        OutlinedButton(onClick = onRename, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.ui_rename))
-        }
-        OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.ui_delete), color = MaterialTheme.colorScheme.error)
-        }
-        Button(onClick = onRetake, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.history_retake))
-        }
+        Icon(Icons.Filled.CameraAlt, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.history_retake), maxLines = 1, softWrap = false)
     }
 }

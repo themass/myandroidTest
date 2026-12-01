@@ -6,7 +6,6 @@ package com.openapi.feature.chat.presentation
  */
 internal class FakeChatStrings : ChatStrings {
     override fun historyLoadOlderFailed() = "S:historyLoadOlderFailed"
-    override fun stoppedNoReply() = "S:stoppedNoReply"
     override fun emptyReply() = "S:emptyReply"
     override fun replyFailed() = "S:replyFailed"
     override fun replyTruncated() = "S:replyTruncated"
@@ -30,4 +29,7 @@ internal class FakeChatStrings : ChatStrings {
     override fun videoNotMp4() = "S:videoNotMp4"
     override fun locationFailed() = "S:locationFailed"
     override fun attachmentLimitReached(max: Int) = "S:attachmentLimitReached:$max"
+    override fun turnTimeout() = "S:turnTimeout"
+    override fun previousTurnRunning() = "S:previousTurnRunning"
+    override fun steerSendFailed() = "S:steerSendFailed"
 }

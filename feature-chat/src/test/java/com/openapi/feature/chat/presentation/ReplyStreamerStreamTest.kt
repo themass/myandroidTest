@@ -85,14 +85,59 @@ class ReplyStreamerStreamTest {
         h.streamer.cancel()
         h.scope.advanceUntilIdle()
         assertEquals(DeliveryStatus.FAILED, h.state.value.messages.first().delivery)
-        // P2-14b：文案走 ChatStrings 端口，JVM 单测里断言取到了哪条标记串；
-        // 真实措辞「未发出」由 :app 的 ResourceChatStringsTest（Robolectric）钉住
-        assertEquals("S:stoppedNoReply", h.state.value.error)
+        // A43-#9：停止后不再弹底部提示——失败的可重试入口在气泡上的 delivery 标（FAILED→重试），
+        // 底部那条「已停止，消息未发出，可点重试」是重复提示，删掉。
+        org.junit.Assert.assertNull("停止后不得再有底部提示", h.state.value.error)
+    }
+
+    // -------------------------------------------------- A43-3 / 设计 20261126 §2 D4：取消乐观化
+
+    /**
+     * 点停止的这一刻本地就收尾：发送键复位（sending=false）、生成中的占位气泡定格
+     * （pending=false）、等待队列保留——不等网络。`cancelTurn` 在后台发，失败也不影响本地。
+     * 旧实现要等 catch 分支跑完（含一次 suspend 的 saveMessage）才更新这几个标志，
+     * 慢网络下「按了停止但界面还在生成」。这里用 runCurrent（不 advance）钉住同步性。
+     */
+    @Test
+    fun stopFinalizesLocallySynchronouslyWithoutWaitingForNetwork() {
+        val flow = flow<ChatStreamEvent> {
+            emit(ChatStreamEvent.Delta("mid", "已经出来的半截"))
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val h = Harness(listOf(user()), flow)
+        h.streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        h.scope.runCurrent()
+        assertTrue("前置：正在生成", h.state.value.streaming)
+
+        h.streamer.cancel()
+        // 只跑当前已排队的恢复任务（catch 分支同步跑完、停在 persistStopped 挂起点前都算）。
+        // 故意**不** advanceUntilIdle：只看停止那一击本身落定了什么，不等后台网络任务。
+        h.scope.runCurrent()
+        assertFalse("停止后发送态必须当场复位", h.state.value.sending)
+        assertFalse("停止后生成态必须当场复位", h.state.value.streaming)
+        val assistant = h.state.value.messages.lastOrNull { it.role == ChatRole.ASSISTANT }
+        assertTrue("占位气泡必须当场定格（不再是 pending）", assistant != null && !assistant.pending)
+        assertTrue("已显示的文字不能丢", assistant != null && assistant.text.isNotEmpty())
+        // 后台那条服务端取消照常发出（不阻塞本地收尾）
+        h.scope.advanceUntilIdle()
+        assertEquals("仍要请服务端取消这一轮", listOf(1L), h.repo.cancelledTurns)
+    }
+
+    /** 普通停止保留等待输入，队列不会自行启动。 */
+    @Test
+    fun stopPreservesQueueSynchronously() {
+        val flow = flow<ChatStreamEvent> { kotlinx.coroutines.awaitCancellation() }
+        val h = Harness(listOf(user()), flow)
+        h.streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        h.scope.runCurrent()
+        h.state.value = h.state.value.copy(queued = listOf(QueuedText("q-0", "排队的")))
+
+        h.streamer.cancel()
+        assertEquals(listOf("排队的"), h.state.value.queued.map { it.text })
     }
 
     @Test
-    fun stopAfterSomeDeltasKeepsAssistantTextAndUserSent() {
-        val flow = flow {
+    fun stopAfterSomeDeltasKeepsAssistantTextAndUserSent() {        val flow = flow {
             emit(ChatStreamEvent.Delta("mid", "ABCXYZ"))
             kotlinx.coroutines.awaitCancellation()
         }
@@ -106,6 +151,7 @@ class ReplyStreamerStreamTest {
         h.scope.advanceUntilIdle()
         val assistant = h.state.value.messages.lastOrNull { it.role == ChatRole.ASSISTANT }
         assertTrue(assistant != null && assistant.text.isNotEmpty())
+        assertTrue("停止后的部分回复应有明确状态", assistant?.interrupted == true)
         assertEquals(DeliveryStatus.SENT, h.state.value.messages.first().delivery)
     }
 
@@ -146,7 +192,7 @@ class ReplyStreamerStreamTest {
         }
         val h = Harness(listOf(user()), flow)
         // 生成中用户按了两次 Enter（SendActions.sendText 的落点就是这里）
-        h.state.value = h.state.value.copy(queued = listOf("第二条", "第三条"))
+        h.state.value = h.state.value.copy(queued = listOf(QueuedText("q-2", "第二条"), QueuedText("q-3", "第三条")))
         h.streamer.stream("问", userMessageId = "user-1", persistUser = true)
         h.scope.advanceUntilIdle()
 
@@ -156,11 +202,32 @@ class ReplyStreamerStreamTest {
         val userTexts = h.state.value.messages.filter { it.role == ChatRole.USER }.map { it.text }
         assertEquals(listOf("问", "第二条", "第三条"), userTexts)
         assertFalse("最后一轮也已正常收尾", h.state.value.streaming)
+        // A43-#10：排空续发的气泡带「排队发送」标记（回合结束后才冒出来，不标用户以为丢了）
+        assertTrue(h.state.value.messages.first { it.text == "问" }.fromQueue.not())
+        assertTrue(h.state.value.messages.filter { it.text == "第二条" || it.text == "第三条" }
+            .all { it.fromQueue })
+    }
+
+    // ---------------------------------------------------------------- 停止必须停两端（任务 2）
+
+    /**
+     * 点停止除了杀本地 Job，还必须请服务端取消这一轮——
+     * 否则服务端回合继续跑，下一条吃 409「上一轮回复还没结束」。
+     */
+    @Test
+    fun stopAlsoCancelsTheTurnOnTheServer() {
+        val flow = flow<ChatStreamEvent> { kotlinx.coroutines.awaitCancellation() }
+        val h = Harness(listOf(user()), flow)
+        h.streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        h.scope.runCurrent()
+        h.streamer.cancel()
+        h.scope.advanceUntilIdle()
+        assertEquals("停止要带上当前会话请服务端取消", listOf(1L), h.repo.cancelledTurns)
     }
 
     /**
-     * 用户点停止 = 中断意图明确：排队中的文字必须清空，不能接着起新回合
-     * （排空只挂在自然结束的收尾；停止的 catch 分支 rethrow，走不到那里）。
+     * 用户点停止只终止当前回复：排队文字保留，但不自动起下一回合
+     * （排空只挂在流事件收尾；本地停止的 catch 分支 rethrow，走不到那里）。
      */
     @Test
     fun stopClearsQueueAndDoesNotStartNextTurn() {
@@ -168,12 +235,14 @@ class ReplyStreamerStreamTest {
         val h = Harness(listOf(user()), flow)
         h.streamer.stream("问", userMessageId = "user-1", persistUser = true)
         h.scope.runCurrent()
-        h.state.value = h.state.value.copy(queued = listOf("没发出去的"))
+        h.state.value = h.state.value.copy(
+            queued = listOf(QueuedText("q-x", "第一条等待"), QueuedText("q-y", "第二条等待")),
+        )
         h.streamer.cancel()
         h.scope.advanceUntilIdle()
 
-        assertTrue("停止必须清空排队", h.state.value.queued.isEmpty())
-        assertEquals("停止后不得再起新回合", listOf("问"), h.repo.sentTexts)
+        assertEquals("停止必须保留排队输入", listOf("第一条等待", "第二条等待"), h.state.value.queued.map { it.text })
+        assertEquals("停止后不得自动起新回合", listOf("问"), h.repo.sentTexts)
         assertEquals("队列文字不能变成用户气泡", listOf("问"), h.state.value.messages.map { it.text })
     }
 }

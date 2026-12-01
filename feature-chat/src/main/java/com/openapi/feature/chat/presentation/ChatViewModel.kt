@@ -44,6 +44,12 @@ class ChatViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ChatUiState(selectedRole = roles.selected(), loading = true))
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
+    /**
+     * 乐观删除的墓碑：所有「用服务端历史重建列表」的路径（refresh 合并、兜底对齐、
+     * 加载更早的一页）共享这一份，正在等确认的条目不能被历史带回来。见 [PendingDeletions]。
+     */
+    private val pendingDeletions = PendingDeletions()
+
     private val characterActions = CharacterActions(repository, roles, _uiState, viewModelScope, strings, onSessionChanged = ::refresh)
     private val composer = ComposerActions(_uiState)
     private val streamer = ReplyStreamer(
@@ -63,17 +69,27 @@ class ChatViewModel : ViewModel() {
     )
     private val resend = ResendActions(
         repository, _uiState, viewModelScope, streamer,
-        startAttachments = { m -> attachmentJob = viewModelScope.launch { deliverAttachments(m) } },
+        // 赋值前先取消旧句柄：不取消的话，上一条附件任务变成孤儿——停止按钮只 cancel
+        // 最后一条，之前那条（还在上传）既没人等它也没人能停它，`attachmentActive` 也随之失真。
+        startAttachments = { m -> attachmentJob?.cancel(); attachmentJob = viewModelScope.launch { deliverAttachments(m) } },
     )
     private val send = SendActions(
         repository, _uiState, viewModelScope, composer, streamer,
         submitEdit = { id, text -> submitEdit(id, text) },
-        startAttachmentSend = { m -> attachmentJob = viewModelScope.launch { repository.saveMessage(repository.currentSessionId(), m); deliverAttachments(m, restoreDraftsOnFailure = true) } },
+        // 同 resend：先取消旧任务再起新的，attachmentJob 始终指向唯一在跑的那条。
+        startAttachmentSend = { m -> attachmentJob?.cancel(); attachmentJob = viewModelScope.launch { repository.saveMessage(repository.currentSessionId(), m); deliverAttachments(m, restoreDraftsOnFailure = true) } },
         strings = strings,
     )
-    private val history = HistoryActions(repository, _uiState, viewModelScope, isInFlight = { attachments.isInFlight(it) }, strings = strings)
+    private val history = HistoryActions(
+        repository, _uiState, viewModelScope,
+        isInFlight = { attachments.isInFlight(it) }, strings = strings,
+        pendingDeletions = pendingDeletions,
+    )
     private val feedback = FeedbackActions(_uiState)
-    private val removal = MessageRemoval(repository, _uiState, viewModelScope, reconcile = { fallbackReloadMessages() }, strings = strings)
+    private val removal = MessageRemoval(
+        repository, _uiState, viewModelScope, strings = strings,
+        pending = pendingDeletions,
+    )
     private val imageRetry = ImageRetryActions(repository, _uiState, viewModelScope)
 
     init {
@@ -89,9 +105,24 @@ class ChatViewModel : ViewModel() {
     fun refresh() {
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null, loadError = null) }
-            // 读失败不能静默成空页：那会让「断网」和「历史被清空」看起来一模一样。
-            // 页面照常装配（会话列表、角色都还能用），但把失败原因留下来给消息区渲染。
-            val loaded = runCatching { loadHistory() }
+            // 先把本地快照送进 StateFlow；网络历史和签名图片 URL 都在它之后加载，
+            // 首屏不再等远端响应才出现消息。
+            val initialSessionId = repository.currentSessionId()
+            if (initialSessionId > 0) {
+                val cached = runCatching { repository.cachedMessages(initialSessionId) }.getOrDefault(emptyList())
+                if (cached.isNotEmpty()) {
+                    val cachedVisible = mergePending(cached, initialSessionId)
+                    _uiState.update { current ->
+                        if (repository.currentSessionId() == initialSessionId) {
+                            current.copy(messages = cachedVisible, sessionId = initialSessionId)
+                        } else current
+                    }
+                }
+            }
+            // 首屏先取未换签名 URL 的最新页；图片 URL 在消息已提交到 UI 后单独异步补齐。
+            val loaded = runCatching {
+                repository.loadLatestHistoryPageFast(repository.currentSessionId())
+            }
             val page = loaded.getOrElse { HistoryPage(emptyList(), hasMore = false) }
             val loadError = loaded.exceptionOrNull()?.let(::describeLoadFailure)
             val sessionId = repository.currentSessionId()
@@ -117,6 +148,22 @@ class ChatViewModel : ViewModel() {
                     selectedCharacterId = sessionCharacterId,
                     sessions = sessions,
                 )
+            }
+            if (loadError == null && page.messages.isNotEmpty()) {
+                viewModelScope.launch {
+                    val hydrated = runCatching { repository.hydrateHistoryImages(page.messages) }.getOrNull()
+                        ?: return@launch
+                    val hydratedMessages = mergePending(hydrated, sessionId).associateBy { it.id }
+                    _uiState.update { current ->
+                        if (current.sessionId != sessionId) current
+                        else current.copy(
+                            messages = current.messages.map { currentMessage ->
+                                val resolved = hydratedMessages[currentMessage.id] ?: return@map currentMessage
+                                currentMessage.copy(images = resolved.images)
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -175,6 +222,14 @@ class ChatViewModel : ViewModel() {
      */
     fun onSend() = send.onSend()
 
+    /**
+     * 「生成中发消息」开关（设计 20261126 §2 D1）。值推进 [ChatUiState.sendMode]，
+     * 判定仍只在 [ChatTurnGate] 一处；持久化在 ChatRoute（prefs 是平台能力，ViewModel 不碰 Context）。
+     */
+    fun onSendModeChange(mode: SendMode) {
+        _uiState.update { it.copy(sendMode = mode) }
+    }
+
     /** 纯文字消息：插入用户气泡，然后流式接收回复。 */
     private fun sendText(text: String) = send.sendText(text)
 
@@ -200,6 +255,15 @@ class ChatViewModel : ViewModel() {
         streamer.cancel()
         attachmentJob?.cancel()
     }
+
+    /** A36①：从「N 条排队中」徽标撤回一条排队文字，回到输入框。 */
+    fun onWithdrawQueued(index: Int) = composer.withdrawQueued(index)
+
+    /** A40：「插话」——这条排队文字现在就走服务端（服务端裁决合并/插话/排队/新开）。 */
+    fun onPromoteQueued(index: Int) = send.steerQueued(index)
+
+    /** 停止当前回复并优先回答最新排队消息。 */
+    fun onInterruptQueued(index: Int) = send.interruptQueued(index)
 
     /** 附件发送任务。停止按钮要能同时停掉两者，且两者互不覆盖。 */
     private var attachmentJob: kotlinx.coroutines.Job? = null
@@ -282,8 +346,10 @@ class ChatViewModel : ViewModel() {
             } else {
                 // 服务端历史里没有「失败」这个状态：所有本地标成失败的用户消息，重新加载后都要保留失败标记（可重试），
                 // 不能只保留最后一条。匹配规则：文字相同，且创建时间相差不超过 2 分钟（服务端分配的 id 与本地不同）。
+                // 先剔掉乐观删除挂起中的条目：兜底对齐正是「删了又回来」最容易发生的地方
+                // （删除请求还挂在后台，这一页历史已经到了）。
                 cur.copy(
-                    messages = HistoryMerge.merge(cur.messages, page.messages),
+                    messages = HistoryMerge.merge(cur.messages, pendingDeletions.filter(page.messages)),
                     hasMoreHistory = page.hasMore,
                     sessionId = sessionId,
                 )
@@ -291,12 +357,28 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    /** 点赞切换，返回切换后是否为「已赞」。点赞会取消点踩。 */
-    fun onToggleLike(messageId: String): Boolean = feedback.toggleLike(messageId)
+    /**
+     * 点赞切换（W2 真持久化）。界面先乐观更新，服务端写失败就回滚——用户看到的是
+     * 「点了立刻有反应，写不进去再落回原状」，而不是「等网络回来才动」。
+     * 生成中也允许评上一条（服务端不查回合锁，契约如此）。
+     */
+    fun onToggleLike(messageId: String) = persistFeedback(feedback.toggleLike(messageId))
 
+    /** 点踩切换：与点赞互斥（切换即覆盖），同样先乐观后写服务端。 */
+    fun onToggleDislike(messageId: String) = persistFeedback(feedback.toggleDislike(messageId))
 
-    /** 点踩并提交反馈后调用。点踩会取消点赞。 */
-    fun onDisliked(messageId: String) = feedback.disliked(messageId)
+    /**
+     * 把一次切换写进服务端（`PUT .../feedback`）。
+     * 失败用 [FeedbackActions.rollback] 撤掉覆盖层条目，界面自动落回消息行的服务端真相。
+     */
+    private fun persistFeedback(change: FeedbackChange) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                repository.setFeedback(_uiState.value.sessionId, change.messageId, change.next)
+            }.getOrDefault(false)
+            if (!ok) feedback.rollback(change)
+        }
+    }
 
 
     /**

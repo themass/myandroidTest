@@ -12,6 +12,18 @@ import org.junit.Test
  * 所有预设、认不出来回落默认（持久化的值可能是旧版本写的）。
  */
 class CallThemeTest {
+    @Test
+    fun `cancel and back restore theme while finish keeps preview`() {
+        val original = CallTheme.Default
+        val preview = CallTheme.Presets.last()
+        for (commit in listOf(false, true)) {
+            var current = preview
+            var dismissed = false
+            closePicturePanel(commit, original, { current = it }, { dismissed = true })
+            assertEquals(if (commit) preview else original, current)
+            assertTrue(dismissed)
+        }
+    }
 
     @Test
     fun `默认主题是深海，且三档渐变与旧版常量一致`() {

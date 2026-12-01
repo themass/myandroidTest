@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * 会话、消息的权威数据都在服务端（`/api/chat/...`，设计见服务端 docs/chat-history-server.md）：
  * - 会话 id、消息 id 都是服务端分配的；本地不再生成会话 id；
- * - 历史从服务端按页拉取（[loadHistoryPage]），本地 Room 只是离线缓存，服务端不可达时才读它；
+ * - 历史权威来自服务端按页拉取（[loadHistoryPage]）；Room 先提供首屏快照，服务端不可达时继续离线显示；
  * - 发送时不上传历史，只带 sessionId + 当轮 text。
  *
  * 实现放在 data 层。domain 层只认 [ChatMessage]/[ChatStreamEvent]，看不到协议细节。
@@ -29,6 +29,13 @@ interface ChatRepository {
      * @return 服务端不可达时回退到本地缓存（只对最新一页有意义，此时 hasMore 为 false）
      */
     suspend fun loadHistoryPage(sessionId: Long, beforeId: Long? = null, limit: Int = 30): HistoryPage
+
+    /** Fast path for the latest page: return protocol data before signed image URLs are hydrated. */
+    suspend fun loadLatestHistoryPageFast(sessionId: Long, limit: Int = 30): HistoryPage =
+        loadHistoryPage(sessionId, beforeId = null, limit = limit)
+
+    /** Resolve remote image ids after the first history frame is already visible. */
+    suspend fun hydrateHistoryImages(messages: List<ChatMessage>): List<ChatMessage> = messages
 
     /**
      * 发送一条用户消息，流式接收助理回复。
@@ -77,9 +84,27 @@ interface ChatRepository {
     suspend fun editMessage(sessionId: Long, messageId: String, text: String): Boolean
 
     /**
-     * 删除一条消息。成功后再删除本地缓存。
-     * [messageId] 必须是服务端消息 id；失败返回 false，本地保留该消息。
+     * 删除一条消息（服务端 + 本地缓存）。
+     * [messageId] 必须是服务端消息 id；失败返回 false。
+     * 乐观删除时序下**本地已经先删掉**（见 [deleteLocalMessage]），这里的返回值只告诉
+     * 调用方服务端那一侧删没成——失败时调用方要把气泡放回原位。
      */
+    suspend fun deleteMessage(sessionId: Long, messageId: String): Boolean
+
+    /**
+     * 写「喜欢/不喜欢」（W2 反馈持久化，2026-11-30）。
+     * [feedback] 取值 `"like"` / `"dislike"` / null（null=取消）——与服务端 `Literal[...] | None` 同形，
+     * 契约一手核对自 agent-docs main 的 `chat.py::put_feedback`（幂等、切换覆盖、不可评价 404）。
+     *
+     * @param messageId 必须是服务端消息 id（数字）：`local-assistant-*` 这类没拿到正式 id 的
+     *   气泡发不出去，实现按 false 处理（调用方回滚乐观态）。
+     * @return 服务端接受返回 true；网络失败/404/坏 id 返回 false。
+     *
+     * 默认 false：旧后端（Java 链路）没有这个端点。旧版的「点赞进本地收藏」不是这条链
+     * ——点赞是评价，不是收藏，两个独立意图（遗留的 CHAT_OK 收藏行没有任何界面读取）。
+     */
+    suspend fun setFeedback(sessionId: Long, messageId: String, feedback: String?): Boolean = false
+
     /** 只清本地缓存里该会话的消息（服务端已清空后调用）。 */
     suspend fun clearLocalMessages(sessionId: Long)
 
@@ -110,7 +135,72 @@ interface ChatRepository {
      */
     suspend fun cachedMessages(sessionId: Long): List<ChatMessage>
 
-    suspend fun deleteMessage(sessionId: Long, messageId: String): Boolean
+    /**
+     * 只删本地缓存里的这一条（**不**问服务端）。
+     *
+     * 与乐观删除（[com.openapi.feature.chat.presentation.MessageRemoval]）配套：界面立刻移除、
+     * 本地缓存同步删掉，服务端删除在后台补。如果缓存行留着，「缓存先顶上」的路径
+     * （切会话、兜底对齐）会把这条已经删掉的消息再画出来。
+     * 默认 no-op：旧后端链路没有独立的本地缓存语义，行为与旧版一致。
+     */
+    suspend fun deleteLocalMessage(messageId: String) = Unit
+
+    /**
+     * 请服务端**取消当前回合**（`/v1` 的 `POST /sessions/{id}/cancel`）。
+     *
+     * 为什么必须有：用户点「停止」以前只杀本机的流式任务，服务端那一轮**继续跑**；
+     * 用户接着发下一条就吃 409「上一轮回复还没结束」，于是一次点击换来的是
+     * 「怎么发都失败」。停止意图要让服务端也知道。
+     *
+     * 实现必须**失败即静默**（内部记日志，不外抛、不返回状态）：取消只是尽力而为，
+     * 它失败不能改变本地已经完成的收尾（停止就是停止）。
+     * 旧后端没有这个接口，实现给 no-op。
+     */
+    suspend fun cancelTurn(sessionId: Long)
+
+    /**
+     * A40：把一条**本地 followup 队列**里的文字立刻提交给服务端（「插话」按钮）。
+     *
+     * 服务端按回合阶段裁决（`_SUBMIT_LUA`）：首个 token 前 → `merged`（当前回合原地重跑，
+     * 事件流会来 `turn.restarted`）；输出中且在额度内 → `steered`（注入正在跑的回合）；
+     * 都不行 → `queued`（服务端队列暂存，本轮结束服务端排空成新回合）；若这一瞬间回合
+     * 恰好结束 → `started`（这条直接开新回合）。前两种并进**当前**事件流，无需第二订阅；
+     * 后两种由实现内部订阅下一个回合（见 AgentBackedChatRepository 的待接回合），
+     * 把新回复照常送进 [sendMessageStream] 之外的那条流——调用方只管把它从本地队列移除。
+     *
+     * 失败（网络、409 之外的服务端拒绝）返回 ok=false：调用方必须把这条放回本地队列，
+     * 用户还能撤回或重试，文字绝不丢。
+     */
+    suspend fun steerQueuedMessage(
+        sessionId: Long,
+        userText: String,
+        characterId: Int?,
+        roleId: String?,
+        /**
+         * 本机用户气泡的 id，直接当 clientMessageId 用：服务端按它去重，
+         * [takeCaughtTurn] 的 Done 带回正式 id 后气泡原位换 id。
+         * 按队列 index 定位会在异步回执回来时错位（队列可能已经变了），所以定位靠 id。
+         */
+        clientMessageId: String,
+    ): com.openapi.feature.chat.domain.model.SteerResult
+
+    /**
+     * A40：接住「插话」裁决为 `queued` / `started` 时服务端那一回合的事件流。
+     *
+     * 调用时机必须是**当前回合的事件流刚收尾之后**（[steerQueuedMessage] 返回后先记下，
+     * ReplyStreamer 在本轮流结束时取）：新订阅 = 只看未来事件 + 活跃回合的 snapshot，
+     * 所以晚订阅不会丢字（snapshot 补齐已生成的部分），但早订阅会串台——
+     * [skipTurnId] 就是防串台的：那一条回合（插话时正在跑的那轮）的所有事件一律忽略，
+     * 直到出现**另一个** turn_id 才认作要接的回合（服务端排空队列自动开的新回合）。
+     *
+     * 默认空流：旧后端没有服务端队列，也就没有可接的回合。
+     */
+    fun takeCaughtTurn(
+        sessionId: Long,
+        skipTurnId: String?,
+        userServerId: Long?,
+        expectedTurnId: String? = null,
+    ): Flow<ChatStreamEvent> = kotlinx.coroutines.flow.emptyFlow()
 
     /** 当前会话 id，来自 SP（Constants.CHAT_SESSION）。0 表示还没有会话。 */
     fun currentSessionId(): Long
@@ -169,7 +259,9 @@ interface ChatRepository {
      * **图片的图文消息不要用它**（见 [uploadImage]）。
      *
      * @param placeholderId 本地占位气泡的 id，服务端用它关联这次请求
-     * @return 回复；失败（网络、未登录等）返回 null
+     * @return 收到回复时返回内容；实现若以 nullable 结果表示失败，则返回 null
+     * @throws kotlinx.coroutines.CancellationException 调用协程被取消时原样传播
+     * @throws Exception 实现选择传播网络或服务端失败时原样传播；调用方可读取业务错误详情
      */
     suspend fun sendAttachment(
         sessionId: Long,

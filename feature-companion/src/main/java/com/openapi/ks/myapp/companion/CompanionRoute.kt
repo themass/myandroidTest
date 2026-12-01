@@ -44,6 +44,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.openapi.core.config.CommonConstants
 import com.openapi.common.util.android.PreferenceUtils
 import com.openapi.feature.companion.R
+import com.openapi.feature.companion.fx.FxRowAction
+import com.openapi.feature.companion.fx.StageGestureDebugTrigger
+import com.openapi.feature.companion.fx.fxRowAction
 import com.openapi.core.config.Constants
 import com.openapi.ks.myapp.avatar.AvatarCommand
 import com.openapi.ks.myapp.avatar.AvatarPackStore
@@ -70,9 +73,12 @@ import com.openapi.ks.myapp.dh.DhLabPreferences
 import com.openapi.ks.myapp.dh.DigitalHumanLabHost
 import com.openapi.ks.myapp.dh.OriginalAvatarDemo
 import com.openapi.ks.myapp.dh.OriginalAvatarDemoControls
+import com.openapi.ks.myapp.dh.StageChoice
 import com.openapi.ks.myapp.dh.dhEngineMenuRows
 import com.openapi.ks.myapp.dh.dhEngineSeedHint
 import com.openapi.ks.myapp.dh.mapEnsureFailureMessage
+import com.openapi.ks.myapp.dh.resolveCallStage
+import com.openapi.ks.myapp.dh.herTouchPayloadForRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,8 +87,14 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 
-/** 陪伴界面里能去的页面。聊天是主页面，其余三个从顶部进入。 */
-enum class CompanionPage { CHAT, CHARACTERS, MEMORY, PROFILE_DOC, SETTINGS }
+/**
+ * 陪伴界面里能去的页面。聊天是主页面，其余从顶部进入。
+ *
+ * `PERSONAS` 是 OpenDesign 稿 01「她是谁」的着陆页（tab 首屏，见
+ * [companionLandingPage]），`CHARACTERS` 是聊天页菜单里的旧角色列表——两者
+ * 数据同源（`CharacterListViewModel`），观感与出口不同，先并存。
+ */
+enum class CompanionPage { CHAT, PERSONAS, CHARACTERS, HERS, MEMORY, PROFILE_DOC, SETTINGS }
 
 /**
  * 陪伴界面的完整装配：聊天主页面 + 角色列表 / 记忆 / 偏好三个子页面。
@@ -113,14 +125,18 @@ fun CompanionRoute(
     /** 建会话返回 401 时由 app 层负责跳转登录。 */
     onLoginRequired: (() -> Unit)? = null,
     /**
-     * 通话页右下角人脸贴纸小窗的**内容注入**（组合根 HomeScreen 传
+     * 通话页小窗人脸贴纸的内容注入（组合根 HomeScreen 传
      * `CameraFxStickerPip`）。feature 互不依赖，:feature-companion 不 import
      * :feature-camera-fx（ModuleGraphTest 分层规则）。null = 无小窗。
+     * [stickerAssetId] = 面板选中的「我」贴纸（相机侧白名单校验）；null = 相机侧默认。
      */
-    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit) -> Unit)? = null,
+    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit, stickerAssetId: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val tokenProvider = { PreferenceUtils.getPrefString(context, com.openapi.common.net.http.NetConfig.tokenHeader(), null) }
+    // 着陆页要区分「没登录」与「没加载出来」：判据是 token 在不在，不是错误文案
+    // （没有 token 时服务端必然 401，见 personaLandingContent）。
+    val hasToken = { !tokenProvider().isNullOrBlank() }
     val api = remember(context) {
         HttpCompanionApi(
             baseUrl = CompanionConfig.baseUrl,
@@ -138,7 +154,12 @@ fun CompanionRoute(
         CompanionViewModel.ImageUploader { file, mime -> uploader.upload(file, mime) }
     }
 
-    var page by rememberSaveable { mutableStateOf(CompanionPage.CHAT) }
+    var page by rememberSaveable {
+        mutableStateOf(companionLandingPage(launchCallOnOpen = launchCallOnOpen, scriptCaseId = scriptCaseId))
+    }
+    // HERS 的返回目标取决于从哪进来：着陆页的「呈现形象」→ 回着陆页；聊天页菜单 → 回聊天。
+    // 只有这一份回退状态，仍走 page 状态机，不另起返回栈（见 backTargetFor）。
+    var herBack by rememberSaveable { mutableStateOf(CompanionPage.CHAT) }
     var characterId by rememberSaveable { mutableStateOf(initialCharacterId) }
     // 热启动 adb 再带 script_case：rememberSaveable 不会吃新的 initialCharacterId，显式跟上。
     LaunchedEffect(initialCharacterId, scriptCaseId) {
@@ -157,9 +178,10 @@ fun CompanionRoute(
         },
     )
 
-    // 系统返回键：在子页面时回到聊天页，而不是把整个应用退出（真机上踩到：
+    // 系统返回键：在子页面时回到它进来的地方，而不是把整个应用退出（真机上踩到：
     // 子页面只是 page 状态切换，没有返回栈，返回键会直接回到桌面）。
-    BackHandler(enabled = page != CompanionPage.CHAT) { page = CompanionPage.CHAT }
+    // HERS 回哪里取决于从着陆页还是聊天页进来——去向只由 backTargetFor 决定。
+    BackHandler(enabled = page != CompanionPage.CHAT) { page = backTargetFor(page, herBack) }
 
     // 全屏通话是覆盖层而不是子页面：它要保持房间连接，退出后回到原来的对话现场，
     // 所以不走 CompanionPage 那套"切换页面"的状态。
@@ -169,6 +191,19 @@ fun CompanionRoute(
         onCallActiveChanged(inCall)
         // 离开陪伴页（切标签）时组合退出，兜底复位，别让宿主以为通话还挂着。
         onDispose { onCallActiveChanged(false) }
+    }
+
+    // adb 可触发的舞台手势（**仅 debuggable 包**）：perf 取数要独占窗口里稳定、可复现的触发，
+    // 手点 Lab 面板既不可靠、V2279A 上还滚不到那一行（2026-11-30 装机走查）。
+    // 走的是同一条 emitStageGesture → Gesture 词表，不另起总线；离页即注销，
+    // 不留跨页面的隐藏触发器（否则下一次取数会读到上一次的尾巴）。
+    DisposableEffect(Unit) {
+        val off = if (StageGestureDebugTrigger.isAvailable(context)) {
+            StageGestureDebugTrigger.register(context) { gesture -> chatViewModel.emitStageGesture(gesture) }
+        } else {
+            null
+        }
+        onDispose { off?.invoke() }
     }
 
     // 进通话先要有录音权限：没有就申请；用户拒绝也照样进，只是以静音形态进（她能说，你只能看/打字）。
@@ -205,6 +240,10 @@ fun CompanionRoute(
     }
     LaunchedEffect(launchCallOnOpen) {
         if (launchCallOnOpen) {
+            // 首屏决策只在首次组合生效（rememberSaveable 会还原上次停留的页）：从聊天页
+            // 电话入口进来时显式回到 CHAT，通话覆盖层压在对话现场上，挂断后也回对话，
+            // 不会被上次停留的着陆页挡住（口径同 [companionLandingPage]）。
+            page = CompanionPage.CHAT
             openCall()
             onLaunchCallHandled()
         }
@@ -245,9 +284,38 @@ fun CompanionRoute(
                     modifier = Modifier.fillMaxWidth(),
                     onOpenCall = openCall,
                     onOpenCharacters = { page = CompanionPage.CHARACTERS },
+                    onOpenHers = { page = CompanionPage.HERS },
                     onOpenProfile = { page = CompanionPage.MEMORY },
                     onOpenProfileDoc = { page = CompanionPage.PROFILE_DOC },
                     onMenuClick = onMenuClick,
+                )
+            }
+
+            CompanionPage.PERSONAS -> {
+                // persona 着陆页（OpenDesign 稿 01「她是谁」）：tab 首屏先选人。
+                // 数据与旧角色列表同源（CharacterListViewModel → api.characters），
+                // 不改 API 层；点卡片 = 选定该角色并进 CHAT（选人格的目的是换人说话）。
+                val vm: CharacterListViewModel = viewModel(
+                    factory = viewModelFactory { initializer { CharacterListViewModel(api) } },
+                )
+                val state by vm.state.collectAsStateWithLifecycle()
+                PersonaGridScreen(
+                    state = state,
+                    currentCharacterId = characterId,
+                    hasToken = hasToken(),
+                    onRetry = vm::load,
+                    // 没有 token 时「去登录」接宿主那条既有的登录路径（与建会话 401 同一条）。
+                    onLoginRequired = onLoginRequired,
+                    onPick = {
+                        characterId = it.id
+                        page = CompanionPage.CHAT
+                    },
+                    // 「呈现形象」= 稿 01 → 02 的通道；记下回跳点，返回时回到着陆页
+                    // 而不是聊天页（backTargetFor）。
+                    onOpenHers = {
+                        herBack = CompanionPage.PERSONAS
+                        page = CompanionPage.HERS
+                    },
                 )
             }
 
@@ -266,6 +334,79 @@ fun CompanionRoute(
                     },
                     onBack = { page = CompanionPage.CHAT },
                 )
+            }
+
+            CompanionPage.HERS -> {
+                // her 形象列表（OpenDesign 02）。数据走第二刀那条链：HerRegistryStore 拉
+                // /v1/hers（失败宽出成空表），写只写 DhLabPreferences.callStageChoice——
+                // 通话页的 resolveCallStage 仍是引擎唯一决定点，这里不另起状态。
+                // 点卡现在只打开详情抽屉（叠加层），选用在抽屉里做；her 包下载安装走
+                // HerPackSync（zip→sha256→CharacterAssetPackStore，失败保持本地版本）。
+                val packSync = remember { HerPackSync(context.filesDir, context.cacheDir) }
+                val vm: HerListViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer {
+                            HerListViewModel(
+                                registry = HerRegistryStore(api),
+                                api = api,
+                                prefs = DhLabPreferences(context),
+                                roleId = characterId,
+                                packSync = packSync,
+                                // 本机形象回落的数据源（稿 02 本地回落，2026-11-29）：
+                                // 白名单 ∩ 设备真实存在，扫描在 VM 里挪到 IO 线程。
+                                presentModels = { com.openapi.ks.myapp.dh.live2dPresentModels(context) },
+                                // 试验形象（用户 2026-11-30：现成的 + GitHub 开源的都接进列表，
+                                // 看各 renderer 的效果天花板）。只有 debug 构建列：release APK 里
+                                // 没有这些字节。名单是端上那份 TrialModels，与服务端注册表无关。
+                                trialAvailable = context.applicationInfo.flags and
+                                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
+                                vrmReady = { com.openapi.ks.myapp.dh.TrialVrmModels.readyIds(context) },
+                                // 素材包在不在设备上（清理/未下载）→ 靠素材包的那张 VRM 卡说
+                                // 「缺引擎素材」，而不是「点一下就能换」（走查抓的死卡）。
+                                vrmSlotUsable = { com.openapi.ks.myapp.dh.TrialVrmModels.slotUsable(context) },
+                                trialInstaller = { id ->
+                                    withContext(Dispatchers.IO) {
+                                        val entry = com.openapi.ks.myapp.dh.TrialModels.entry(id)
+                                        val ok = if (entry?.renderer == com.openapi.ks.myapp.dh.DhEngineId.VRM) {
+                                            com.openapi.ks.myapp.dh.TrialVrmModels.install(context, id)
+                                        } else {
+                                            com.openapi.ks.myapp.dh.Live2dTrialModels.install(context, id)
+                                        }
+                                        ok.map { }
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+                val herState by vm.state.collectAsStateWithLifecycle()
+                val detailState by vm.detailState.collectAsStateWithLifecycle()
+                HerListScreen(
+                    state = herState,
+                    onPick = { her -> vm.openDetail(her) },
+                    onFollowDefault = vm::followServerDefault,
+                    // 本机卡点了即用：写 Engine(LIVE2D)+live2dModel 两条既有偏好，回聊天再进通话生效。
+                    onPickLocal = vm::pickLocal,
+                    // 试验卡点了先装再写同一份偏好；失败在列表里明说原因，不写偏好。
+                    onPickTrial = { card -> vm.pickTrial(card) },
+                    // 回跳点取决于从哪进来（着陆页「呈现形象」→ 回稿 01；聊天页 → 回 CHAT）。
+                    onBack = { page = backTargetFor(CompanionPage.HERS, herBack) },
+                )
+                detailState?.let { detail ->
+                    HerDetailSheet(
+                        state = detail,
+                        onUse = { her ->
+                            // 选了即生效：回聊天页再进通话就是新引擎（引擎素材缺失时由既有
+                            // DhEngineDownloadGate / 引擎自判兜底，不在这里重复决策）。
+                            if (vm.pick(her)) {
+                                vm.closeDetail()
+                                page = CompanionPage.CHAT
+                            }
+                        },
+                        onDownload = vm::downloadPack,
+                        onDismiss = vm::closeDetail,
+                    )
+                }
             }
 
             CompanionPage.MEMORY -> {
@@ -329,6 +470,18 @@ fun CompanionRoute(
         var waveOptions by remember { mutableStateOf(loadWaveOptions(context)) }
         var callTheme by remember { mutableStateOf(loadCallTheme(context)) }
 
+        // FX 面板（OpenDesign 03 正式入口；用户 2026-11-29 实机投诉三件套）：
+        // - 氛围循环槽 fxLoopAssetId 放在这里：面板显示的 ✓ 与画面循环的是**同一份状态**，
+        //   再点一次清槽 = 特效真的停（旧实现末帧糊在台上，「再点一次不消失」）。
+        // - 贴纸数据源 = 当前在岗 her 的详情（生产口径）：加载/失败/空/列表四态由
+        //   fxStickerSection 决定画哪块，空不隐藏整节。
+        var fxPanelOpen by rememberSaveable { mutableStateOf(false) }
+        var fxLoopAssetId by remember { mutableStateOf<String?>(null) }
+        var fxStickers by remember { mutableStateOf<List<HerAssetItem>>(emptyList()) }
+        var fxStickersLoading by remember { mutableStateOf(false) }
+        var fxStickersFailed by remember { mutableStateOf(false) }
+        var fxStickerRetry by remember { mutableIntStateOf(0) }
+
         // 标题与字标要用她的真名，不能拿 characterId（如 linche）当人看。通话期间拉一次，
         // 失败就退回「陪伴」——名字拿不到不该挡住通话。
         var agentName by rememberSaveable(characterId) { mutableStateOf("陪伴") }
@@ -365,14 +518,61 @@ fun CompanionRoute(
         val labEnabled = remember(context) { DhLabGate.isEnabled(context) }
         val faceCamPrefs = remember(context) { CompanionFaceCameraPrefs(context) }
         var faceCameraOn by remember { mutableStateOf(faceCamPrefs.enabled) }
+        // 面板「我」区选中的贴纸资产 id；null = 相机模块默认（摸头爱心）。
+        var userSticker by rememberSaveable { mutableStateOf<String?>(null) }
+        val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            faceCameraOn = granted
+            faceCamPrefs.enabled = granted
+            if (!granted) toast(context, "没有相机权限，无法打开预览")
+        }
         val dhPrefs = remember(context) { DhLabPreferences(context) }
-        var callStage by remember { mutableStateOf(dhPrefs.callStage) }
+        // 舞台引擎的唯一选择点（客户端第二刀，persona/her 分层架构 §4「进房」her 半）：
+        // 用户显式选过（原形象 / 某引擎）→ 听用户的；从没选过 → 按该角色默认 her 的
+        // renderer。注册表拉取失败宽出成空表（HerRegistryStore），没有 her / renderer
+        // 认不出 → null = 原来的分层立绘，绝不因为拉取失败换脸或白屏。
+        // 注意 stageChoice 只在引擎菜单里写（行 id 为 null = 显式「原来的形象」）。
+        var stageChoice by remember { mutableStateOf(dhPrefs.callStageChoice) }
+        val herRegistry = remember(api) { HerRegistryStore(api) }
+        val hers by produceState<List<HerSummary>>(initialValue = emptyList(), characterId) {
+            value = withContext(Dispatchers.IO) { herRegistry.hers() }
+        }
+        val callStage = resolveCallStage(stageChoice, characterId, hers)
+        // FX 面板贴纸一节的数据源（生产口径）：当前在岗的服务端 her 的详情 stickers。
+        // 没选服务端 her（本机模型 / 原形象）→ fxHerId null → 面板画诚实空态。
+        val fxHerId = herListSelection(choice = stageChoice, roleId = characterId, hers = hers).selectedHerId
+        LaunchedEffect(fxPanelOpen, fxStickerRetry, fxHerId) {
+            if (!fxPanelOpen) return@LaunchedEffect
+            val id = fxHerId
+            if (id == null) {
+                fxStickers = emptyList()
+                fxStickersLoading = false
+                fxStickersFailed = false
+                return@LaunchedEffect
+            }
+            fxStickersLoading = true
+            fxStickersFailed = false
+            // herDetail 的线程切换在 HttpCompanionApi 内部；失败宽出成 failed 态（面板给重试）。
+            val detail = runCatching { api.herDetail(id) }.getOrNull()
+            if (detail == null) fxStickersFailed = true else fxStickers = detail.stickers
+            fxStickersLoading = false
+        }
         // 用户在菜单里再点已勾选的引擎 = 「解除熔断再试一次」。引擎 id 没变，Compose 不会重组，
         // 所以用计数器重建 LabHost（key），让它重新读隔离状态。
         var engineRetry by remember { mutableIntStateOf(0) }
         // 长按她 → 动作托盘（贴在舞台上的一层薄纱）。只在数字人引擎舞台生效，
         // 「原来的形象」分层立绘保持原样不受影响。
         var actionTrayOpen by rememberSaveable { mutableStateOf(false) }
+        // 「关于画面」型 A sheet（样式/粒子/中央特效/背景分段）——原三点 DropdownMenu 与
+        // 居中 theme Dialog 的落点（设计稿 2026-11-30 §3.2）。状态放在这里而不是通话页内部：
+        // 它和 FX 面板、长按托盘是同一批弹出物，**入口纪律**要在同一处收口（§3.3）。
+        var pictureSheetOpen by rememberSaveable { mutableStateOf(false) }
+        // §3.3 入口纪律：同一时刻只允许一个型 A/B 在场——规则不是一张互斥表，而是**每个入口
+        // 一行**关掉其余（工具盒「盒展开」不算型 A/B，可与它们共存）。
+        fun closeOtherPopups() {
+            fxPanelOpen = false
+            actionTrayOpen = false
+            pictureSheetOpen = false
+        }
         // Live2D 多形象（用户 2026-11-23「demo里有好几个形象，是否可以都集成建立可切换」）：
         // 偏好持久化，托盘「换形象」行在设备上真实存在的模型里循环。
         var live2dModel by remember { mutableStateOf(dhPrefs.live2dModel) }
@@ -381,6 +581,9 @@ fun CompanionRoute(
         // 当前在岗的引擎实例快照（LabHost 在切引擎/切形象时更新，销毁时回 null）。
         // 换装行与换形象行直接调它——引擎内部状态不可观察，靠这个引用把托盘和引擎接上。
         var stageEngine by remember { mutableStateOf<com.openapi.ks.myapp.dh.DigitalHumanEngine?>(null) }
+        // 热切换保留同一引擎引用，单独发布模型名才能让标签和下一次切换读取新值。
+        // Source: https://developer.android.com/develop/ui/compose/state#state-in-composables
+        var stageModel by remember { mutableStateOf<String?>(null) }
         // 换装/换形象后 +1：托盘行尾的当前值需要重组才刷新（引擎状态不是 Compose state）。
         var wardrobeTick by remember { mutableIntStateOf(0) }
         val uiScope = rememberCoroutineScope()
@@ -405,12 +608,21 @@ fun CompanionRoute(
                 val debuggable = context.applicationInfo.flags and
                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
                 if (debuggable) {
-                    rows + DhEngineMenuRow(
-                        id = DhEngineId.LIVE2D,
-                        label = "原创 Live2D Demo",
-                        switches = true,
-                        detail = "debug",
-                        demoModel = OriginalAvatarDemo.MODEL_DIR,
+                    rows + listOf(
+                        DhEngineMenuRow(
+                            id = DhEngineId.LIVE2D,
+                            label = "原创 Live2D Demo",
+                            switches = true,
+                            detail = "debug",
+                            demoModel = OriginalAvatarDemo.MODEL_DIR,
+                        ),
+                        DhEngineMenuRow(
+                            id = null,
+                            label = "数字人样例实验室",
+                            switches = true,
+                            detail = "debug · 离线样例",
+                            demoModel = "__avatar_lab_gallery__",
+                        ),
                     )
                 } else {
                     rows
@@ -519,8 +731,8 @@ fun CompanionRoute(
                         demoSmileEnabled = false
                         demoCapeEnabled = false
                         live2dModel = OriginalAvatarDemo.MODEL_DIR
-                        callStage = DhEngineId.LIVE2D
-                        dhPrefs.callStage = DhEngineId.LIVE2D
+                        stageChoice = StageChoice.Engine(DhEngineId.LIVE2D)
+                        dhPrefs.callStageChoice = StageChoice.Engine(DhEngineId.LIVE2D)
                         DhEngineWatchdog(context).clear(DhEngineId.LIVE2D)
                         engineRetry++
                         toast(context, "原创 Live2D Demo 已就绪")
@@ -554,6 +766,12 @@ fun CompanionRoute(
                     } else selfBands,
                 isAgentSpeaking = callConnection == CallConnection.CONNECTED && uiState.messages.lastOrNull()?.streaming == true,
                 connection = callConnection,
+                // 稿 03 头部状态芯片：数据源就是既有那条 avatarState 状态流，不新造状态。
+                presentationState = uiState.avatarState,
+                // 稿 03 底排版本 pill：能兑现当前舞台的服务端卡；没有服务端卡但舞台是本机
+                // Live2D 模型时，pill 显示模型名（屏幕上是谁就写谁，不编 her id）。
+                herVersionPill = callHerVersionPill(stageChoice, characterId, hers)
+                    ?: if (callStage == com.openapi.ks.myapp.dh.DhEngineId.LIVE2D) live2dModel else null,
                 statusHint = when (uiState.connection) {
                     CompanionConnection.ERROR ->
                         uiState.connectionError ?: uiState.error ?: "连接已断开"
@@ -562,11 +780,11 @@ fun CompanionRoute(
                 },
                 loginRequired = uiState.callLoginRequired,
             ),
-            // 摄像头目前不支持；由按钮显示不可用状态，不注入点击回调。
-            cameraAvailable = false,
             previewState = preview,
-            // 试听按钮只是调试工具：正式包不显示（onPreviewAudio == null 时整行不渲染）。
+            // 试听按钮只是调试工具：正式包（非 debuggable）不显示，labForced 也只在
+            // 调试包内生效——只看 labForced 时，正式包里该值被设上就会露出调试面。
             onPreviewAudio = if (
+                dhPrefs.labForced &&
                 context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
             ) audioPreview::toggle else null,
             waveOptions = waveOptions,
@@ -575,10 +793,14 @@ fun CompanionRoute(
                 saveWaveOptions(context, next)
             },
             faceCameraEnabled = faceCameraOn,
-            onFaceCameraChange = if (labEnabled) {
+            onFaceCameraChange = if (faceCameraPipContent != null && callStage != null) {
                 { on ->
-                    faceCameraOn = on
-                    faceCamPrefs.enabled = on
+                    if (on && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    } else {
+                        faceCameraOn = on
+                        faceCamPrefs.enabled = on
+                    }
                 }
             } else {
                 null
@@ -604,11 +826,30 @@ fun CompanionRoute(
                     chatViewModel.toggleMute()
                 }
             },
-            onToggleCamera = {},
             onSendText = { text ->
                 chatViewModel.onInputChange(text)
                 chatViewModel.send()
             },
+            // 举手键（C7）：她在说=打断（带 heard 前缀回传），空闲=催她主动说话。
+            onRaiseHand = { chatViewModel.raiseHand() },
+            // 稿 03 的 FX 面板正式入口：只要特效能画在某个舞台上（数字人引擎或分层立绘）就给。
+            // 不挂 DhLabGate（2026-11-29 生产口径）。
+            onFxPanel = if (callStage != null || layeredPack != null) {
+                {
+                    closeOtherPopups() // §3.3 入口纪律：开 FX 面板先关其余型 A/B
+                    fxPanelOpen = true
+                }
+            } else null,
+            // 「关于画面」sheet（原三点下拉 + theme Dialog 的落点）。
+            pictureSheetOpen = pictureSheetOpen,
+            onPictureSheetOpenChange = { open ->
+                pictureSheetOpen = false
+                if (open) {
+                    closeOtherPopups()
+                    pictureSheetOpen = true
+                }
+            },
+            onComposerOpening = { closeOtherPopups() },
             avatarContent = avatarSlot,
             // 数字人引擎舞台 = 主角模式（人物铺满整块舞台）；「原来的形象」分层立绘
             // 与圆形头像保持原有分栏布局不变。
@@ -623,10 +864,22 @@ fun CompanionRoute(
                     wardrobeTick++
                 }
             } else null,
-            live2dModelLabel = stageEngine?.modelLabel(),
+            live2dModelLabel = stageModel,
+            localModels = remember(context, stageModel) {
+                localHerCards(com.openapi.ks.myapp.dh.live2dPresentModels(context)).map { it.modelDir }
+            },
+            onPickLocalModel = if (callStage == com.openapi.ks.myapp.dh.DhEngineId.LIVE2D) {
+                { model ->
+                    if (model in com.openapi.ks.myapp.dh.live2dPresentModels(context)) {
+                        live2dModel = model
+                        dhPrefs.live2dModel = model
+                        wardrobeTick++
+                    }
+                }
+            } else null,
             onLive2dModelSwitch = if (callStage != null) {
                 val present = com.openapi.ks.myapp.dh.live2dPresentModels(context)
-                val model = stageEngine?.modelLabel()
+                val model = stageModel
                 if (present.size > 1 && model != null) {
                     {
                         val next = com.openapi.ks.myapp.dh.Live2dModels.next(model, present)
@@ -638,7 +891,9 @@ fun CompanionRoute(
             } else null,
             live2dModelSwitchHint = "只推了这一个形象",
             onEngineMenuClick = { row ->
-                if (row.demoModel != null) {
+                if (row.demoModel == "__avatar_lab_gallery__") {
+                    context.startActivity(android.content.Intent().setClassName(context, "com.openapi.avatar.lab.MainActivity"))
+                } else if (row.demoModel != null) {
                     openOriginalAvatarDemo()
                 } else when (engineGate.actionFor(row)) {
                     EngineClickAction.UNAVAILABLE_REASON -> {
@@ -657,8 +912,11 @@ fun CompanionRoute(
                         if (live2dModel == OriginalAvatarDemo.MODEL_DIR) {
                             live2dModel = dhPrefs.live2dModel
                         }
-                        callStage = row.id
-                        dhPrefs.callStage = row.id
+                        // 菜单里点任何一行都是**显式**表态（含「原来的形象」= row.id null）：
+                        // 存成 StageChoice，服务端 her 从此不再有权决定这个用户的舞台。
+                        val choice = row.id?.let { StageChoice.Engine(it) } ?: StageChoice.Original
+                        stageChoice = choice
+                        dhPrefs.callStageChoice = choice
                     }
                     EngineClickAction.NOT_READY_START_DOWNLOAD -> {
                         val id = row.id
@@ -680,8 +938,9 @@ fun CompanionRoute(
                                             .firstOrNull { it.id == id }
                                         if (now?.available == true) {
                                             DhEngineWatchdog(context).clear(id)
-                                            callStage = id
-                                            dhPrefs.callStage = id
+                                            val choice = StageChoice.Engine(id)
+                                            stageChoice = choice
+                                            dhPrefs.callStageChoice = choice
                                         } else {
                                             toast(context, "$name 素材已下好，但${now?.reason ?: "现在还不能用"}")
                                         }
@@ -724,7 +983,12 @@ fun CompanionRoute(
                             // 点她一下：本地立刻有反馈（舞台脉冲），区域上报给 agent 决定回不回。
                             onTapped = chatViewModel::onAvatarTapped,
                             // 长按她：动作托盘弹出；选了可点动作 = 把文案当用户的话发出去。
-                            onLongPressed = { actionTrayOpen = true }, // 托盘仅保留聊天类动作；换装在收纳盒
+                            // 长按她：动作托盘（型 B）弹出；选了可点动作 = 把文案当用户的话发出去。
+                            // 托盘只剩聊天类动作——换装/换形象在工具盒「关于她」段（§4.3）。
+                            onLongPressed = {
+                                closeOtherPopups() // §3.3 入口纪律：开 tray 先关其余型 A/B
+                                actionTrayOpen = true
+                            },
                             // 测试语音 rig 走生产注入路径：PCM 从远端音频轨回调共用的
                             // 下游入口进 transport，下游电平→嘴型与真通话完全同路。
                             audioInjector = chatViewModel::injectLabAudioPcm16k,
@@ -734,7 +998,14 @@ fun CompanionRoute(
                             // Live2D 多形象：偏好持久化的模型目录名；变化时 LabHost
                             // 原地换引擎实例（先 release 再 create）。
                             live2dModel = live2dModel,
-                            onEngineChanged = { stageEngine = it },
+                            // 服务端 payload 的触摸声明（§3.5 touch_zones）：与引擎选择同一个
+                            // her（[herTouchPayloadForRole]）。没 her / 服务端没这个字段 → null =
+                            // 声明仍完全来自本地 wardrobe-spec，触摸行为逐字节不变。
+                            touchPayloadJson = herTouchPayloadForRole(characterId, hers),
+                            onEngineChanged = {
+                                stageEngine = it
+                                stageModel = it?.modelLabel()
+                            },
                             // Simple 舞台形象回退（投诉 2026-11-23「只有一个字」）：
                             // 没有旧格式形象包但有分层立绘的角色，舞台画立绘不画字。
                             simpleFallback = if (avatarFiles == null) layeredPack else null,
@@ -742,9 +1013,23 @@ fun CompanionRoute(
                             gestureId = uiState.gesture,
                             gestureSeq = uiState.gestureSeq,
                             particles = waveOptions.particles,
-                            // dh-lab 调试按钮 → 同一条 Gesture 词表（pat_head）。
-                            onLabFxTest = { chatViewModel.emitStageGesture("pat_head") },
+                            // FX 面板的氛围循环槽（面板显示与画面同一份状态；再点清槽=停）。
+                            fxLoopAssetId = fxLoopAssetId,
+                            // dh-lab 调试面板 → 同一条 Gesture 词表（按选项的 gestureId）。
+                            onLabFxTest = { gesture -> chatViewModel.emitStageGesture(gesture) },
+                            // 面板「我」区：选中的贴纸只换本机相机小窗，不进舞台/发送视频。
+                            onLabUserStickerPick = { assetId -> userSticker = assetId },
+                            selectedUserSticker = userSticker,
                             labFaceCameraPip = labEnabled && faceCameraOn,
+                            // 生产渲染人脸贴纸小窗（FX 面板一键开相机；两个 P0 已在主线修掉）。
+                            // 内容没注入就不渲染——权限在 LabHost 渲染处现查。
+                            faceCameraPipActive = faceCameraOn && faceCameraPipContent != null,
+                            // 小窗自带 × 的关闭链：与菜单同一份偏好（用户 2026-11-30 报障——
+                            // 菜单钮被 Lab 浮层压住时，× 是唯一关闸，相机不能常开关不掉）。
+                            onFaceCameraClose = {
+                                faceCameraOn = false
+                                faceCamPrefs.enabled = false
+                            },
                             // 小窗手势 → 同一条 Gesture 词表（张→wave、捏→pat_head）。
                             // 词表映射钉在 feature-camera-fx 的 CameraGestureCue（单一事实源）。
                             onCameraStageGesture = if (faceCameraOn) {
@@ -757,7 +1042,7 @@ fun CompanionRoute(
                         }
                         if (labEnabled && !actionTrayOpen && chosen == DhEngineId.LIVE2D &&
                             stageEngine?.id == DhEngineId.LIVE2D &&
-                            stageEngine?.modelLabel() == OriginalAvatarDemo.MODEL_DIR
+                            stageModel == OriginalAvatarDemo.MODEL_DIR
                         ) {
                             OriginalAvatarDemoControls(
                                 smileEnabled = demoSmileEnabled,
@@ -782,9 +1067,8 @@ fun CompanionRoute(
                             )
                         }
                         if (actionTrayOpen) {
-                            val wardrobe = stageEngine?.wardrobeRows().orEmpty()
-                            val model = stageEngine?.modelLabel()
-                            val present = com.openapi.ks.myapp.dh.live2dPresentModels(context)
+                            // 型 B 内容 = 聊天类动作专属（§4.3）：换装/换形象行已删，
+                            // 组件签名里的 wardrobe/model 参数一并删——同一功能不在两处出现。
                             AvatarActionTray(
                                 actions = avatarActions(),
                                 onActionClick = { action ->
@@ -793,22 +1077,6 @@ fun CompanionRoute(
                                     actionTrayOpen = false
                                 },
                                 onDismiss = { actionTrayOpen = false },
-                                wardrobeRows = wardrobe,
-                                onWardrobeClick = { axis ->
-                                    stageEngine?.advanceWardrobe(axis)
-                                    wardrobeTick++
-                                },
-                                modelLabel = model,
-                                onModelSwitch = if (present.size > 1 && model != null) {
-                                    {
-                                        val next = com.openapi.ks.myapp.dh.Live2dModels.next(model, present)
-                                        live2dModel = next
-                                        dhPrefs.live2dModel = next
-                                        wardrobeTick++
-                                    }
-                                } else null,
-                                modelSwitchHint = "只推了这一个形象",
-                                refreshTick = wardrobeTick,
                             )
                         }
                         }
@@ -816,6 +1084,48 @@ fun CompanionRoute(
                 }
             },
         )
+
+        // FX 面板（OpenDesign 03 #overlay，正式入口）。点击语义全部走 fxRowAction：
+        // 氛围 PLAY=发一次 gesture 起头 + 置循环槽（画面持续循环），STOP=清槽即停
+        // （投诉「再点一次不消失」）；事件类每次 REPLAY；不可用行 NONE（行上已写原因）。
+        if (fxPanelOpen) {
+            FxPanelSheet(
+                particles = waveOptions.particles,
+                reducedMotion = rememberReducedMotion(),
+                activeAmbience = fxLoopAssetId,
+                stickers = fxStickers,
+                stickersLoading = fxStickersLoading,
+                stickersFailed = fxStickersFailed,
+                cameraOn = faceCameraOn &&
+                    context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+                cameraEnableAvailable = faceCameraPipContent != null,
+                selectedSticker = userSticker,
+                onHerRow = { option ->
+                    when (fxRowAction(option.assetId, fxLoopAssetId, option.enabled)) {
+                        FxRowAction.PLAY -> {
+                            fxLoopAssetId = option.assetId
+                            option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        }
+                        FxRowAction.STOP -> fxLoopAssetId = null
+                        FxRowAction.REPLAY -> option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        FxRowAction.NONE -> Unit
+                    }
+                },
+                // 贴纸只换本机相机预览（不进舞台/发送视频）——与 lab 面板同一条链。
+                onPickSticker = { assetId -> userSticker = assetId },
+                onRetryStickers = { fxStickerRetry++ },
+                onEnableCamera = {
+                    // 一键开人脸相机：走既有权限流 + CompanionFaceCameraPrefs（同一份偏好）。
+                    if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    } else {
+                        faceCameraOn = true
+                        faceCamPrefs.enabled = true
+                    }
+                },
+                onDismiss = { fxPanelOpen = false },
+            )
+        }
     }
     }
 }

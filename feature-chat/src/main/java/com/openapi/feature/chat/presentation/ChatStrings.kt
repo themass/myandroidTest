@@ -13,7 +13,7 @@ package com.openapi.feature.chat.presentation
  */
 interface ChatStrings {
     fun historyLoadOlderFailed(): String
-    fun stoppedNoReply(): String
+    // A43-#9：stoppedNoReply 已删——停止后不再弹底部提示，可重试入口在气泡的 delivery 标。
     fun emptyReply(): String
     fun replyFailed(): String
     fun replyTruncated(): String
@@ -51,4 +51,21 @@ interface ChatStrings {
      * 那时附件会一路加到草稿里、上传花完钱再被服务端的 422 打回来。
      */
     fun attachmentLimitReached(max: Int): String
+    /**
+     * 帧间看门狗判定「这一轮再等下去也不会有内容」时的那句话（任务：SSE 无帧挂死）。
+     *
+     * data 层（TurnEventCollector）只能给出协议级的兜底中文串，用户真正看到的这句话
+     * 必须按系统语言取——所以看门狗在事件里带的是 code，文案在这里。
+     */
+    fun turnTimeout(): String
+    /**
+     * 点停止之后服务端那一轮还没结束、取消并重试仍然吃 409 时的那句话。
+     * 用户需要知道「不是我没发出去，是上一轮还占着」，以及下一步该做什么。
+     */
+    fun previousTurnRunning(): String
+    /**
+     * A40「插话」提交失败：这条排队文字已放回输入框。
+     * 用户需要知道两件事：没发出去、文字没丢（在输入框里可以改后再发）。
+     */
+    fun steerSendFailed(): String
 }

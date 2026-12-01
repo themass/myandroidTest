@@ -2,16 +2,23 @@ uniform float t;
 uniform float intensity;
 uniform float centerX;
 uniform float centerY;
+uniform float widthPx;
+uniform float heightPx;
 
 half4 main(float2 coord) {
-    float2 center = float2(centerX, centerY);
-    float radius = 0.42 + 0.03 * sin(t * 2.5);
-    float distance = length(coord - center);
-    // Ring profile: alpha is 0 outside the halo band, so this never sheets the scene.
-    float ring = 1.0 - smoothstep(0.0, radius, abs(distance - radius * 0.75));
-    float edge = 1.0 - smoothstep(radius * 0.55, radius, distance);
+    // 锚点是归一化坐标，必须先换算成像素再和 coord 相减（旧版直接相减，光环缩在左上角）。
+    float shortSide = min(widthPx, heightPx);
+    float2 center = float2(centerX * widthPx, centerY * heightPx);
+    float dn = length(coord - center) / shortSide;
+    // 画布最外圈必须严格为 0：这是叠加层，不是盖住相机画面的一张板。
+    float edge = min(min(coord.x, widthPx - coord.x), min(coord.y, heightPx - coord.y));
+    float borderMask = smoothstep(16.0, 60.0, edge);
+    float radius = 0.34 + 0.03 * sin(t * 2.5);
+    float band = 1.0 - smoothstep(0.0, radius * 0.45, abs(dn - radius));
+    float keepMiddleClean = smoothstep(0.02, 0.10, dn);
     float pulse = 0.75 + 0.25 * sin(t * 3.0);
-    float alpha = clamp(intensity, 0.0, 1.0) * ring * edge * pulse;
+    // 半径外 band 归零、边框处 borderMask 归零 → 四角与边缘 alpha 收敛到 0。
+    float alpha = clamp(intensity, 0.0, 1.0) * band * keepMiddleClean * borderMask * pulse;
     half3 tint = half3(0.30, 0.85, 1.00);
     return half4(tint * alpha, alpha);
 }

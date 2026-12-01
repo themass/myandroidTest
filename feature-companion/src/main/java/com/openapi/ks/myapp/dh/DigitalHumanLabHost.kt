@@ -12,12 +12,19 @@ import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +36,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -39,11 +48,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.openapi.ks.myapp.companion.CallColors
 import com.openapi.feature.companion.fx.LottieFxLayer
+import com.openapi.feature.companion.fx.FxTarget
+import com.openapi.feature.companion.fx.FxStageTransform
+import com.openapi.feature.companion.fx.StageFxOptions
+import com.openapi.feature.companion.fx.particles.FxParticleSim
+import com.openapi.feature.companion.fx.particles.ParticleFxLayer
+import com.openapi.feature.companion.fx.particles.StageParticleChannel
 import com.openapi.ks.myapp.avatar.AvatarSpec
 import com.openapi.ks.myapp.avatar.AvatarTouch
 import com.openapi.ks.myapp.avatar.AvatarTouchKind
@@ -92,10 +110,18 @@ fun DigitalHumanLabHost(
     theme: com.openapi.ks.myapp.companion.CallTheme? = null,
     /**
      * Live2D 多形象（用户 2026-11-23「demo里有好几个形象，是否可以都集成建立可切换」）：
-     * cacheRoot(LIVE2D) 下的模型目录名（白名单见 [Live2dModels]）。变化时 Live2D 引擎
-     * 原地重建（release 旧的再 create，禁两个 native 叠加）。非 Live2D 引擎忽略。
+     * cacheRoot(LIVE2D) 下的模型目录名（白名单见 [Live2dModels]）。变化时**重建** Live2D
+     * 引擎实例（release 旧的再 create，并由 `key(e)` 重建 AndroidView/GLSurfaceView 表面；
+     * 禁两个 native 叠加，也禁同 View 热切换——真机 2026-12-01 黑屏，见 [Live2dModelSwitchPolicy]）。
+     * 非 Live2D 引擎忽略。
      */
     live2dModel: String = "ATRI",
+    /**
+     * 服务端 her payload 的触摸声明原文（`/v1/hers/{id}` 的 `touch_zones`，§3.1b）。
+     * null / 空白 = 服务端没给（旧服务端）→ 触摸声明完全来自本地 wardrobe-spec，
+     * 与触摸刀 C6 落地以来逐字节一致。喂进来的解析与校验见 [HerTouchPayload]。
+     */
+    touchPayloadJson: String? = null,
     /**
      * 当前引擎实例的快照（换形象/换装托盘直接调 wardrobeRows()/advanceWardrobe()/
      * modelLabel()）。引擎销毁时回 null。null 参数 = 调用方不需要（聊天页/调试舞台）。
@@ -109,6 +135,12 @@ fun DigitalHumanLabHost(
      */
     simpleFallback: com.openapi.ks.myapp.avatar.LayeredAvatarPack? = null,
     /**
+     * Simple 舞台分层立绘的表情目标（教学演示「老师做表情」用，见 [com.openapi.ks.myapp.avatar.TeacherExpression]）。
+     * 默认 [com.openapi.ks.myapp.avatar.TeacherExpression.IDLE] = 零增量，通话页与之前完全一致。
+     */
+    teacherExpression: com.openapi.ks.myapp.avatar.TeacherExpression =
+        com.openapi.ks.myapp.avatar.TeacherExpression.IDLE,
+    /**
      * 舞台特效：订阅既有 [CompanionUiState.gesture]/[CompanionUiState.gestureSeq]
      * （cmp.cue → AvatarEventMapper → Gesture 的 UI 镜像），**不另起事件总线**。
      * null / 0 = 不播（聊天页/调试舞台）。
@@ -117,18 +149,44 @@ fun DigitalHumanLabHost(
     gestureSeq: Long = 0L,
     /** 通话页飘散粒子开关；关 → 氛围类特效不播（[FxRenderPolicy]）。 */
     particles: Boolean = true,
-    /** dh-lab 门内「特效测试」按钮；null = 不显示。Route 接到 emitStageGesture("pat_head"). */
-    onLabFxTest: (() -> Unit)? = null,
-    /** 通话页右下角小窗：前置相机 + 头顶 Lottie（仅 debug+已授相机权限）。 */
+    /**
+     * FX 面板的氛围循环槽（OpenDesign 03；用户 2026-11-29 投诉「再点一次不消失」）。
+     * 非 null = 该氛围资产循环播；null = 无循环。槽位在通话页（面板显示与画面播同一份状态）。
+     */
+    fxLoopAssetId: String? = null,
+    /** dh-lab 门内「特效测试」按钮；null = 不显示。Route 接到 emitStageGesture(gestureId). */
+    onLabFxTest: ((String) -> Unit)? = null,
+    /**
+     * dh-lab 面板「我」区：点一下 = 把相机小窗的贴纸换成该资产（贴在本机画面上，
+     * 不进舞台、不进发送的视频）。null = 不显示「我」区。
+     */
+    onLabUserStickerPick: ((String) -> Unit)? = null,
+    /** 当前选中的「我」贴纸资产 id；null = 相机模块默认（摸头爱心）。 */
+    selectedUserSticker: String? = null,
+    /** 通话页右下角小窗：前置相机 + 头顶 Lottie（debug 面板的「我」区据此置灰）。 */
     labFaceCameraPip: Boolean = false,
+    /**
+     * 人脸贴纸小窗的**生产**渲染开关（FX 面板一键「开启人脸相机」，2026-11-29）。
+     * true = 用户已开相机且内容已注入 → 渲染小窗。与 [labFaceCameraPip] 分开：后者只喂
+     * debug 面板的置灰判断，这条决定正式包里的像素。两个 P0（小窗黑屏 / 关窗 SIGSEGV）已在
+     * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
+     */
+    faceCameraPipActive: Boolean = false,
+    /**
+     * 小窗自带「×」的关闭回调（用户 2026-11-30 真机报障：菜单钮被 Lab 浮层压住，
+     * 小窗开着没有任何关闸，相机常开关不掉）。null = 不显示 ×（保持现行为）。
+     * Route 接到与菜单同一份偏好的关闭链（faceCameraOn=false + faceCamPrefs.enabled=false）。
+     */
+    onFaceCameraClose: (() -> Unit)? = null,
     /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
     onCameraStageGesture: ((String) -> Unit)? = null,
     /**
      * 小窗内容本体由**组合根注入**：feature 互不依赖（ModuleGraphTest 分层规则，
      * 2026-11-23 正解），:feature-companion 不 import :feature-camera-fx——
      * HomeScreen（:app）传 `CameraFxStickerPip`。null = 不渲染小窗。
+     * [stickerAssetId] 透传给相机侧选贴纸（须 ∈ 其 StickerAssetIds 白名单）。
      */
-    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit) -> Unit)? = null,
+    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit, stickerAssetId: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     DhLabBootstrap.ensureDefaults()
@@ -156,15 +214,26 @@ fun DigitalHumanLabHost(
     // 双指缩放/拖动：Live2D 人物太小看不到唇形，所有引擎统一支持 1..4x 捏合放大，
     // 放大后单指拖动，1x 时单指事件原样透传给引擎（点击触发形象动画、Live2D 视线）。
     val stage = rememberAvatarStageTransform()
+    // 让位态快照上行（设计稿 §2.3）：通话页 fullBleed 会 provide 一枚 StageMotionFeed，
+    // 这里把 stage 的 scale/offset 流写进去（snapshotFlow 天然去重：画面停着就不再发帧）。
+    // 没有 provider（聊天页/教学页）= 什么都不写，旧语义逐字节不变。
+    val stageMotionFeed = com.openapi.ks.myapp.companion.LocalStageMotionFeed.current
+    LaunchedEffect(stage, stageMotionFeed) {
+        val feed = stageMotionFeed ?: return@LaunchedEffect
+        snapshotFlow { Triple(stage.scale, stage.offsetX, stage.offsetY) }
+            .collect { (s, x, y) ->
+                feed.publish(
+                    com.openapi.ks.myapp.companion.StageFrame(
+                        uptimeMs = android.os.SystemClock.uptimeMillis(),
+                        scale = s,
+                        offsetX = x,
+                        offsetY = y,
+                    ),
+                )
+            }
+    }
     LaunchedEffect(engine) {
-        if (engine.id == DhEngineId.LIVE2D) {
-            // 真机「人太小看不清唇形」：Live2D 默认略放大，其它引擎仍 1x。
-            stage.scale = 1.22f
-            stage.offsetX = 0f
-            stage.offsetY = 0f
-        } else {
-            stage.reset()
-        }
+        stage.reset(if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f)
     }
 
     // 点她一下的本地脉冲：按下缩 2% 抬手弹回。减弱动态时缩放归零，只剩震动。
@@ -266,39 +335,50 @@ fun DigitalHumanLabHost(
         spec?.let { bridge.current().bind(it) }
     }
 
-    // 换形象（托盘「换形象」行 → 偏好 → 参数）：Live2D 引擎实例里烧着模型目录名，
-    // 换模型 = 换实例。先 release 旧的再 create（禁两个 native 叠加，与切引擎同一条铁律）。
+    // 换形象（工具盒「关于她」/ 通话内形象列表 → 偏好 → 参数）：
+    // 2026-12-01 真机黑屏（V2279A）——native 原地热切换（同一 View 上 changeModel）拆旧
+    // 模型时断开已挂接的 EGL window 却不重连，ATRI→Amadeus→ATRI 后舞台永久黑屏；
+    // logcat：`hotswap model->Amadeus` 后紧跟 SurfaceView `disconnect` /
+    // `EGLNativeWindowType disconnect failed`。预编译 .so 不修，所以换形象**一律重建
+    // 引擎实例**：先验目标包 availability（不可用就保留旧形象，不黑屏），再
+    // bridge.replaceWith（旧实例 release：onPause → nativeOnStop/OnDestroy），
+    // engine 引用一变，下面 `key(e)` + `remember(e)` 会重造 AndroidView /
+    // GLSurfaceView 新表面并 nativeOnStart 上装目标模型——与下拉切引擎同一条已验证路径。
     // 首跳也要跑：注册表造的实例永远是默认 ATRI，持久偏好存别的形象时要换过去。
     // 拿本 effect 捕获的那个引擎实例去比（切引擎后引擎 effect 与这个 effect 同帧重启、
-    // 引擎 effect 先跑——此时 last 已同步为新实例的模型；stale 校验兜并发切换）。
-    // 候选先验 availability：模型目录没推上设备就不换，画面保持旧形象而不是黑屏。
+    // 引擎 effect 先跑；stale 校验兜并发切换）。
     LaunchedEffect(live2dModel, engine) {
         val current = bridge.current()
-        if (current.id != DhEngineId.LIVE2D) return@LaunchedEffect
-        val live2d = current as? Live2dDigitalHumanEngine ?: return@LaunchedEffect
-        val currentModel = live2d.modelLabel()
-        if (live2dModel == currentModel) return@LaunchedEffect
+        val target = Live2dModels.sanitize(live2dModel)
+        val currentModel = (current as? Live2dDigitalHumanEngine)?.modelLabel().orEmpty()
+        // 只在「确实是 Live2D 且目标不同」时探测；探测本身会临时建实例，必须很克制。
+        val needsProbe = current.id == DhEngineId.LIVE2D &&
+            target.isNotBlank() &&
+            target != currentModel
+        val action = Live2dModelSwitchPolicy.decide(
+            engineId = current.id,
+            currentModel = currentModel,
+            targetModel = target,
+            targetAvailable = needsProbe && labEngineAvailable(context, DhEngineId.LIVE2D, target),
+        )
+        if (action != Live2dModelSwitchAction.REBUILD_ENGINE) return@LaunchedEffect
+        // stale 校验兜并发切换：effect 重启或下拉切引擎可能已经把 current 换掉。
+        if (bridge.current() !== current) return@LaunchedEffect
         swapping = true
-        if (live2d.switchToModel(context, live2dModel)) {
+        try {
+            val next = bridge.replaceWith { createLabEngine(context, DhEngineId.LIVE2D, target) }
+            spec?.let { next.bind(it) }
+            engine = next
+        } finally {
             swapping = false
-            onEngineChanged?.invoke(bridge.current())
-            return@LaunchedEffect
         }
-        swapping = false
-        val candidate = Live2dDigitalHumanEngine(initialModelDirName = live2dModel)
-        if (!candidate.availability(context).available) {
-            candidate.release()
-            return@LaunchedEffect
-        }
-        if (bridge.current() !== current) {
-            candidate.release()
-            return@LaunchedEffect
-        }
-        swapping = true
-        val next = bridge.replaceWith { candidate }
-        spec?.let { next.bind(it) }
-        engine = next
-        swapping = false
+    }
+
+    // 服务端触摸声明进引擎（§3.5 touch_zones 的最后一公里）。
+    // key 带 engine：换引擎/换形象造的是**新实例**，它没有这份声明，必须重推一次。
+    // 声明的解析与校验不在这里（贴包一侧才看得见槽位词表与 HitAreas[].Id）。
+    LaunchedEffect(touchPayloadJson, engine) {
+        (bridge.current() as? Live2dDigitalHumanEngine)?.setTouchPayload(touchPayloadJson)
     }
 
     // 当前引擎实例发布给调用方（收纳盒换装 / advanceWardrobe）。换形象时 engine 引用
@@ -330,7 +410,31 @@ fun DigitalHumanLabHost(
         lastStageArgb = engine to push
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // 视口尺寸：特效叠加层跟随舞台变换要用**分数**平移（引擎的 offset 是 px），
+    // 而 fx 层内部按 Dp 换算——两边不共享单位，所以由宿主在同一个 Box 上量一次 px。
+    // 引擎视口与两条 fx 层都是这个 Box 的 fillMaxSize 兄弟，量到的就是同一个矩形。
+    var stageViewport by remember { mutableStateOf(IntSize.Zero) }
+    val fxStageSnapshot = remember(stage.scale, stage.offsetX, stage.offsetY, stageViewport) {
+        FxStageTransform.Snapshot(
+            scale = stage.scale,
+            offsetXFraction = if (stageViewport.width > 0) {
+                stage.offsetX / stageViewport.width.toFloat()
+            } else {
+                0f
+            },
+            offsetYFraction = if (stageViewport.height > 0) {
+                stage.offsetY / stageViewport.height.toFloat()
+            } else {
+                0f
+            },
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { stageViewport = it },
+    ) {
         when (val e = engine) {
             is SimpleDigitalHumanEngine -> {
                 if (simpleFallback != null && spec == null) {
@@ -348,10 +452,14 @@ fun DigitalHumanLabHost(
                                 stage,
                                 onTap = null,
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结舞台手势（§2.5-5：换形象瞬间误触会把人晃没）。
+                                // 键盘期冻结不在这里——composerOpen 经 LocalStageGestureGuard 在判定器内部合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage),
                         mouthLevel = { mouthNow },
                         onTapped = { region -> tappedNow?.invoke(region) },
+                        expression = teacherExpression,
                     )
                 } else {
                     SimpleAvatar(
@@ -373,6 +481,8 @@ fun DigitalHumanLabHost(
                                     }
                                 },
                                 onLongPress = onLongPressed?.let { { it() } },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             )
                             .avatarStageLayer(stage)
                             .graphicsLayer { scaleX = tapScale; scaleY = tapScale },
@@ -421,6 +531,8 @@ fun DigitalHumanLabHost(
                                 onOrbit = (e as? VrmDigitalHumanEngine)?.let { vrmEngine ->
                                     { deltaDeg -> vrmEngine.onStageOrbit(deltaDeg) }
                                 },
+                                // 换形象/换引擎进行中冻结（§2.5-5），键盘期冻结在判定器内部经 guard 合流。
+                                enabled = !swapping,
                             ),
                         update = { v ->
                             // 触摸脉冲乘在引擎 View 自身的 scale 上（与双指缩放同源，
@@ -430,7 +542,7 @@ fun DigitalHumanLabHost(
                             v.scaleY = stage.scale * pulse
                             v.translationX = stage.offsetX
                             v.translationY = stage.offsetY
-                            // TextureView（含 Live2D）禁止 setBackgroundColor；用 canApplyThemeBackgroundToView 统一门禁。
+                            // TextureView / SurfaceView（含 Live2D）均由渲染器清屏，不设置遮挡 GL 的 View 背景。
                             theme?.let {
                                 if (canApplyThemeBackgroundToView(v)) {
                                     val argb = stageClearColorArgb(it.topArgb, it.midArgb, it.bottomArgb)
@@ -472,43 +584,257 @@ fun DigitalHumanLabHost(
             gestureSeq = gestureSeq,
             reducedMotion = reducedMotion,
             particles = particles,
-            stageZoomed = stage.isZoomed,
+            // 跟随舞台捏合/平移（真机缺陷 2026-11-30：默认 1.22 下锚点特效被静默挡掉）。
+            stage = fxStageSnapshot,
+            loopAssetId = fxLoopAssetId,
             modifier = Modifier.fillMaxSize(),
         )
-        // dh-lab 调试：点一下 = 走同一条 Gesture 词表（pat_head），验证合成/触摸回归。
-        if (onLabFxTest != null && DhLabGate.isEnabled(context)) {
-            Text(
-                text = "特效测试",
-                color = Color.White,
-                fontSize = 13.sp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 96.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White.copy(alpha = 0.18f))
-                    .clickable { onLabFxTest.invoke() }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+        // ==== 6a CPU 粒子通道（转正门内）======================================
+        // 触发流与降级闸与 Lottie 层完全同一条（gestureSeq + FxRenderPolicy）；词表按
+        // Spec.particleChannel 分流，两层各画各的。门=p03 真机取数过线前只在 debug 包开
+        // （见 StageParticleChannel 的 KDoc）——release 上这个门恒 false，通道一行代码都不跑。
+        val particleChannelOn = remember(context) { StageParticleChannel.isEnabled(context) }
+        // 规模读一次 pref 进 state，之后面板与渲染层共用这一份：prefs 在组合里读不是可观察源，
+        // 面板改完必须有个 state 才能让**已经挂在树上的**粒子层换规模（不靠下一次触发侥幸）。
+        var particleScale by remember(context) {
+            mutableStateOf(StageParticleChannel.pointOverride(context))
+        }
+        // **挂载状态必须留痕**（2026-11-30 b 段：三轮读数有效性存疑，而这条层此前一行日志
+        // 都没有——「没挂载」与「没触发」在日志里长得一模一样）。门关时也打一条：
+        // 否则空日志既可能是门没开，也可能是门开了但没人触发。
+        LaunchedEffect(particleChannelOn) {
+            Log.i(
+                "ParticleFxLayer",
+                if (particleChannelOn) "layer mounted (debuggable/pref gate open)"
+                else "gate CLOSED — particle layer not mounted",
             )
         }
+        if (particleChannelOn) {
+            ParticleFxLayer(
+                gestureId = gestureId,
+                gestureSeq = gestureSeq,
+                reducedMotion = reducedMotion,
+                particles = particles,
+                // 蝴蝶群跟人物一起缩放（默认 1.22 档下以前被 ZOOMED_ANCHOR 整条挡掉）。
+                stage = fxStageSnapshot,
+                pointOverride = particleScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // dh-lab 调试：面板列出**白名单内**的舞台特效（[StageFxOptions] 单一事实源），
+        // 点一下 = 走同一条 Gesture 词表，验证合成/触摸回归。不可播的置灰并显示原因，
+        // 不隐藏也不假装可点（用户 2026-11-27「先展示出来，我来点击测试效果」）。
+        if (onLabFxTest != null && DhLabGate.isEnabled(context)) {
+            var fxPanelOpen by remember { mutableStateOf(false) }
+            // D10 收编：通话页 provide 了把手 → 入口进工具盒「关于调试」段一行，页面不悬浮文字；
+            // 点击行为不变（开合的还是下面这块面板，走同一条 Gesture 词表）。
+            // 没有把手（聊天页/教学页）→ 浮片照旧，逐字节保持旧语义。
+            labFxRegisterHandle { fxPanelOpen = !fxPanelOpen }
+            val floatedInDrawer = LocalLabFxHandle.current != null
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    // 起点 96→184dp：真机 V2279A（1256×2760px @density 3，≈419dp 宽）上
+                    // header 菜单钮占 y≈52-122dp（bounds [1107,148][1256,310]），旧 96dp
+                    // 起点整块压住它——adb 连点菜单 4 次不弹的取证。让开菜单触达区
+                    // （用户 2026-11-30 报障：右上角菜单找不到 → 小窗没有关闸）。
+                    .padding(top = 184.dp, end = 16.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                if (!floatedInDrawer) {
+                    Text(
+                        text = if (fxPanelOpen) "特效测试 ×" else "特效测试",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            // 设计稿 §1.3：lab 片族与通话页浮片同底（Chip），不再用 18% 白——
+                            // 白玻璃压在人物画上就是「黑白漂移」现场；状态差异走描边+文字 alpha。
+                            .background(CallColors.Chip)
+                            .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
+                            .clickable { fxPanelOpen = !fxPanelOpen }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+                if (fxPanelOpen) {
+                    // 词表扩到 16 条特效 + 7 张贴纸后一屏装不下：整块可滚，
+                    // 且**不隐藏**任何不可用项（滚到能看到原因）。
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text(
+                            text = "她 · 舞台特效",
+                            color = Color.White.copy(alpha = 0.6f),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        // ==== b 段取数：粒子规模臂（只在通道门内出现）================
+                        // 判据要 512 点的读数，出厂蝴蝶是 64 点。两个规模都在**同一个包**上测
+                        // ——改常量重打包会让基线包与实测包不是同一份，差分就不可信。
+                        // particleScale 是与渲染层共用的那份 state：设完再触发蝴蝶即生效。
+                        if (particleChannelOn) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(top = 6.dp),
+                            ) {
+                                listOf(
+                                    "出厂" to 0,
+                                    // 减半复测档（破线处置的第一步，真机 2026-11-30：512 的
+                                    // ΔCPU 在判据线上边缘）。没有这一档，处置就得改常量重打包
+                                    // ——基线包与实测包不是同一份代码，那组差分当场作废。
+                                    "256" to FxParticleSim.MAX_COUNT / 2,
+                                    "512" to FxParticleSim.MAX_COUNT,
+                                ).forEach { (label, points) ->
+                                    Text(
+                                        text = label,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            // 选中档 = ChipOn 点亮（与 header 状态芯片同语言），
+                                            // 不再用底 alpha 0.42/0.14 区分（设计稿 §1.3）。
+                                            .background(
+                                                if (particleScale == points) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (particleScale == points) {
+                                                    CallColors.Violet.copy(alpha = 0.6f)
+                                                } else {
+                                                    CallColors.ChipBorder
+                                                },
+                                                RoundedCornerShape(percent = 50),
+                                            )
+                                            .clickable {
+                                                StageParticleChannel.setPointOverrideForTesting(context, points)
+                                                particleScale = points
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "规模 " +
+                                        if (particleScale == 0) {
+                                            "出厂（蝴蝶 ${FxParticleSim.BUTTERFLY_COUNT}）"
+                                        } else {
+                                            particleScale.toString()
+                                        },
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(start = 2.dp),
+                                )
+                            }
+                        }
+                        StageFxOptions
+                            .debugPanelOrder(
+                                StageFxOptions.options(
+                                    FxTarget.HER,
+                                    particles = particles,
+                                    reducedMotion = reducedMotion,
+                                    // 6a 通道条目只在通道门开时出现在调试面板（与舞台挂载同一个门）。
+                                    particleEnabled = particleChannelOn,
+                                ),
+                            )
+                            // 通道条目排最前：V2279A 上这个面板滚到底只有 20 来行，
+                            // 「蝴蝶绕身」按注册顺序排在最后就点不到（b 段取数被卡在那儿）。
+                            .forEach { option ->
+                                Text(
+                                    text = option.label +
+                                        (option.unavailableReason?.let { "（${labFxReasonText(it)}）" } ?: ""),
+                                    color = if (option.enabled) Color.White else Color.White.copy(alpha = 0.4f),
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        // 禁用态差异 = 描边+文字 alpha（§1.3），底恒为 Chip。
+                                        .background(CallColors.Chip)
+                                        .border(
+                                            1.dp,
+                                            if (option.enabled) CallColors.ChipBorder else CallColors.ChipBorder.copy(alpha = 0.35f),
+                                            RoundedCornerShape(percent = 50),
+                                        )
+                                        .clickable(enabled = option.enabled) {
+                                            option.gestureId?.let { onLabFxTest.invoke(it) }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                )
+                            }
+                        // 「我」区 = 贴在本机相机画面上的贴纸（不进舞台、不进发送视频）。
+                        // 相机小窗未开时整区置灰并给原因——不隐藏，让用户知道差在哪一步。
+                        val camOn = labFaceCameraPip &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        onLabUserStickerPick?.let { pick ->
+                            Text(
+                                text = "我 · 相机贴纸",
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            StageFxOptions
+                                .options(
+                                    FxTarget.USER,
+                                    cameraGranted = camOn,
+                                    particles = particles,
+                                    reducedMotion = reducedMotion,
+                                )
+                                .forEach { option ->
+                                    val chosen = option.assetId == selectedUserSticker
+                                    Text(
+                                        text = (if (chosen) "✓ " else "　") + option.label +
+                                            (option.unavailableReason?.let { "（${labFxReasonText(it)}）" } ?: ""),
+                                        color = if (option.enabled) Color.White else Color.White.copy(alpha = 0.4f),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .padding(top = 6.dp)
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            // 选中=ChipOn 点亮、禁用=描边+文字 alpha（§1.3），底恒 Chip。
+                                            .background(
+                                                if (chosen) CallColors.ChipOn else CallColors.Chip,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                when {
+                                                    chosen -> CallColors.Violet.copy(alpha = 0.6f)
+                                                    option.enabled -> CallColors.ChipBorder
+                                                    else -> CallColors.ChipBorder.copy(alpha = 0.35f)
+                                                },
+                                                RoundedCornerShape(percent = 50),
+                                            )
+                                            .clickable(enabled = option.enabled) { pick.invoke(option.assetId) }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    )
+                                }
+                        }
+                    }
+                }
+            }
+        }
         // 集成竖切二：小窗人脸贴纸（本机处理，不上传）；不抢舞台 pointerInput。
-        if (labFaceCameraPip && DhLabGate.isEnabled(context)) {
+        // 生产口径 2026-11-29（FX 面板一键「开启人脸相机」）：不再挂 DhLabGate——
+        // 小窗黑屏与关窗 SIGSEGV 两个 P0 已在主线修掉（8a87ef2c / 2c2f415d），
+        // 用户能在正式包里开它。权限仍在这道闸里查（没给权限不渲染）。
+        if (faceCameraPipActive) {
             val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             if (camOk) {
-                faceCameraPipContent?.invoke(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 120.dp)
-                        .size(132.dp, 176.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    onCameraStageGesture ?: {},
-                )
+                if (faceCameraPipContent != null) {
+                    DraggableCameraPreview(onClose = onFaceCameraClose) { previewModifier ->
+                        faceCameraPipContent(previewModifier, onCameraStageGesture ?: {}, selectedUserSticker)
+                    }
+                }
             }
         }
         // ======================================================================
 
         // 放大后的「复位」小胶囊：捏合跑偏或想看全貌时一键回 1x 居中。
-        if (stage.isZoomed) {
+        // D10：出现条件按**偏离出厂档**判，不按绝对 scale——Live2D 出厂就是 1.22，
+        // 用户一次没捏也会常驻一枚无效控件（真机走查 q1-screen.png）。
+        val homeScale = if (engine.id == DhEngineId.LIVE2D) LIVE2D_HOME_SCALE else 1f
+        if (resetPillVisible(stage.scale, homeScale, offsetX = stage.offsetX, offsetY = stage.offsetY)) {
             Text(
                 text = "复位",
                 color = Color.White,
@@ -517,8 +843,10 @@ fun DigitalHumanLabHost(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 150.dp)
                     .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White.copy(alpha = 0.18f))
-                    .clickable { stage.reset() }
+                    // 复位胶囊最常坐在人物胸口/下摆上——18% 白就是黑白漂移的另一现场（§1.3）。
+                    .background(CallColors.Chip)
+                    .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(percent = 50))
+                    .clickable { stage.reset(homeScale) }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
@@ -579,4 +907,15 @@ private fun labEngineAvailable(
     } finally {
         candidate.release()
     }
+}
+
+/**
+ * dh-lab 调试面板的不可用原因措辞。[StageFxOptions] 回的是**标记串**（生产 FX 面板据此换
+ * string 资源，见 companion.FxPanelSheet）；调试面板整块本来就硬编码中文，这里同样把标记翻成人话，
+ * 认不出的标记原样显示——调试时要看见的就是原始值。
+ */
+private fun labFxReasonText(reason: String): String = when (reason) {
+    com.openapi.feature.companion.fx.FxReasons.REDUCED_MOTION -> "系统已开启减弱动态效果"
+    com.openapi.feature.companion.fx.FxReasons.PARTICLES_OFF -> "已关闭氛围粒子"
+    else -> reason
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -40,10 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,19 +57,24 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.ui.res.stringResource
 import com.openapi.chatkit.R
+import com.openapi.chatkit.message.parts.AttachmentTextLayout
 import com.openapi.chatkit.message.parts.DefaultMessageText
 import com.openapi.chatkit.message.parts.FileCard
 import com.openapi.chatkit.message.parts.ImageGrid
+import com.openapi.chatkit.message.parts.LocalMessageImageEditHandler
 import com.openapi.chatkit.message.parts.LocationBubble
+import com.openapi.chatkit.message.parts.LocationCardContent
 import com.openapi.chatkit.message.parts.TextBubble
 import com.openapi.chatkit.message.parts.ThinkingIndicator
 import com.openapi.chatkit.message.parts.VideoCard
 import com.openapi.chatkit.message.parts.VoiceBubble
+import com.openapi.chatkit.message.parts.attachmentTextLayout
 import com.openapi.chatkit.model.AttachmentActionKind
 import com.openapi.chatkit.model.AttachmentPathInfo
 import com.openapi.chatkit.model.AttachmentTarget
@@ -117,6 +126,11 @@ fun ChatMessageItem(
      * 并留等宽空位，保证气泡右边缘对齐。
      */
     userAvatar: (@Composable (ChatItem) -> Unit)? = null,
+    /**
+     * A36②：停止生成的入口挂在**正在生成的气泡**下方（不再占用输入栏的发送键位）。
+     * null = 不显示（陪伴页这类调用方行为不变）。调用方只在最新一条上非空。
+     */
+    onStopGenerating: (() -> Unit)? = null,
 ) {
     val dimens = ChatKit.dimens
     val isUser = item.sender == Sender.User
@@ -144,10 +158,18 @@ fun ChatMessageItem(
 
     // 根节点从 Row 换成 Column 只为容纳 [overlay]（如「她记得」来源标签）。
     // overlay 为 null 时不产生任何子项，Row 独占 Column 宽度，布局与原版逐像素一致。
+    // A43-2/#11 第二层兜底：**零 part 且不是「正在想」**的消息整行不渲染（空 AI 气泡投诉的
+    // 显示侧保险）。第一层在 ChatItemMapper（feature-chat）把空助手行丢在映射处；这里是组件库
+    // 自己的底线——任何调用方（陪伴页等）递来一个没内容的行，也不会画出「只有头像占位/
+    // 停止芯片、没有内容」的幽灵行。thinking 的合法占位（三个跳动点）照常渲染，不受影响。
+    // 「空文字 Text("")」与 MessageContent 的 texts 过滤同口径：不计数。
+    val hasRenderableContent = item.parts.any { it !is MessagePart.Text || it.text.isNotEmpty() }
+
     Column(
         modifier = modifier
             .fillMaxWidth(),
     ) {
+        if (!hasRenderableContent && !item.thinking) return@Column
         overlay?.invoke()
         Row(
             modifier = Modifier
@@ -198,6 +220,11 @@ fun ChatMessageItem(
                         screenReaderActions = screenReaderActions,
                     )
                 }
+                // A36②：正在生成（思考中或流式）的助手气泡下方挂「停止生成」。
+                // 入口跟着被停止的对象走，发送键位因此永远留给发送（A36①）。
+                if (!isUser && (item.streaming || item.thinking) && onStopGenerating != null) {
+                    StopGeneratingChip(onStop = onStopGenerating)
+                }
                 if (isUser && showSentLabel && item.status == SendStatus.Sent) {
                     Row(
                         modifier = Modifier.padding(top = 2.dp),
@@ -208,6 +235,16 @@ fun ChatMessageItem(
                             fontSize = ChatKit.typography.caption,
                             color = ChatKit.colors.secondaryText,
                         )
+                        // A43-#10（QUEUE 模式）：这条是排空续发的——回合结束后才出现，
+                        // 标出来用户才知道它没丢、也不是自己刚按的。与「已发送」同一行。
+                        if (item.queuedSend) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.chatkit_queued_send),
+                                fontSize = ChatKit.typography.caption,
+                                color = ChatKit.colors.secondaryText,
+                            )
+                        }
                         // 最后一条用户消息还没有回复（例如回复前点了停止）：给一个重新回答的入口，不重复发送
                         if (showAnswerAgain) {
                             Spacer(Modifier.width(8.dp))
@@ -219,6 +256,14 @@ fun ChatMessageItem(
                             )
                         }
                     }
+                }
+                if (!isUser && item.interrupted) {
+                    Text(
+                        stringResource(R.string.chatkit_interrupted),
+                        modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                        fontSize = ChatKit.typography.caption,
+                        color = ChatKit.colors.secondaryText,
+                    )
                 }
             }
             // 用户侧头像：只有调用方传了插槽才出现，且同样只在「连续同一发送者的第一条」渲染。
@@ -236,6 +281,38 @@ fun ChatMessageItem(
                 }
             }
         }
+    }
+}
+
+/**
+ * 「停止生成」小芯片：挂在正在生成（思考中或流式）的助手气泡下方（A36②）。
+ * 样式沿用「已发送 / 重新回答」那一行：caption 级文字、accent 色、可点。
+ * 带一个方块停止图标——只有一行小字容易被当成状态说明而不是按钮（44dp 高由点击区撑）。
+ */
+@Composable
+internal fun StopGeneratingChip(onStop: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onStop)
+            .heightIn(min = 32.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag("stop-generating"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.Stop,
+            contentDescription = null,
+            tint = ChatKit.colors.accent,
+            modifier = Modifier.size(12.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            stringResource(R.string.chatkit_stop_generating),
+            fontSize = ChatKit.typography.caption,
+            color = ChatKit.colors.accent,
+        )
     }
 }
 
@@ -265,6 +342,16 @@ internal fun MessageContent(
     val texts = item.parts.filterIsInstance<MessagePart.Text>().filter { it.text.isNotEmpty() }
     val hasContent = images.isNotEmpty() || files.isNotEmpty() || videos.isNotEmpty() ||
         locations.isNotEmpty() || voices.isNotEmpty() || texts.isNotEmpty()
+    // 「附件（含位置）+ 文字 = 一条消息」的判定（决策在 attachmentTextLayout，有单测）。
+    // Merged = 附件和文字共用一个气泡（202611 用户反馈：之前看图+文字像两条消息；
+    // A43-6：位置同样计入——带配文的位置消息此前走 Separate，用户看「位置消息是两条」）。
+    val merged = attachmentTextLayout(
+        hasAttachments = images.isNotEmpty() || files.isNotEmpty() || videos.isNotEmpty(),
+        hasLocation = locations.isNotEmpty(),
+        hasText = texts.isNotEmpty(),
+    ) == AttachmentTextLayout.Merged
+    // 消息大图的「编辑」由宿主经 CompositionLocal 提供；null 时查看器与从前完全一致。
+    val onEditImage = LocalMessageImageEditHandler.current
 
     Column(
         horizontalAlignment = if (sender == Sender.User) Alignment.End else Alignment.Start,
@@ -274,41 +361,109 @@ internal fun MessageContent(
             TextBubble(sender = sender, onLongPress = onLongPress) { ThinkingIndicator() }
             return@Column
         }
-        images.forEach { part ->
-            ImageGrid(
-                sources = part.sources,
-                maxWidth = maxWidth,
-                onLongPress = { source -> onAttachmentLongPress(AttachmentTarget.Image(source)) },
-                layout = part.layout,
-                // 失败图片上的点击：组件已做本地重载，这里把「换源」的活儿交给调用方（P1-10）
-                onRetryImage = { index -> onAction(MessageAction.RetryImage(index)) },
-            )
-        }
-        files.forEach { file ->
-            FileCard(
-                file = file,
-                onClick = { onAction(MessageAction.OpenFile(file)) },
-                onLongPress = { onAttachmentLongPress(AttachmentTarget.File(file)) },
+        if (merged) {
+            // 附件保持裸露，不再铺一整块消息气泡底色；文字仍保留原有气泡、分隔线和 footer。
+            // 图片继续贴齐原来的出血边缘；其他附件沿用此前的横向内边距。
+            val bleed = images.isNotEmpty()
+            val inset = if (bleed) ChatKit.dimens.bubblePaddingHorizontal else 0.dp
+            Column(
                 modifier = Modifier.widthIn(max = maxWidth),
-            )
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = if (sender == Sender.User) Alignment.End else Alignment.Start,
+            ) {
+                images.forEach { part ->
+                    ImageGrid(
+                        sources = part.sources,
+                        maxWidth = maxWidth,
+                        onLongPress = { source -> onAttachmentLongPress(AttachmentTarget.Image(source)) },
+                        layout = part.layout,
+                        onRetryImage = { index -> onAction(MessageAction.RetryImage(index)) },
+                        onEdit = onEditImage,
+                        modifier = Modifier.testTag("merged-image-grid"),
+                    )
+                }
+                files.forEach { file ->
+                    FileCard(
+                        file = file,
+                        onClick = { onAction(MessageAction.OpenFile(file)) },
+                        onLongPress = { onAttachmentLongPress(AttachmentTarget.File(file)) },
+                        modifier = Modifier.padding(horizontal = inset).widthIn(max = maxWidth),
+                    )
+                }
+                videos.forEach { video ->
+                    VideoCard(
+                        video = video,
+                        onClick = { onAction(MessageAction.OpenVideo(video)) },
+                        onLongPress = { onAttachmentLongPress(AttachmentTarget.File(MessagePart.File(video.path, video.name, 0))) },
+                        modifier = Modifier.padding(horizontal = inset).widthIn(max = maxWidth),
+                    )
+                }
+                locations.forEach { location ->
+                    Box(Modifier.padding(horizontal = inset)) {
+                        LocationCardContent(
+                            location = location,
+                            onOpenMap = { onAction(MessageAction.OpenLocation(location)) },
+                        )
+                    }
+                }
+                TextBubble(
+                    sender = sender,
+                    onLongPress = onLongPress,
+                    modifier = Modifier
+                        .widthIn(max = maxWidth)
+                        .testTag("merged-bubble"),
+                    footer = footer,
+                    screenReaderActions = screenReaderActions,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(Modifier.testTag("merged-divider"))
+                        texts.forEach { part -> text(item, part.text) }
+                    }
+                }
+            }
+        } else {
+            images.forEach { part ->
+                ImageGrid(
+                    sources = part.sources,
+                    maxWidth = maxWidth,
+                    onLongPress = { source -> onAttachmentLongPress(AttachmentTarget.Image(source)) },
+                    layout = part.layout,
+                    // 失败图片上的点击：组件已做本地重载，这里把「换源」的活儿交给调用方（P1-10）
+                    onRetryImage = { index -> onAction(MessageAction.RetryImage(index)) },
+                    onEdit = onEditImage,
+                )
+            }
+            files.forEach { file ->
+                FileCard(
+                    file = file,
+                    onClick = { onAction(MessageAction.OpenFile(file)) },
+                    onLongPress = { onAttachmentLongPress(AttachmentTarget.File(file)) },
+                    modifier = Modifier.widthIn(max = maxWidth),
+                )
+            }
+            videos.forEach { video ->
+                VideoCard(
+                    video = video,
+                    onClick = { onAction(MessageAction.OpenVideo(video)) },
+                    onLongPress = { onAttachmentLongPress(AttachmentTarget.File(MessagePart.File(video.path, video.name, 0))) },
+                    modifier = Modifier.widthIn(max = maxWidth),
+                )
+            }
         }
-        videos.forEach { video ->
-            VideoCard(
-                video = video,
-                onClick = { onAction(MessageAction.OpenVideo(video)) },
-                onLongPress = { onAttachmentLongPress(AttachmentTarget.File(MessagePart.File(video.path, video.name, 0))) },
-                modifier = Modifier.widthIn(max = maxWidth),
-            )
-        }
-        locations.forEach { location ->
-            LocationBubble(
-                sender = sender,
-                location = location,
-                onOpenMap = { onAction(MessageAction.OpenLocation(location)) },
-                onLongPress = onLongPress,
-                modifier = Modifier.widthIn(max = maxWidth),
-                screenReaderActions = screenReaderActions,
-            )
+        // 独立位置气泡只在**没有文字**时出现（A43-6）：带配文的位置消息已把位置卡并进上面的合并气泡。
+        if (!merged) {
+            locations.forEach { location ->
+                LocationBubble(
+                    sender = sender,
+                    location = location,
+                    onOpenMap = { onAction(MessageAction.OpenLocation(location)) },
+                    onLongPress = onLongPress,
+                    modifier = Modifier
+                        .widthIn(max = maxWidth)
+                        .testTag("location-standalone"),
+                    screenReaderActions = screenReaderActions,
+                )
+            }
         }
         voices.forEach { voice ->
             VoiceBubble(
@@ -320,15 +475,17 @@ internal fun MessageContent(
                 modifier = Modifier.widthIn(max = maxWidth),
             )
         }
-        texts.forEachIndexed { index, part ->
-            TextBubble(
-                sender = sender,
-                onLongPress = onLongPress,
-                modifier = Modifier.widthIn(max = maxWidth),
-                footer = if (index == texts.lastIndex) footer else null,
-                screenReaderActions = screenReaderActions,
-            ) {
-                text(item, part.text)
+        if (!merged) {
+            texts.forEachIndexed { index, part ->
+                TextBubble(
+                    sender = sender,
+                    onLongPress = onLongPress,
+                    modifier = Modifier.widthIn(max = maxWidth),
+                    footer = if (index == texts.lastIndex) footer else null,
+                    screenReaderActions = screenReaderActions,
+                ) {
+                    text(item, part.text)
+                }
             }
         }
     }

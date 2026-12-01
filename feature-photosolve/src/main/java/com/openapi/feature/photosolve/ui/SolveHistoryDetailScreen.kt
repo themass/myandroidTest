@@ -1,6 +1,7 @@
 package com.openapi.feature.photosolve.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,10 +17,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,19 +44,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.openapi.common.ui.theme.AppColors
 import com.openapi.feature.photosolve.R
 import com.openapi.feature.photosolve.history.SolveDetailViewModel
 import com.openapi.feature.photosolve.history.SolveRecord
-import com.openapi.feature.photosolve.markdown.MathText
 import com.openapi.feature.photosolve.presentation.PhotoSolveResult
 
 /**
  * 解题历史详情：与结果页同样的展示（题目、可折叠思考过程、步骤、答案），
- * 底部多一排管理操作（收藏 / 重命名 / 删除 / 再拍一题）。
+ * 顶栏「⋯」菜单提供收藏 / 重命名 / 删除，底部只留「再拍一题」主操作。
  *
  * 数据从存储读，不依赖刚解完的内存状态，所以关掉 App 再进来看也一样。
  */
@@ -66,6 +69,7 @@ fun SolveHistoryDetailScreen(
     val state by viewModel.uiState.collectAsState()
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(recordId) { viewModel.load(recordId) }
 
@@ -82,7 +86,40 @@ fun SolveHistoryDetailScreen(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (state.record != null) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ui_more))
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (state.record?.favorite == true) R.string.history_unfavorite else R.string.history_favorite)) },
+                            leadingIcon = {
+                                Icon(
+                                    if (state.record?.favorite == true) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                state.record?.let { viewModel.setFavorite(!it.favorite) }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ui_rename)) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            onClick = { menuExpanded = false; renaming = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ui_delete), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuExpanded = false; deleting = true },
+                        )
+                    }
+                }
+            }
         }
 
         val record = state.record
@@ -95,11 +132,7 @@ fun SolveHistoryDetailScreen(
             else -> DetailBody(
                 record = record,
                 image = state.image,
-                onFavorite = { viewModel.setFavorite(!record.favorite) },
-                onRename = { renaming = true },
-                onDelete = { deleting = true },
                 onRetake = onOpenCamera,
-                onBack = onBack,
             )
         }
     }
@@ -138,11 +171,7 @@ fun SolveHistoryDetailScreen(
 private fun DetailBody(
     record: SolveRecord,
     image: android.graphics.Bitmap?,
-    onFavorite: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
     onRetake: () -> Unit,
-    onBack: () -> Unit,
 ) {
     Column(
         Modifier
@@ -163,7 +192,9 @@ private fun DetailBody(
             Spacer(Modifier.height(16.dp))
         }
 
-        // 复用结果页的展示结构：把记录转成 PhotoSolveResult，避免两套渲染逻辑各改各的
+        // 复用结果页的展示结构：把记录转成 PhotoSolveResult，走同一个 SolveResultSections，
+        // 字号只在那一处定义。之前这里自己写了一份（题目/答案 20sp、步骤 16sp），
+        // 结果页排版改小后详情页没跟上，从历史进来的用户看到的还是旧的大字号。
         val result = PhotoSolveResult(
             recognizedQuestion = record.question,
             steps = record.steps,
@@ -173,58 +204,7 @@ private fun DetailBody(
             requestId = record.requestId,
         )
 
-        Text(
-            stringResource(R.string.result_question_label),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.height(6.dp))
-        MathText(result.recognizedQuestion, fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurface)
-
-        if (result.thinking.isNotBlank()) {
-            Spacer(Modifier.height(20.dp))
-            ThinkingSection(result.thinking)
-        }
-
-        if (result.steps.isNotEmpty()) {
-            Spacer(Modifier.height(20.dp))
-            Text(
-                stringResource(R.string.result_steps_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(6.dp))
-            result.steps.forEachIndexed { index, step ->
-                Row(Modifier.padding(vertical = 6.dp)) {
-                    Text(
-                        "${index + 1}.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    MathText(step, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-
-        if (result.finalAnswer.isNotBlank()) {
-            Spacer(Modifier.height(20.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = AppColors.SuccessContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        stringResource(R.string.result_answer_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = AppColors.Success,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    MathText(result.finalAnswer, fontSize = 20.sp, color = AppColors.Success)
-                }
-            }
-        }
+        SolveResultSections(result)
 
         Spacer(Modifier.height(16.dp))
         Text(
@@ -234,16 +214,7 @@ private fun DetailBody(
         )
 
         Spacer(Modifier.height(12.dp))
-        HistoryDetailActions(
-            favorite = record.favorite,
-            onFavorite = onFavorite,
-            onRename = onRename,
-            onDelete = onDelete,
-            onRetake = onRetake,
-        )
-        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.ui_back))
-        }
+        HistoryDetailActions(onRetake = onRetake)
         Spacer(Modifier.height(20.dp))
     }
 }
