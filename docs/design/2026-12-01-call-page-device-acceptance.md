@@ -108,6 +108,19 @@ Amadeus 模型背景图里印着「音乐 互动 关于作者」——上游 Cha
 - 手机可访问 api.sspacee.com（建房间 31ms）；同一网络下 Mac 访问
   https://livekit.sspacee.com 返回 200。重连 WiFi、切相机、重进通话均无效。
 
-判定：**BLOCKED（环境/SFU 侧）**，需要单独排查（候选：该 WiFi 段对
-104 UDP 50000–50019 / TURN 3478 的放行情况、ICE-TCP 7881 是否被客户端启用、
-900ms 级信令抖动导致 SDK 未派发 Connected）。本条不影响相机黑屏修复的结论。
+判定（2026-12-01 14:30 结案）：**端侧传输层 bug，已修**（`5b8b09da`），
+不是网络/SFU 问题——所以上面「environment/SFU」的初判作废。
+
+根因：`LiveKitCompanionTransport.scope` 是 `val`，`disconnect()` 里
+`scope.cancel()` 把它永久取消；传输层实例在 ViewModel 生命周期内复用。
+被取消的域上 `scope.launch` 静默空转 → 事件收集协程不启动 →
+`RoomEvent.Connected` 收不到 → 等满 20s 报超时。服务端看到 participant active
+正是因为房间其实连上了，只是端侧没观察事件。
+
+修复：`scope` 改 `var` + `ensureScopeAlive()`，`connect()` 建连早期重建被取消的域；
+`TransportScopeReuseTest` 钉两条不变量。
+
+真机复验（14:23–14:28）：首连 `待机 00:07`（mic/local_pcm/hello 通）→ WiFi
+断开 50s → `disconnected` → 恢复 WiFi 点「重新连接」→ 数秒内
+`hello_ack sid=… compat=v2`、`media_image_supported=true`、远端音频轨挂上、
+远端 PCM 窗口出数。重连通过。
