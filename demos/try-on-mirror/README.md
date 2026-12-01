@@ -32,24 +32,42 @@ MediaPipe 的 JS 与 WASM、姿态模型、分割模型都从 CDN 现取（首�
 
 ## 验证证据（2026-12-01，本机）
 
-模型与网络可用：
+页面内置自检缝 `window.__tryonSelfTest()`：它跑的是页面**自己的** `loopFrame()`
+（不是重写副本），源是一张真人照片。控制台调用即得结果。
 
+```js
+await window.__tryonSelfTest()
 ```
-pose_landmarker_lite.tflite  → HTTP 200, 5,777,746 B
-selfie_multiclass_256x256    → HTTP 200, 16,371,837 B
-@mediapipe/tasks-vision 1.2.3 bundle / wasm → HTTP 200
-```
 
-真人照片（MediaPipe 官方 `portrait.jpg`，820×1024）上跑同一套调用：
+结果（894×1194 画布，**verdict: PASS**，6 项检查全绿）：
 
-- `PoseLandmarker.detectForVideo` → 找到姿态，双肩 `visibility = 1.00`，
-  肩 (0.713,0.418)/(0.269,0.436)，胯 (0.627,0.953)/(0.360,0.939)——归一化坐标，可直接乘帧宽高。
-- `ImageSegmenter.segmentForVideo` → 掩码 **820×1024（等于输入帧尺寸，不是 256×256）**，
-  类别直方图：`background 412422 · clothes 348337 · face-skin 48333 · body-skin 17521 · hair 11101 · others 1966`。
-- 遮挡集按标签名解析成 `hair / body-skin / face-skin` = **9.2%** 像素——这一层会真的起作用。
+| 检查 | 数值 | 含义 |
+|---|---|---|
+| `colorIsolated` | 照片里标记色像素 = **0** | 标记色不会撞照片，计数只可能来自叠加层 |
+| `overlayDrawn` | 叠加层 **194,261** px | 衣服真的被画上 |
+| `occlusionCoversGarment` | 遮挡盖掉 **4,947** px 衣服 | 遮挡层真的把衣服压到身体后面 |
+| `occlusionChangesFrame` | 整幅差异 **117,639** px | 遮挡不是静默失效 |
+| `anchorMatchesCentroid` | 请求锚点 (436,842) vs 实测重心 (459,817) | 衣服落在循环要求的位置，变换没跑偏 |
+| `centroidInFrame` | 重心在画面中部 | 没有甩到角落/贴边 |
 
-浏览器里已确认：页面渲染、模块执行、示例衣服由 JS 生成。**真人 + 真实摄像头的完整体验没有自动化验证过**——
-需要有人点「打开摄像头」授权后才能看，所以别把它当作已验收。
+叠加层实测包围盒 **491×659**（画布 894×1194）——躯干比例合理。
+早期版本测出 894×1170（几乎铺满），是锚点/比例没对齐，已修。
+
+模型层单测（同一套调用，真人照片 `portrait.jpg` 820×1024）：
+
+- `PoseLandmarker.detectForVideo` → 双肩 `visibility = 1.00`。
+- `ImageSegmenter.segmentForVideo` → 掩码 = 输入帧尺寸（**不是 256×256**），
+  直方图 `background 412422 / clothes 348337 / face-skin 48333 / body-skin 17521 / hair 11101 / others 1966`。
+- 遮挡集按 `getLabels()` 解析成 hair/body-skin/face-skin = 9.2% 像素。
+- `node --check` 通过。
+
+**验证过程本身错过两次，记在这里防重犯：**
+1. 第一版自检用「绿色像素数」当衣服指标——照片里模特**自己穿的衣服也是绿的**，
+   指标被污染，据此调的贴合常数全是在追假信号。改用照片里不存在的标记色才有意义。
+2. 更早一版判色写 `g-r>15`，而目标色 #7d8c72 的 `g-r` 正好等于 15——测试把自己的目标色排除了。
+
+**仍未验证**：真人 + 真实摄像头的体验（需要人点「打开摄像头」授权）。上面证明的是
+渲染/跟踪/遮挡/对齐这条链路在真人照片上成立，不等于手持体验已验收。
 
 ## 两个踩过的坑（改代码前必读）
 

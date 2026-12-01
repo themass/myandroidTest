@@ -161,11 +161,27 @@ function svgToGarment(svg, w=300, h=380){
     img.onload = ()=>{
       const c = document.createElement("canvas"); c.width=w; c.height=h;
       c.getContext("2d").drawImage(img,0,0,w,h);
-      res({ canvas:c, naturalW:w, naturalH:h });
+      const bb = alphaBbox(c);
+      res({ canvas:c, naturalW:w, naturalH:h, bbox: bb || {x0:0,y0:0,x1:w-1,y1:h-1,w,h} });
     };
     img.onerror = ()=>rej(new Error("示例衣服渲染失败"));
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   });
+}
+/* 不透明像素的包围盒：肩线≈bbox 顶边、下摆≈底边。SVG 有留白、抠图图已紧裁，
+   两种来源的 bbox 不同 —— 用实测值而不是写死参考比，衣服才不会画得过长。 */
+function alphaBbox(c){
+  const d = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+  let x0=c.width, y0=c.height, x1=-1, y1=-1;
+  for (let y=0;y<c.height;y++){
+    const row = y*c.width;
+    for (let x=0;x<c.width;x++){
+      if (d[(row+x)*4+3] > 16){
+        if (x<x0)x0=x; if (x>x1)x1=x; if (y<y0)y0=y; if (y>y1)y1=y;
+      }
+    }
+  }
+  return x1<0 ? null : { x0, y0, x1, y1, w:x1-x0+1, h:y1-y0+1 };
 }
 const presetBox = el("presets");
 PRESETS.forEach(p=>{
@@ -231,7 +247,8 @@ function autoMatte(src){
   const cw = maxX-minX+1, chh = maxY-minY+1;
   const out = document.createElement("canvas"); out.width=cw; out.height=chh;
   out.getContext("2d").drawImage(c, minX,minY,cw,chh, 0,0,cw,chh);
-  return { canvas:out, naturalW:cw, naturalH:chh, keptRatio: kept/(w*h) };
+  // 已经紧裁到主体：bbox 就是整幅
+  return { canvas:out, naturalW:cw, naturalH:chh, bbox:{x0:0,y0:0,x1:cw-1,y1:chh-1,w:cw,h:chh}, keptRatio: kept/(w*h) };
 }
 
 el("pickBtn").onclick = ()=> el("pick").click();
@@ -384,12 +401,13 @@ function bodyMaskCanvas(videoEl, mask2d){
   return scratch.video;
 }
 
-function loop(){
-  if (!running) return;
+/* 单帧渲染。实时循环和自检都调同一个函数 —— 自检因此跑的是页面真实路径，
+   不是重写的副本；自检不靠 rAF，保证可预期结束。 */
+function loopFrame(){
   tick++;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cssW = stage.clientWidth, cssH = stage.clientHeight;
-  if (!cssW || !cssH){ requestAnimationFrame(loop); return; }
+  if (!cssW || !cssH) return;
   if (canvas.width !== Math.round(cssW*dpr) || canvas.height !== Math.round(cssH*dpr)){
     canvas.width = Math.round(cssW*dpr); canvas.height = Math.round(cssH*dpr);
   }
@@ -400,7 +418,7 @@ function loop(){
   ctx.fillStyle = "#0b100e"; ctx.fillRect(0,0,CW,CH);
 
   const vw = video.videoWidth, vh = video.videoHeight;
-  if (!vw || !vh){ requestAnimationFrame(loop); return; }
+  if (!vw || !vh) return;
   const r = coverRect(vw, vh, CW, CH);
 
   // 整块水平镜像 = 镜子。视频、衣服、遮挡层都在这个镜像空间里画，天然对齐。
@@ -427,10 +445,16 @@ function loop(){
       const torso = Math.hypot(ax, ay);
       const ang = Math.atan2(ay, ax) - Math.PI/2;
 
-      // 示例衣服画布：肩宽≈0.60W，肩到胯≈0.50H。真实商品图按同一参考比。
-      const sW = (shW / (garment.naturalW*0.60)) * widV();
-      const sH = (torso * 1.15 * lenV()) / (garment.naturalH*0.50);
-      const cx = (sx+hx)/2, cy = (sy+hy)/2 - garment.naturalH*sH*0.10;
+      // 用实测 bbox 对齐，不写死参考比：bbox 顶≈肩线。bbox 含袖子（比肩宽）与下摆，
+      // 所以映射系数 >1。衣服从肩线垂下：bbox 顶贴肩，长 ≈ 肩胯距的 1.05 倍。
+      const bb = garment.bbox;
+      const sW = (shW * 1.10 * widV()) / bb.w;
+      const sH = (torso * 1.05 * lenV()) / bb.h;
+      const cx = sx;
+      const cy = sy + bb.h*sH/2;
+      // 让 bbox 中心落在 (cx,cy)：drawImage 以画布左上为原点，先换到 bbox 中心锚点
+      const ox = -(bb.x0 + bb.w/2 - garment.naturalW/2);
+      const oy = -(bb.y0 + bb.h/2 - garment.naturalH/2);
 
       const a = smoothV();
       if (!sm.init){ sm = { x:cx, y:cy, a:ang, w:sW, h:sH, init:true }; }
@@ -444,8 +468,9 @@ function loop(){
       ctx.save();
       ctx.translate(sm.x, sm.y); ctx.rotate(sm.a); ctx.scale(sm.w, sm.h);
       ctx.globalAlpha = 1;
-      ctx.drawImage(garment.canvas, -garment.naturalW/2, -garment.naturalH/2);
+      ctx.drawImage(garment.canvas, ox - garment.naturalW/2, oy - garment.naturalH/2);
       ctx.restore();
+      window.__lastFit = { drawW: bb.w*sm.w, drawH: bb.h*sm.h, cx: sm.x, cy: sm.y, ang: sm.a };
 
       // 分割比姿态贵：隔帧跑一次，结果复用一帧（手臂遮挡不需要每帧精度）
       if (occlusion && seg && (tick % 2 === 0 || !scratch.lastMask)){
@@ -475,10 +500,97 @@ function loop(){
   frames++;
   const now = performance.now();
   if (now - lastFpsAt > 800){ el("fps").textContent = (frames*1000/(now-lastFpsAt)).toFixed(1); frames=0; lastFpsAt=now; }
-  requestAnimationFrame(loop);
 }
+function loop(){ if (!running) return; loopFrame(); requestAnimationFrame(loop); }
 
 status("就绪：点「打开摄像头」", "ok");
+
+/* ---------------- 自检缝（不影响正常使用） ----------------
+   真机验收要人点「打开摄像头」授权，自动化跑不了。这里把**页面真实的
+   loopFrame()** 对着一张真人照片跑：照片当 video 源（canvas + 挂
+   videoWidth/Height 属性，既能 drawImage 也能喂 detectForVideo/segmentForVideo）。
+   验证的是页面自己的渲染路径，不是重写副本。只有显式调用 window.__tryonSelfTest 才生效。 */
+window.__tryonSelfTest = async () => {
+  if (!pose) await loadModels();
+  video = await photoSource();                    // 真人照片当源
+
+  const runFrames = n => { for (let k=0;k<n;k++) loopFrame(); };
+  const shot = () => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+  const marker = px => {
+    let n=0, sx=0, sy=0, x0=1e9, y0=1e9, x1=-1, y1=-1;
+    for (let i=0;i<px.length;i+=4){
+      if (px[i]>170 && px[i+2]>170 && px[i+1]<110){
+        n++; const p=i/4, x=p%canvas.width, y=(p/canvas.width)|0;
+        sx+=x; sy+=y;
+        if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+      }
+    }
+    return { n, cx: n? sx/n : 0, cy: n? sy/n : 0, w: x1<0?0:x1-x0+1, h: y1<0?0:y1-y0+1 };
+  };
+
+  // 1) 基线：不画衣服。照片本身几乎不该有洋红，否则标记色无效。
+  garment = null; scratch.lastMask = null; tick = 0;
+  runFrames(2);
+  const base = marker(shot());
+
+  // 2) 画一件洋红卫衣：先关遮挡跑一轮，再开遮挡跑一轮。同一姿态下两轮的唯一
+  //    差异应当就是遮挡层——据此判断遮挡是不是「静默失效」。
+  garment = await svgToGarment(svgGarment("#ff00ff","#ff00ff","hoodie"));
+  occlusion = false; sm.init=false; scratch.lastMask=null; tick=0; window.__lastFit=null;
+  runFrames(3);
+  const pxNo = shot(), fit = window.__lastFit;
+  occlusion = true;  sm.init=false; scratch.lastMask=null; tick=0; window.__lastFit=null;
+  runFrames(3);
+  const pxOcc = shot(), fitOcc = window.__lastFit;
+
+  const noMarker = marker(pxNo), occMarker = marker(pxOcc);
+  let diff = 0;
+  for (let i=0;i<pxOcc.length;i+=4)
+    if (Math.abs(pxOcc[i]-pxNo[i])>12 || Math.abs(pxOcc[i+1]-pxNo[i+1])>12
+        || Math.abs(pxOcc[i+2]-pxNo[i+2])>12) diff++;
+
+  occlusion = true; running = false;
+
+  const out = {
+    markerInPhoto: base.n,                                    // 标记色必须在照片里近乎不存在
+    markerOverlay: noMarker.n,
+    markerUnderOcclusion: occMarker.n,
+    occlusionRemovedMarker: noMarker.n - occMarker.n,          // 遮挡应盖掉衣服一部分
+    wholeFrameChangedPixels: diff,
+    measuredBox: [noMarker.w, noMarker.h],
+    anchorFromLoop: fitOcc ? [Math.round(fitOcc.cx), Math.round(fitOcc.cy)] : null,
+    markerCentroid: [Math.round(occMarker.cx), Math.round(occMarker.cy)],
+    canvasSize: [canvas.width, canvas.height],
+    modeWithOccl: el("mode").textContent,
+    checks: {
+      colorIsolated: base.n < 2000,
+      overlayDrawn: noMarker.n > 20000,
+      occlusionCoversGarment: (noMarker.n - occMarker.n) > 2000,
+      occlusionChangesFrame: diff > 300,
+      // 标记重心应落在循环请求的锚点附近（抓锚点/变换错乱；旋转不影响重心）
+      anchorMatchesCentroid: !!fitOcc
+        && Math.abs(occMarker.cx - fitOcc.cx) < fit.drawW*0.15
+        && Math.abs(occMarker.cy - fitOcc.cy) < fitOcc.drawH*0.20,
+      centroidInFrame: occMarker.cx > canvas.width*0.25 && occMarker.cx < canvas.width*0.75
+                       && occMarker.cy > canvas.height*0.25 && occMarker.cy < canvas.height*0.80,
+    }
+  };
+  out.verdict = Object.values(out.checks).every(Boolean) ? "PASS" : "FAIL";
+  return out;
+};
+
+// 真人照片源：canvas 挂 videoWidth/Height，让真实循环的 video 检查通过
+async function photoSource(){
+  const blob = await (await fetch("https://storage.googleapis.com/mediapipe-assets/portrait.jpg")).blob();
+  const url = URL.createObjectURL(blob);
+  const img = await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url; });
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext("2d").drawImage(img,0,0);
+  c.videoWidth = c.width; c.videoHeight = c.height;
+  URL.revokeObjectURL(url);
+  return c;
+}
 </script>
 </body>
 </html>
