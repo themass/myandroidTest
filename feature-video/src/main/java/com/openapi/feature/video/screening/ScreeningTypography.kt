@@ -31,6 +31,15 @@ object ScreeningTypography {
     /** 区块标题：Heading()、「子频道/全部视频」、设置面板当前值。 */
     val section: TextUnit = 16.sp
 
+    /** 列表视图条目名（放映场列表行）。 */
+    val cardTitle: TextUnit = 14.sp
+
+    /**
+     * 海报视图（三列）的片名：一列只有屏宽 1/3，14sp 一行装不下稍长的片名
+     * （用户 2026-12-02 点名「名称无法显示全」）。收一档到 12sp，仍保持单行省略。
+     */
+    val posterTitle: TextUnit = 12.sp
+
     /** 瞬时 overlay（快进 "+5s"）：一闪即走，不占版面，保留大字。 */
     val overlay: TextUnit = 20.sp
 }

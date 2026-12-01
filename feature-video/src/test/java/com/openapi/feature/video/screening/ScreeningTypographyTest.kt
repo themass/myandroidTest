@@ -20,6 +20,9 @@ class ScreeningTypographyTest {
         assertEquals(18.sp, ScreeningTypography.page)
         assertEquals(17.sp, ScreeningTypography.item)
         assertEquals(16.sp, ScreeningTypography.section)
+        // 条目名：列表行 14sp、海报三列 12sp（用户 2026-12-02「一行 3 个，名称显示不全」）。
+        assertEquals(14.sp, ScreeningTypography.cardTitle)
+        assertEquals(12.sp, ScreeningTypography.posterTitle)
         assertEquals(20.sp, ScreeningTypography.overlay)
     }
 

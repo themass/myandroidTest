@@ -903,7 +903,12 @@ private fun EntryCard(entry: RemoteEntry, position: Long, poster: Boolean, modif
         }
     }
     val title: @Composable () -> Unit = {
-        Text(entry.title, color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 海报三列列窄，片名用 12sp；列表行宽裕，保持 14sp（用户 2026-12-02）。
+        Text(
+            entry.title, color = White, fontWeight = FontWeight.Bold,
+            fontSize = if (poster) ScreeningTypography.posterTitle else ScreeningTypography.cardTitle,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         Text(if (position > 0) "已看到 ${time(position)}" else "未观看", color = Muted, fontSize = 11.sp)
     }
     val clickable = modifier.pressable(Tile) { open(entry) }
