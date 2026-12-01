@@ -452,7 +452,7 @@ function loop(){
         try {
           const sr = seg.segmentForVideo(video, performance.now());
           const m = sr && sr.categoryMask;
-          if (m) scratch.lastMask = bodyMaskCanvas(video, m);
+          if (m){ scratch.lastMask = bodyMaskCanvas(video, m); sr.close(); } // 掩码持有原生资源：不 close 每帧泄漏
         } catch (e) { seg = null; el("occlBtn").disabled = true; }
       }
       if (scratch.lastMask){
