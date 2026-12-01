@@ -579,6 +579,9 @@ window.__tryonSelfTest = async () => {
   return out;
 };
 
+// 真人验收前预热模型：点「打开摄像头」就不再卡在 20+MB 下载上。
+window.__tryonWarm = () => loadModels();
+
 // 真人照片源：canvas 挂 videoWidth/Height，让真实循环的 video 检查通过
 async function photoSource(){
   const blob = await (await fetch("https://storage.googleapis.com/mediapipe-assets/portrait.jpg")).blob();
