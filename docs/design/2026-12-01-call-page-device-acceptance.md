@@ -77,3 +77,37 @@ Amadeus 模型背景图里印着「音乐 互动 关于作者」——上游 Cha
 「Live2D（未下载（无在线包，需 seed live2d））」这类工程话术出现在工具盒
 「关于调试」段；debug 包可接受，正式包该段整体隐藏（现由 lab 网关控制，
 需在发版前复核）。
+
+## 三、修复后复验（2026-12-01 12:26–13:00，同一台机）
+
+装机包：`330c26b1`（chatDebug，本机现场 assemble）。截图 /tmp/v1–v17。
+
+| 项 | 结果 |
+|----|------|
+| 相机开 → Live2D 舞台 | 通过：Yuuka 正常渲染，小窗在（右上/可拖），键为「关闭相机」 |
+| 相机开→关→开 两轮 | 通过：模型全程不消失；`logcat` 自 12:26 起**没有**新的 `evicted from native scene`（最后一次在 11:34 旧进程） |
+| 相机小窗内容 | 通过：真实前摄画面 + 头顶爱心贴纸（/tmp/v5_models.png） |
+| 本机形象列表 | 通过：深色对话框，ATRI·当前 / Amadeus / Yuuka |
+| FX 面板 | 通过：深色面板、白字、紫色开关选态 |
+| 工具盒抽屉 | 通过：不透明深底，行不再压人物/字幕；溢出部分在面板内滚动 |
+| 字幕顶部 | 通过：首行渐隐，不再半字硬切 |
+
+### 新发现（未修）：通话建连超时
+
+现象：12:26 起每次 `connect` 都在 20s（`CONNECT_TIMEOUT_MS`）后
+`room_connect_timeout`，界面「连接超时，请重试」。与相机开关无关
+（相机开/关都复现）；与本次改动无关（传输层未改，失败模式在各构建一致）。
+
+证据（同一次尝试，两端对照）：
+- 客户端：`attempt=… room_created 31ms` → `room_connect_begin` →
+  `room_connect_timeout`（正好 20.0s）。
+- 服务端（104 livekit）：`starting RTC session` → 手机 `participant active`
+  （3.6s，ICE 已通）→ 18s 后 `participant closing`（= 客户端超时主动断开）。
+- 当天 03:41 之前同一设备有过 9m12s 的正常会话；11:41（USB 掉线/进程被杀）
+  之后所有尝试均失败。
+- 手机可访问 api.sspacee.com（建房间 31ms）；同一网络下 Mac 访问
+  https://livekit.sspacee.com 返回 200。重连 WiFi、切相机、重进通话均无效。
+
+判定：**BLOCKED（环境/SFU 侧）**，需要单独排查（候选：该 WiFi 段对
+104 UDP 50000–50019 / TURN 3478 的放行情况、ICE-TCP 7881 是否被客户端启用、
+900ms 级信令抖动导致 SDK 未派发 Connected）。本条不影响相机黑屏修复的结论。
