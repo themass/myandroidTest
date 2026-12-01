@@ -805,6 +805,14 @@ fun CompanionRoute(
             } else {
                 null
             },
+            // 相机贴纸小窗：页级浮层（不进引擎宿主，见 CompanionCallScreen.faceCameraPip 注释）。
+            // 手势 → 同一条 Gesture 词表（张→wave、捏→pat_head），词表钉在 CameraGestureCue。
+            faceCameraPip = faceCameraPipContent?.let { content ->
+                val slot: @Composable (androidx.compose.ui.Modifier) -> Unit = { m ->
+                    content(m, { cue -> chatViewModel.emitStageGesture(cue) }, userSticker)
+                }
+                slot
+            },
             theme = callTheme,
             onThemeChange = { next ->
                 callTheme = next
@@ -1021,23 +1029,6 @@ fun CompanionRoute(
                             onLabUserStickerPick = { assetId -> userSticker = assetId },
                             selectedUserSticker = userSticker,
                             labFaceCameraPip = labEnabled && faceCameraOn,
-                            // 生产渲染人脸贴纸小窗（FX 面板一键开相机；两个 P0 已在主线修掉）。
-                            // 内容没注入就不渲染——权限在 LabHost 渲染处现查。
-                            faceCameraPipActive = faceCameraOn && faceCameraPipContent != null,
-                            // 小窗自带 × 的关闭链：与菜单同一份偏好（用户 2026-11-30 报障——
-                            // 菜单钮被 Lab 浮层压住时，× 是唯一关闸，相机不能常开关不掉）。
-                            onFaceCameraClose = {
-                                faceCameraOn = false
-                                faceCamPrefs.enabled = false
-                            },
-                            // 小窗手势 → 同一条 Gesture 词表（张→wave、捏→pat_head）。
-                            // 词表映射钉在 feature-camera-fx 的 CameraGestureCue（单一事实源）。
-                            onCameraStageGesture = if (faceCameraOn) {
-                                { cue -> chatViewModel.emitStageGesture(cue) }
-                            } else {
-                                null
-                            },
-                            faceCameraPipContent = faceCameraPipContent,
                         )
                         }
                         if (labEnabled && !actionTrayOpen && chosen == DhEngineId.LIVE2D &&

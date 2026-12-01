@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -457,6 +458,13 @@ fun CompanionCallScreen(
     /** debug：本机人脸跟踪小窗（与底部 LiveKit 摄像头无关）。默认关。 */
     faceCameraEnabled: Boolean = false,
     onFaceCameraChange: ((Boolean) -> Unit)? = null,
+    /**
+     * 相机小窗内容（组合根注入的相机贴纸预览）。**挂在页级浮层**，不进数字人引擎宿主：
+     * 2026-12-01 真机——小窗放进 LabHost 会在开关相机时让整棵引擎宿主被重组，新引擎
+     * 抢占 native 场景逐出旧 GL 线程，舞台永久黑屏。
+     * null = 不渲染。只在 [faceCameraEnabled] 为真时显示。
+     */
+    faceCameraPip: (@Composable (Modifier) -> Unit)? = null,
     /** 右侧收纳盒：Live2D 换装轴（与 [com.openapi.ks.myapp.dh.Live2dTouchReaction.wardrobeRows] 同源）。 */
     wardrobeRows: List<com.openapi.ks.myapp.dh.Live2dWardrobeRow> = emptyList(),
     wardrobeRefreshTick: Int = 0,
@@ -696,6 +704,12 @@ fun CompanionCallScreen(
             // 背景铺满全屏，内容让开状态栏/导航栏；浮层坐在形象之上。
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                 voiceStage()
+                // 相机贴纸小窗（页级浮层，不属于引擎宿主）：可拖、自带 × 关。
+                if (faceCameraEnabled && faceCameraPip != null) {
+                    com.openapi.ks.myapp.dh.DraggableCameraPreview(
+                        onClose = onFaceCameraChange?.let { change -> { change(false) } },
+                    ) { m -> faceCameraPip.invoke(m) }
+                }
                 HeroSideDrawer(
                     expanded = drawerOpen,
                     onToggleExpanded = { drawerOpen = !drawerOpen },
@@ -822,23 +836,29 @@ fun CompanionCallScreen(
         // （非 hero 没有右缘工具盒）。lab 的引擎段在非 hero 下也进这张 sheet——
         // 那条入口原本挂在三点下拉里，菜单退场后不能连功能一起消失。
         if (localModelsOpen) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { localModelsOpen = false },
-                title = { Text("本机形象") },
-                text = {
-                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                        if (localModels.isEmpty()) Text("没有通过兼容性检查的本机形象")
-                        if (onPickLocalModel == null && localModels.isNotEmpty()) Text("请先切换到 Live2D 舞台")
-                        localModels.forEach { model ->
-                            TextButton(
-                                onClick = { onPickLocalModel?.invoke(model); localModelsOpen = false },
-                                enabled = onPickLocalModel != null,
-                            ) { Text(if (model == live2dModelLabel) "$model · 当前" else model) }
+            // 深色表面：与 FX 面板同一条语言（白纸扣深夜蓝是 2026-12-01 真机走查的缺陷）。
+            CallDarkSurfaceTheme {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { localModelsOpen = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    title = { Text("本机形象") },
+                    text = {
+                        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                            if (localModels.isEmpty()) Text("没有通过兼容性检查的本机形象")
+                            if (onPickLocalModel == null && localModels.isNotEmpty()) Text("请先切换到 Live2D 舞台")
+                            localModels.forEach { model ->
+                                TextButton(
+                                    onClick = { onPickLocalModel?.invoke(model); localModelsOpen = false },
+                                    enabled = onPickLocalModel != null,
+                                ) { Text(if (model == live2dModelLabel) "$model · 当前" else model) }
+                            }
                         }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { localModelsOpen = false }) { Text("关闭") } },
-            )
+                    },
+                    confirmButton = { TextButton(onClick = { localModelsOpen = false }) { Text("关闭") } },
+                )
+            }
         }
         if (pictureSheetOpen) {
             CallPictureSheet(
@@ -1709,23 +1729,41 @@ private fun CaptionStack(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
-    ) {
-        itemsIndexed(visible, key = { _, item -> item.first }) { index, (_, line) ->
-            val fromNewest = visible.lastIndex - index
-            CaptionLine(
-                text = "${line.speaker}：${line.text}",
-                // 梯度本体提出为纯函数（captionTargetAlpha，CaptionStageYieldTest 钉）：
-                // 常态 1 / 0.82 / 0.68，让位态旧句再乘 0.6、最新句仍全亮。
-                targetAlpha = captionTargetAlpha(fromNewest, stageYield),
-                // 只有最新一句带流式光标，且必须真的在说话。
-                showCursor = line.streaming && fromNewest <= 0,
-            )
+    // 顶部 22dp 渐隐：列表到头时第一行被容器裁掉半截字（真机 2026-12-01 走查），
+    // 与其让半行硬切，不如让它淡出——阅读带的上边缘仍是「舞台雾」，不是刀口。
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
+        ) {
+            itemsIndexed(visible, key = { _, item -> item.first }) { index, (_, line) ->
+                val fromNewest = visible.lastIndex - index
+                CaptionLine(
+                    text = "${line.speaker}：${line.text}",
+                    // 梯度本体提出为纯函数（captionTargetAlpha，CaptionStageYieldTest 钉）：
+                    // 常态 1 / 0.82 / 0.68，让位态旧句再乘 0.6、最新句仍全亮。
+                    targetAlpha = captionTargetAlpha(fromNewest, stageYield),
+                    // 只有最新一句带流式光标，且必须真的在说话。
+                    showCursor = line.streaming && fromNewest <= 0,
+                )
+            }
         }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(22.dp)
+                .drawBehind {
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to CallColors.CaptionScrim,
+                            1f to CallColors.CaptionScrim.copy(alpha = 0f),
+                        ),
+                    )
+                },
+        )
     }
 }
 

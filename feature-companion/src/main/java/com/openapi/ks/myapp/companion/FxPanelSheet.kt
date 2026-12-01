@@ -109,7 +109,14 @@ fun FxPanelSheet(
         stickerCount = stickers.size,
     )
 
-    ModalBottomSheet(onDismissRequest = onDismiss, scrimColor = androidx.compose.ui.graphics.Color.Transparent) {
+    // 深色表面：宿主 App 主题是浅色，直接弹就是白纸扣在深夜蓝通话页上（2026-12-01 真机）。
+    CallDarkSurfaceTheme {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        scrimColor = androidx.compose.ui.graphics.Color.Transparent,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -208,6 +215,7 @@ fun FxPanelSheet(
                 Text(stringResource(R.string.companion_fx_done))
             }
         }
+    }
     }
 }
 

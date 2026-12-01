@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -316,12 +318,20 @@ internal fun HeroSideDrawer(
             enter = expandHorizontally(tween(220), expandFrom = Alignment.End) + fadeIn(tween(220)),
             exit = shrinkHorizontally(tween(180), shrinkTowards = Alignment.End) + fadeOut(tween(180)),
         ) {
+            // 面板底与描边必须画在**滚动容器外面**：写在 verticalScroll 之后时，
+            // background/边框属于滚动内容，滚动会把面板壳一起卷走，行文字就落在人物身上
+            // （2026-12-01 真机走查：抽屉半透明、舞台与字幕从行间透出来）。
+            Box(
+                modifier = Modifier
+                    .heightIn(max = panelMaxHeight)
+                    .clip(panelShape)
+                    .background(PANEL_BG, panelShape)
+                    .border(1.dp, PANEL_BORDER, panelShape),
+            ) {
             Column(
                 modifier = Modifier
                     .heightIn(max = panelMaxHeight)
                     .verticalScroll(rememberScrollState())
-                    .background(PANEL_BG, panelShape)
-                    .border(1.dp, PANEL_BORDER, panelShape)
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.Start,
@@ -358,6 +368,7 @@ internal fun HeroSideDrawer(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -376,7 +387,8 @@ internal const val HANDLE_HEIGHT_DP = 72f
 // 把手与面板升到底排浮片同一枚 Chip 实底（设计稿 §1.3）：把手最常压在人物手臂上，
 // 旧 0x99/0xCC 半透明深夜蓝就是「黑白漂移」的另一现场。
 private val HANDLE_BG = CallColors.Chip
-private val PANEL_BG = CallColors.Chip
+// 面板底=实色（Chip 的 0xF2 在深色舞台上仍能透出字幕）：抽屉是「读」的面，不是玻璃。
+private val PANEL_BG = Color(0xFF101731)
 private val PANEL_BORDER = CallColors.ChipBorder
 private val ROW_ACTIVE_BG = Color(0x338B7CF6)
 private val TEXT_PRIMARY = Color(0xFFF3F5FF)

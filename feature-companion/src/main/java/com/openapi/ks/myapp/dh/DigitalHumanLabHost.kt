@@ -165,28 +165,6 @@ fun DigitalHumanLabHost(
     selectedUserSticker: String? = null,
     /** 通话页右下角小窗：前置相机 + 头顶 Lottie（debug 面板的「我」区据此置灰）。 */
     labFaceCameraPip: Boolean = false,
-    /**
-     * 人脸贴纸小窗的**生产**渲染开关（FX 面板一键「开启人脸相机」，2026-11-29）。
-     * true = 用户已开相机且内容已注入 → 渲染小窗。与 [labFaceCameraPip] 分开：后者只喂
-     * debug 面板的置灰判断，这条决定正式包里的像素。两个 P0（小窗黑屏 / 关窗 SIGSEGV）已在
-     * 主线修掉（8a87ef2c / 2c2f415d），所以这里不再挂 DhLabGate；权限在渲染处现查。
-     */
-    faceCameraPipActive: Boolean = false,
-    /**
-     * 小窗自带「×」的关闭回调（用户 2026-11-30 真机报障：菜单钮被 Lab 浮层压住，
-     * 小窗开着没有任何关闸，相机常开关不掉）。null = 不显示 ×（保持现行为）。
-     * Route 接到与菜单同一份偏好的关闭链（faceCameraOn=false + faceCamPrefs.enabled=false）。
-     */
-    onFaceCameraClose: (() -> Unit)? = null,
-    /** 小窗手势 → 舞台 cue（"wave"/"pat_head"）；Route 接到 emitStageGesture，不另起总线。 */
-    onCameraStageGesture: ((String) -> Unit)? = null,
-    /**
-     * 小窗内容本体由**组合根注入**：feature 互不依赖（ModuleGraphTest 分层规则，
-     * 2026-11-23 正解），:feature-companion 不 import :feature-camera-fx——
-     * HomeScreen（:app）传 `CameraFxStickerPip`。null = 不渲染小窗。
-     * [stickerAssetId] 透传给相机侧选贴纸（须 ∈ 其 StickerAssetIds 白名单）。
-     */
-    faceCameraPipContent: (@Composable (Modifier, onGesture: (String) -> Unit, stickerAssetId: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     DhLabBootstrap.ensureDefaults()
@@ -813,22 +791,6 @@ fun DigitalHumanLabHost(
                 }
             }
         }
-        // 集成竖切二：小窗人脸贴纸（本机处理，不上传）；不抢舞台 pointerInput。
-        // 生产口径 2026-11-29（FX 面板一键「开启人脸相机」）：不再挂 DhLabGate——
-        // 小窗黑屏与关窗 SIGSEGV 两个 P0 已在主线修掉（8a87ef2c / 2c2f415d），
-        // 用户能在正式包里开它。权限仍在这道闸里查（没给权限不渲染）。
-        if (faceCameraPipActive) {
-            val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-            if (camOk) {
-                if (faceCameraPipContent != null) {
-                    DraggableCameraPreview(onClose = onFaceCameraClose) { previewModifier ->
-                        faceCameraPipContent(previewModifier, onCameraStageGesture ?: {}, selectedUserSticker)
-                    }
-                }
-            }
-        }
-        // ======================================================================
 
         // 放大后的「复位」小胶囊：捏合跑偏或想看全貌时一键回 1x 居中。
         // D10：出现条件按**偏离出厂档**判，不按绝对 scale——Live2D 出厂就是 1.22，
