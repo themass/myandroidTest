@@ -135,6 +135,23 @@ streaming 跟随最新段），聊天记录不动。真机 14:44 复验：同一
 ### 待查（P2）：开关相机后状态变「已打断」
 
 两次真机（10:59 旧构建、14:48 本批构建）都在点过相机键后不久看到状态
-「已打断」，而用户并没有说话。怀疑相机初始化让本地音频链抖一下，被服务端
-VAD 当成用户开口（真 barge-in 事件）。需要配合 104 的 `barge in received`
-日志确认触发源；不影响画面与连接。
+「已打断」，而用户并没有说话。
+
+**2026-12-02 代码层修正：不是服务端 VAD。** 这条打断由**端侧** `BargeInGate` 判定：
+自采集 sink 在 `LiveKitCompanionTransport` 里逐帧取原始 RMS，连续越阈（>0.003，
+实测底噪 ~10 倍）满 150ms、当前有活跃 speech、且不在 400ms 冷却内，就发
+`control.barge_in`（`reason="vad"`，见 `sendBargeIn` 默认参数）。因此服务端
+`barge in received` 什么时候看都只是结果，不是触发源。
+
+相机初始化很可能让采集链产生一段 ≥150ms 的瞬态（音频路由/重开录制的电平爬升），
+撞上她正在说话，就成了一次「合法」本地打断。
+
+**复现与定性（待设备接上）**：
+1. 进通话，等她开始说话；
+2. 点相机开 / 关；
+3. `adb logcat | grep -E "barge_forensics|speech_silenced|CamDebug"`，看
+   `rmsPeak` / `sustainedMs` / `sinceHerAudioMs`。
+   - `rmsPeak` 低（刚过 0.003）+ `sustainedMs` 150–300ms + 与相机点击时刻对齐
+     ≈ 采集瞬态误触；
+   - `rmsPeak` 高、sustained 长 ≈ 真人或环境声，另查。
+判据日志在 D6 处置里已埋好（`event=barge_forensics`），不需要再加探针。
