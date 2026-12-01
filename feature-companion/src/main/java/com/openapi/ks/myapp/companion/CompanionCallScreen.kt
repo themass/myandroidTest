@@ -180,6 +180,32 @@ enum class CallConnection {
 @Immutable
 data class CallCaption(val text: String, val speaker: String, val streaming: Boolean = false)
 
+/**
+ * 相邻同说话人的字幕合并成一行（仅用于通话页阅读带，不动聊天记录）。
+ *
+ * 真机 2026-12-01：她一句回复被服务端拆成多段文本流（`lk.transcription` 每段一条），
+ * 阅读带就成了「林澈：精神不好，那」「林澈：是」「林澈：咋」三行——同一句话三遍
+ * 前缀。字幕是「读她此刻在说什么」的带子，不是消息列表：同一说话人连续几段合成
+ * 一行读起来才是人话。合并后保留最后一段的 streaming（光标只跟最新处在飞的那句）。
+ * 空白段直接丢掉（现在由 `mapIndexedNotNull` 过滤，这里再兜一次）。
+ */
+internal fun mergeAdjacentCaptions(lines: List<CallCaption>): List<CallCaption> {
+    val merged = ArrayList<CallCaption>(lines.size)
+    for (line in lines) {
+        if (line.text.isBlank()) continue
+        val last = merged.lastOrNull()
+        if (last != null && last.speaker == line.speaker) {
+            merged[merged.lastIndex] = last.copy(
+                text = last.text.trimEnd() + line.text, // 中文直接拼，标点由文本自带
+                streaming = line.streaming,
+            )
+        } else {
+            merged.add(line)
+        }
+    }
+    return merged
+}
+
 @Immutable
 data class CompanionCallState(
     val agentName: String = "",
@@ -1678,7 +1704,8 @@ private fun CaptionStack(
     // 带原始下标的非空句：下标当 key，追加新句时已有项的 key 不变。
     val visible = remember(captions, speakerCaptions) {
         val lines = speakerCaptions.ifEmpty { captions.map { CallCaption(it, "AI", streaming) } }
-        lines.mapIndexedNotNull { index, line -> if (line.text.isNotBlank()) index to line else null }
+        // 同说话人相邻段合并成一行（见 mergeAdjacentCaptions 注释：一句回复被拆段）。
+        mergeAdjacentCaptions(lines).mapIndexed { index, line -> index to line }
     }
     if (visible.isEmpty()) {
         // 她还没开口时不留空白塌陷：占一行高度的占位文案，避免整个布局跳动。
