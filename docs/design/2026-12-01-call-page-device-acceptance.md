@@ -1,0 +1,79 @@
+# 通话页真机验收与缺陷台账（2026-12-01）
+
+构建：`56250e2d`（chatDebug，主线 weifu-refactor）
+设备：vivo V2279A，serial `10CE7P1G56004B7`，Android（1080×2388 / density 480）
+取证：截图 + `uiautomator`/`logcat`（本文所有结论均对应这台机、这个包）
+
+## 一、通过项（截图 /tmp/call3.png 等）
+
+| 项 | 结论 |
+|----|------|
+| 底部 5 键（静音 / 叫她说话 / 文字 / 相机 / 挂断） | 通过，48dp 目标 |
+| 中文单状态 | 通过：正在接通… → 待机 → 已打断（打断时状态可见） |
+| 静音 | 通过：键变「取消静音」，身份卡追加「已静音」 |
+| 文字输入 | 通过：「悄悄对林澈说一句」+ 输入框 + × 关闭 |
+| 本机形象列表 | 通过：ATRI · 当前 / Amadeus / Yuuka（seed Live2D 素材后） |
+| 形象热切换 | 通过：ATRI → Amadeus → Yuuka 均出新画面，无黑屏（引擎实例重建路径） |
+| FX 面板即时预览 | 通过：面板不收起，舞台立即出效果 |
+| 降级提示 | 通过：未 seed 时「该形象在此设备上不可用，已切换为基础形象」，seed 后消失 |
+
+seed 方法：`SERIAL=<serial> scripts/dh-lab/seed-assets.sh live2d`
+（模型从 `.superpowers/dh-packs/{ATRI,Amadeus,Yuuka}`，native 从
+`live2d-native-arm64-v8a/`）。
+
+## 二、缺陷
+
+### P0：开关相机后 Live2D 舞台永久黑屏（已修，待装机复验）
+
+证据（`56250e2d`，RemoteLog 探针）：
+```
+CamDebug: onFaceCameraChange request=true
+CamDebug: stage group body retry=0 camPip=true
+DhEngineWatchdog: 上次进程是被用户/系统主动结束（reason=10），不隔离 LIVE2D
+Live2dRuntime: evicted from native scene — pausing own GL thread
+CamDebug: LabHost disposed / LabHost composed
+```
+关相机后再截图（03:12、05:30 两次）舞台仍全黑。
+
+根因：相机小窗的三个随开关变化的参数挂在 `DigitalHumanLabHost` 上
+（`faceCameraPipActive` / `faceCameraPipContent` / `onCameraStageGesture`），
+开关相机改变引擎宿主子树 → Compose 替换宿主 → 新引擎 claim 进程级 native
+场景、逐出旧 GL 线程。
+
+修复：`330c26b1` 小窗改页级浮层（`CompanionCallScreen.faceCameraPip`），
+LabHost 不再持有相机参数。
+
+### P1：字幕阅读带顶部硬裁半字
+
+列表到头时第一行被 150dp 容器切掉一半字形。修复：顶部 22dp 渐隐
+（同批 `330c26b1`）。
+
+### P1：工具盒面板半透明 / 壳随滚动卷走
+
+面板底与描边写在 `verticalScroll` 之后，属滚动内容；行文字压在人物与字幕上。
+修复：壳移到滚动容器外 + 不透明 `0xFF101731`（同批 `330c26b1`）。
+
+### P1：浅色 Material 表面扣在深色通话页
+
+FX 面板、本机形象列表是宿主浅色主题的白底。修复：`CallDarkSurfaceTheme`
+（同批 `330c26b1`）。
+
+### P1（未修）：同回合字幕被拆成多行、每行重复「林澈：」
+
+真机取证：一句回复显示为
+「林澈：精神不好，那」「林澈：是」「林澈：咋」三行，而聊天页同回合只有一条
+完整消息。说明 `lk.transcription` 的多个 segment 各成一条 ASSISTANT 消息
+（`CompanionViewModel.appendToStreaming` 只在最后一条 streaming 上追加，
+segment 结束后新 segment 另起一条）。需要确认服务端分段口径后再定：
+按 segment 结束判「同回合」并在展示层合并，或让服务端一条回复只开一路文本流。
+
+### P2：Amadeus 素材自带原游戏 UI
+
+Amadeus 模型背景图里印着「音乐 互动 关于作者」——上游 ChatWaifu 素材本身，
+不是我们画的。若要生产使用，需要换背景图或裁掉背景层。
+
+### P2：引擎列表 debug 文案外露
+
+「Live2D（未下载（无在线包，需 seed live2d））」这类工程话术出现在工具盒
+「关于调试」段；debug 包可接受，正式包该段整体隐藏（现由 lab 网关控制，
+需在发版前复核）。
