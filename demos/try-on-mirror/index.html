@@ -304,10 +304,13 @@ async function loadModels(){
 
   status("加载人像轮廓模型…（约 16 MB，用于手臂遮挡）");
   try {
-    seg = await ImageSegmenter.createFromOptions(assets, {
-      baseOptions:{ modelAssetPath:SEG_MODEL, delegate:"CPU" },
+    // GPU 优先：multiclass 分割在 CPU 上慢，真机实测整循环只有 ~3 fps
+    const mkSeg = delegate => ImageSegmenter.createFromOptions(assets, {
+      baseOptions:{ modelAssetPath:SEG_MODEL, delegate },
       runningMode:"VIDEO", outputCategoryMask:true, outputConfidenceMasks:false
     });
+    try { seg = await mkSeg("GPU"); }
+    catch { seg = await mkSeg("CPU"); }
     const occ = resolveOccluders();
     if (!occ.occluders.length) {
       seg = null; el("occlBtn").disabled = true;
@@ -395,10 +398,29 @@ function bodyMaskCanvas(videoEl, mask2d){
   vc.globalCompositeOperation = "source-over";
   vc.clearRect(0,0,vw,vh);
   vc.drawImage(videoEl, 0,0,vw,vh);
-  vc.globalCompositeOperation = "source-in";
+  // destination-in：**保留目的层（视频）的像素**，按源层（掩码）的 alpha 裁剪。
+  // 用 source-in 会反过来保留掩码自己的颜色=白色，脸和皮肤上就会出现白色剪影
+  // （真机实测到的 bug，自检当时只测「画面变了」没测「变对没有」，漏了）。
+  vc.globalCompositeOperation = "destination-in";
   vc.drawImage(ms, 0,0, vw,vh);
   vc.globalCompositeOperation = "source-over";
   return scratch.video;
+}
+// 分割输入降采样：模型张量本来就是 256×256，喂小图不损失遮挡质量，
+// 但省掉一半以上的推理像素和逐像素 JS 循环。挂 videoWidth/Height 供掩码尺寸用。
+const segScratch = { c:null, ctx:null, w:0, h:0 };
+function segInput(videoEl){
+  const maxW = 380;
+  if (videoEl.videoWidth <= maxW) return videoEl;
+  const scale = maxW / videoEl.videoWidth;
+  const w = Math.round(videoEl.videoWidth*scale), h = Math.round(videoEl.videoHeight*scale);
+  if (segScratch.w!==w || segScratch.h!==h){
+    segScratch.c = document.createElement("canvas"); segScratch.c.width=w; segScratch.c.height=h;
+    segScratch.ctx = segScratch.c.getContext("2d");
+    segScratch.w=w; segScratch.h=h;
+  }
+  segScratch.ctx.drawImage(videoEl, 0,0,w,h);
+  return segScratch.c;
 }
 
 /* 单帧渲染。实时循环和自检都调同一个函数 —— 自检因此跑的是页面真实路径，
@@ -472,10 +494,13 @@ function loopFrame(){
       ctx.restore();
       window.__lastFit = { drawW: bb.w*sm.w, drawH: bb.h*sm.h, cx: sm.x, cy: sm.y, ang: sm.a };
 
-      // 分割比姿态贵：隔帧跑一次，结果复用一帧（手臂遮挡不需要每帧精度）
+      // 分割比姿态贵：隔帧跑一次，结果复用一帧（手臂遮挡不需要每帧精度）。
+      // 输入先降到 ~380px 宽：模型内部本来就是 256×256，降采样既省推理也省
+      // 逐像素建掩码的 JS 循环（真机 820×1024 时这里是明显热点）。
       if (occlusion && seg && (tick % 2 === 0 || !scratch.lastMask)){
         try {
-          const sr = seg.segmentForVideo(video, performance.now());
+          const si = segInput(video);
+          const sr = seg.segmentForVideo(si, performance.now());
           const m = sr && sr.categoryMask;
           if (m){ scratch.lastMask = bodyMaskCanvas(video, m); sr.close(); } // 掩码持有原生资源：不 close 每帧泄漏
         } catch (e) { seg = null; el("occlBtn").disabled = true; }
@@ -514,6 +539,15 @@ window.__tryonSelfTest = async () => {
   if (!pose) await loadModels();
   video = await photoSource();                    // 真人照片当源
 
+  // 窗格被隐藏时 innerHeight=0，stage 的 max-height:78vh 塌成 0 → 每帧在
+  // 「没尺寸就 return」处提前退出，测出来全是 0（假 FAIL）。自检自己钉住舞台尺寸。
+  const prevStyle = stage.getAttribute("style") || "";
+  stage.style.width = "600px"; stage.style.height = "800px"; stage.style.maxHeight = "none";
+  if (!stage.clientWidth || !stage.clientHeight){
+    stage.setAttribute("style", prevStyle);
+    return { verdict: "SKIP", reason: "stage still has no size: " + [stage.clientWidth, stage.clientHeight] };
+  }
+
   const runFrames = n => { for (let k=0;k<n;k++) loopFrame(); };
   const shot = () => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
   const marker = px => {
@@ -549,7 +583,14 @@ window.__tryonSelfTest = async () => {
     if (Math.abs(pxOcc[i]-pxNo[i])>12 || Math.abs(pxOcc[i+1]-pxNo[i+1])>12
         || Math.abs(pxOcc[i+2]-pxNo[i+2])>12) diff++;
 
+  // 白色增量：合成模式用错（source-in）会在头发/皮肤上画白色剪影——真机实测过。
+  // 照片自带的白（白T恤）在两轮里都有，相减后剩下的就是遮挡层新画的白。
+  const isWhite = (px,i)=> px[i]>228 && px[i+1]>228 && px[i+2]>228;
+  let wNo=0, wOcc=0;
+  for (let i=0;i<pxOcc.length;i+=4){ if (isWhite(pxNo,i)) wNo++; if (isWhite(pxOcc,i)) wOcc++; }
+
   occlusion = true; running = false;
+  stage.setAttribute("style", prevStyle);   // 恢复用户页面的舞台样式
 
   const out = {
     markerInPhoto: base.n,                                    // 标记色必须在照片里近乎不存在
@@ -557,6 +598,9 @@ window.__tryonSelfTest = async () => {
     markerUnderOcclusion: occMarker.n,
     occlusionRemovedMarker: noMarker.n - occMarker.n,          // 遮挡应盖掉衣服一部分
     wholeFrameChangedPixels: diff,
+    whitePixelsNoOccl: wNo,
+    whitePixelsWithOccl: wOcc,
+    whiteAddedByOcclusion: wOcc - wNo,                         // 必须接近 0，否则遮挡在画白色剪影
     measuredBox: [noMarker.w, noMarker.h],
     anchorFromLoop: fitOcc ? [Math.round(fitOcc.cx), Math.round(fitOcc.cy)] : null,
     markerCentroid: [Math.round(occMarker.cx), Math.round(occMarker.cy)],
@@ -567,6 +611,7 @@ window.__tryonSelfTest = async () => {
       overlayDrawn: noMarker.n > 20000,
       occlusionCoversGarment: (noMarker.n - occMarker.n) > 2000,
       occlusionChangesFrame: diff > 300,
+      occlusionAddsNoWhiteSilhouette: (wOcc - wNo) < canvas.width*canvas.height*0.01,
       // 标记重心应落在循环请求的锚点附近（抓锚点/变换错乱；旋转不影响重心）
       anchorMatchesCentroid: !!fitOcc
         && Math.abs(occMarker.cx - fitOcc.cx) < fit.drawW*0.15
