@@ -42,16 +42,23 @@ object DeviceDescription {
             .getOrNull()
     }
 
-    private fun parse(xml: String, location: String): Parsed? {
-        // 关掉外部实体解析：描述文档来自局域网里的任意设备，属于不可信输入
+    internal fun parse(xml: String, location: String): Parsed? {
+        // 防 XXE：描述文档来自局域网里的任意设备，属于不可信输入。
+        // 真机教训（2026-12-02）：Android 内置解析器**不支持** disallow-doctype-decl，
+        // setFeature 直接抛 ParserConfigurationException——SSDP responses=3 却一台都进不了列表
+        // 就是栽在这。这里不用那个开关（JVM 上它会连合法带 DOCTYPE 的设备描述一起拒掉）：
+        // 拦截放在实体层——外部实体特征关掉 + EntityResolver 一律返回空，DOCTYPE 声明
+        // 即使存在也加载不到任何外部内容。
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
         }
-        val doc = factory.newDocumentBuilder()
-            .parse(xml.byteInputStream(Charsets.UTF_8))
+        val builder = factory.newDocumentBuilder()
+        builder.setEntityResolver { _, _ ->
+            org.xml.sax.InputSource("".byteInputStream())
+        }
+        val doc = builder.parse(xml.byteInputStream(Charsets.UTF_8))
         doc.documentElement.normalize()
 
         val base = java.net.URL(location)
@@ -91,8 +98,19 @@ object DeviceDescription {
         )
     }
 
-    /** controlURL 可能是相对路径（`/upnp/control/...`）也可能是绝对 URL。 */
-    private fun resolve(base: java.net.URL, controlUrl: String): String = runCatching {
-        java.net.URL(base, controlUrl).toString()
-    }.getOrDefault(controlUrl)
+    /**
+     * controlURL 可能是相对路径（`/upnp/control/...`）也可能是绝对 URL。
+     *
+     * 手工拼接而不用 `java.net.URL(base, spec)`：真机海信电视的 controlURL 是
+     * `_urn:schemas-upnp-org:service:AVTransport_control`——段里带冒号，`URL` 会把开头
+     * 的 `_urn:` 当协议去猜（猜不通就整串丢弃或抛异常），按 RFC3986 它就是一条
+     * 从根开始的路径。UPnP 设备的相对 controlURL 一律挂到根下即可。
+     */
+    private fun resolve(base: java.net.URL, controlUrl: String): String {
+        val cu = controlUrl.trim()
+        if (cu.startsWith("http://") || cu.startsWith("https://")) return cu
+        val path = if (cu.startsWith("/")) cu else "/$cu"
+        val port = if (base.port != -1) base.port else 80
+        return "${base.protocol}://${base.host}:$port$path"
+    }
 }
