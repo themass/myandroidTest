@@ -230,7 +230,6 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     }
     var position by remember { mutableLongStateOf(initial) }
     var width by remember { mutableLongStateOf(0L) }
-    val playing = host.playing
     var dragging by remember { mutableStateOf<Float?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var full by remember { mutableStateOf(false) }
@@ -241,6 +240,8 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     // 投屏（用户 2026-12-02：在线电影没有投屏入口）。可投地址在 screeningCastUrl 判：
     // 只有 http/https 能交给电视拉；content://（手机上的文件）投不了，按钮诚实缺席。
     val castState = rememberScreeningCast(context)
+    var castPlaying by remember(castState.activeDevice) { mutableStateOf(true) }
+    val playing = if (castState.activeDevice != null) castPlaying else host.playing
     val castUrl = remember(source.key) { screeningCastUrl(source.uri?.toString()) }
     var captions by remember { mutableStateOf<ScreeningCaption?>(null) }
     var captionName by remember { mutableStateOf("") }
@@ -345,8 +346,34 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     }
     fun refresh() {
         host.tick()
-        position = host.position
-        if (host.duration > 0) width = host.duration
+        if (castState.activeDevice == null) position = host.position
+        if (host.duration > 0 && castState.activeDevice == null) width = host.duration
+    }
+    LaunchedEffect(castState.activeDevice) {
+        val caster = castState.active ?: return@LaunchedEffect
+        while (castState.activeDevice != null) {
+            caster.progress { progress ->
+                if (castState.active === caster && progress != null) {
+                    position = progress.first.toLong() * 1000
+                    if (progress.second > 0) width = progress.second.toLong() * 1000
+                }
+            }
+            delay(1500)
+        }
+    }
+    fun seekPlayback(target: Long) {
+        val caster = castState.active.takeIf { castState.activeDevice != null }
+        if (caster == null) { host.seekTo(target); refresh(); return }
+        caster.seekTo((target / 1000).toInt()) { error ->
+            if (error != null) info = "电视不支持跳转或跳转失败" else position = target
+        }
+    }
+    fun changeSpeed(value: Float) {
+        val caster = castState.active.takeIf { castState.activeDevice != null }
+        if (caster == null) { speed = value; host.setSpeed(value); return }
+        caster.setSpeed(value) { error ->
+            if (error != null) info = "电视不支持此倍速" else { speed = value; info = "${value}×" }
+        }
     }
     fun sendDanmaku() {
         val text = danmakuDraft.trim()
@@ -363,7 +390,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
         if (resumeHinted) { delay(6000); resumeHinted = false }
     }
     fun jump(delta: Long) {
-        host.seekTo((host.position + delta).coerceIn(0, width)); refresh(); interaction++
+        seekPlayback((position + delta).coerceIn(0, width)); interaction++
     }
     fun setFull(value: Boolean) { full = value; locked = false; chrome = true; activity.setScreeningImmersive(value) }
     BackHandler {
@@ -436,7 +463,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                 enabled = width > 0,
                 onFraction = { dragging = it; interaction++ },
                 onCommit = {
-                    dragging?.let { host.seekTo((width * it).toLong()); refresh() }
+                    dragging?.let { seekPlayback((width * it).toLong()) }
                     dragging = null
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -473,8 +500,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                                     index == 2 -> { info = ""; danmaku = !danmaku }
                                     index == 1 -> {
                                         val next = nextSpeedGear(speed)
-                                        speed = next; host.setSpeed(next)
-                                        info = if (next == 1f) "回到正常速度" else "${next}×"
+                                        changeSpeed(next)
                                     }
                                     else -> { info = ""; panel = name }
                                 }
@@ -512,8 +538,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                                         index == 2 -> { info = ""; danmaku = !danmaku }
                                         index == 1 -> {
                                             val next = nextSpeedGear(speed)
-                                            speed = next; host.setSpeed(next)
-                                            info = if (next == 1f) "回到正常速度" else "${next}×"
+                                            changeSpeed(next)
                                         }
                                         else -> { info = ""; panel = name }
                                     }
@@ -694,7 +719,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     // 倍速：2.5×/3.0× 是用户点名的两档（追剧快进常用位）
                     "倍速" -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f).forEach { value ->
                         Setting("${value}×", if (value == 1f) "正常速度" else "", speed == value) {
-                            speed = value; host.setSpeed(value); panel = null
+                            changeSpeed(value); panel = null
                         }
                     }
                     "弹幕设置" -> {
@@ -816,8 +841,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                             val ms = dragSeekMs(acc, size.width.toFloat())
                             if (ms != steppedMs) {
                                 steppedMs = ms
-                                host.seekTo((host.position + ms).coerceIn(0, width))
-                                refresh()
+                                seekPlayback((position + ms).coerceIn(0, width))
                                 swipeSeconds = (ms / 1000).toInt()
                             }
                         }
@@ -835,7 +859,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                 ) {
                     Text("已从 ${time(initial)} 续播", color = White, fontSize = 12.sp)
                     TextButton(
-                        onClick = { resumeHinted = false; host.seekTo(0); refresh() },
+                        onClick = { resumeHinted = false; seekPlayback(0) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     ) { Text("从头播放", color = Mint, fontSize = 12.sp) }
                 }
@@ -928,7 +952,16 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     ScreenIcon(
                         if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                         if (playing) "暂停" else "播放",
-                        { host.toggle(); refresh(); interaction++ },
+                        {
+                            val caster = castState.active.takeIf { castState.activeDevice != null }
+                            if (caster == null) { host.toggle(); refresh() }
+                            else if (castPlaying) caster.pause { error ->
+                                if (error == null) castPlaying = false else info = "电视暂停失败"
+                            } else caster.resume { error ->
+                                if (error == null) castPlaying = true else info = "电视播放失败"
+                            }
+                            interaction++
+                        },
                         primary = true,
                     )
                     ScreenIcon(Icons.Default.Forward10, "快进 10 秒", { jump(10_000) })

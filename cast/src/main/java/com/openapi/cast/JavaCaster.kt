@@ -43,7 +43,36 @@ class JavaCaster(context: android.content.Context) {
 
     fun resume() = scope.launch { caster.resume() }
 
+    fun pause(callback: CastCallback?) = scope.launch {
+        notifyResult(callback, runCatching { caster.pauseResult().getOrThrow() })
+    }
+
+    fun resume(callback: CastCallback?) = scope.launch {
+        notifyResult(callback, runCatching { caster.resumeResult().getOrThrow() })
+    }
+
     fun seekTo(seconds: Int) = scope.launch { caster.seekTo(seconds) }
+
+    fun seekTo(seconds: Int, callback: CastCallback?) = scope.launch {
+        val result = runCatching { caster.seekToResult(seconds).getOrThrow() }
+        notifyResult(callback, result)
+    }
+
+    fun setSpeed(speed: Float, callback: CastCallback?) = scope.launch {
+        val result = runCatching { caster.setSpeed(speed).getOrThrow() }
+        notifyResult(callback, result)
+    }
+
+    fun progress(callback: (Pair<Int, Int>?) -> Unit) = scope.launch {
+        val progress = runCatching { caster.pollProgress() }.getOrNull()
+        mainHandler.post { callback(progress) }
+    }
+
+    private fun notifyResult(callback: CastCallback?, result: Result<Unit>) {
+        if (callback == null) return
+        val error = result.exceptionOrNull()?.let { it.message ?: "投屏操作失败" }
+        mainHandler.post { callback.onDone(error) }
+    }
 
     fun stop() = caster.stop()
 

@@ -62,18 +62,38 @@ class DlnaCaster(private val context: Context) {
         castRemote(device, localUrl, title)
     }
 
-    suspend fun pause() = withContext(Dispatchers.IO) {
-        transport?.pause()
-        (_state.value as? CastState.Playing)?.let { _state.value = CastState.Paused(it.device) }
+    suspend fun pause() { pauseResult() }
+
+    suspend fun resume() { resumeResult() }
+
+    suspend fun pauseResult(): Result<Unit> = withContext(Dispatchers.IO) {
+        val result = transport?.pause() ?: Result.failure(IllegalStateException("未连接投屏设备"))
+        if (result.isSuccess) {
+            (_state.value as? CastState.Playing)?.let { _state.value = CastState.Paused(it.device) }
+        }
+        result
     }
 
-    suspend fun resume() = withContext(Dispatchers.IO) {
-        transport?.play()
-        (_state.value as? CastState.Paused)?.let { _state.value = CastState.Playing(it.device, 0, 0) }
+    suspend fun resumeResult(): Result<Unit> = withContext(Dispatchers.IO) {
+        val result = transport?.play() ?: Result.failure(IllegalStateException("未连接投屏设备"))
+        if (result.isSuccess) {
+            (_state.value as? CastState.Paused)?.let { _state.value = CastState.Playing(it.device, 0, 0) }
+        }
+        result
     }
 
     suspend fun seekTo(seconds: Int) = withContext(Dispatchers.IO) {
         transport?.seekTo(seconds)
+    }
+
+    /** 返回此次定位的实际结果；未连接设备时明确失败。 */
+    suspend fun seekToResult(seconds: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        if (seconds < 0) return@withContext Result.failure(IllegalArgumentException("播放位置无效"))
+        transport?.seekTo(seconds) ?: Result.failure(IllegalStateException("未连接投屏设备"))
+    }
+
+    suspend fun setSpeed(speed: Float): Result<Unit> = withContext(Dispatchers.IO) {
+        transport?.play(speed) ?: Result.failure(IllegalStateException("未连接投屏设备"))
     }
 
     /** 取消投屏并释放本地 HTTP 服务。 */

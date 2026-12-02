@@ -9,6 +9,7 @@ apply from: rootProject.file('gradle/android-library.gradle')
 
 android {
     namespace = 'com.openapi.cast'
+    testOptions.unitTests.returnDefaultValues = true
 }
 
 dependencies {

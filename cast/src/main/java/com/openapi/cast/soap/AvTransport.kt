@@ -14,7 +14,11 @@ import com.openapi.cast.http.LanHttp
  * HTTP 走 [LanHttp]（裸 Socket）：控制地址是 `http://局域网IP`，OkHttp 会被
  * 全局禁明文的网络安全配置拒掉（见 [LanHttp] 注释）。
  */
-class AvTransport(private val device: DlnaDevice) {
+class AvTransport internal constructor(
+    private val device: DlnaDevice,
+    private val post: (String, String, String) -> LanHttp.Response?,
+) {
+    constructor(device: DlnaDevice) : this(device, { url, xml, action -> LanHttp.postXml(url, xml, action) })
 
     private companion object {
         const val TAG = "AvTransport"
@@ -30,7 +34,13 @@ class AvTransport(private val device: DlnaDevice) {
            <CurrentURIMetaData>${escape(metadata(url, title))}</CurrentURIMetaData>""",
     )
 
-    fun play(): Result<Unit> = call("Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")
+    fun play(): Result<Unit> = play(1f)
+
+    fun play(speed: Float): Result<Unit> {
+        if (!speed.isFinite() || speed <= 0f) return Result.failure(IllegalArgumentException("播放倍速无效"))
+        val value = java.math.BigDecimal(speed.toString()).stripTrailingZeros().toPlainString()
+        return call("Play", "<InstanceID>0</InstanceID><Speed>$value</Speed>")
+    }
 
     fun pause(): Result<Unit> = call("Pause", "<InstanceID>0</InstanceID>")
 
@@ -61,8 +71,11 @@ class AvTransport(private val device: DlnaDevice) {
         var lastError: Exception? = null
         repeat(MAX_RETRIES + 1) { attempt ->
             try {
-                val resp = LanHttp.postXml(device.controlUrl, body, "$SERVICE_TYPE#$action")
-                if (resp != null && resp.status in 200..299) return resp.body
+                val resp = post(device.controlUrl, body, "$SERVICE_TYPE#$action")
+                if (resp != null && resp.status in 200..299) {
+                    if (Regex("<(?:[\\w.-]+:)?Fault(?:\\s|>)", RegexOption.IGNORE_CASE).containsMatchIn(resp.body)) return null
+                    return resp.body
+                }
                 lastError = IllegalStateException("HTTP ${resp?.status ?: "无响应"}")
             } catch (e: Exception) {
                 lastError = e
