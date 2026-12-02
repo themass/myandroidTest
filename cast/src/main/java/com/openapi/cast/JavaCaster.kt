@@ -25,7 +25,11 @@ class JavaCaster(context: android.content.Context) {
 
     val state: CastState get() = caster.state.value
 
+    /** 本次会话投的设备：能力取证要用它的 SCPD 地址。 */
+    @Volatile private var lastDevice: DlnaDevice? = null
+
     fun castRemote(device: DlnaDevice, url: String, title: String?, callback: CastCallback?) {
+        lastDevice = device
         scope.launch {
             caster.castRemote(device, url, title)
             notify(callback)
@@ -33,6 +37,7 @@ class JavaCaster(context: android.content.Context) {
     }
 
     fun castLocal(device: DlnaDevice, path: String, title: String?, callback: CastCallback?) {
+        lastDevice = device
         scope.launch {
             caster.castLocal(device, java.io.File(path), title)
             notify(callback)
@@ -70,6 +75,32 @@ class JavaCaster(context: android.content.Context) {
 
     fun setVolume(volume: Int, callback: CastCallback?) = scope.launch {
         notifyResult(callback, runCatching { caster.setVolume(volume).getOrThrow() })
+    }
+
+    /**
+     * 取设备声明的能力（音量范围/静音/倍速）。投屏成功后马上取一次，
+     * 主线程回调；拿不到时回保守默认（不会给 null），界面按默认走。
+     */
+    fun fetchCaps(callback: CapsCallback) = scope.launch {
+        val device = lastDevice
+        val caps = if (device == null) com.openapi.cast.DeviceCaps() else caster.fetchCaps(device)
+        mainHandler.post { callback.onDone(caps) }
+    }
+
+    fun setMute(mute: Boolean, callback: CastCallback?) = scope.launch {
+        notifyResult(callback, runCatching { caster.setMute(mute).getOrThrow() })
+    }
+
+    /** 电视当前静音状态（真机取起点用）；取不到（不支持/网络失败）回调 null。 */
+    fun getMute(callback: (Boolean?, String?) -> Unit) = scope.launch {
+        val result = runCatching { caster.getMute().getOrThrow() }
+        mainHandler.post { callback(result.getOrNull(), result.exceptionOrNull()?.message) }
+    }
+
+    /** 电视当前真实倍速；取不到（不支持/网络失败）回调 null。 */
+    fun currentSpeed(callback: (Float?) -> Unit) = scope.launch {
+        val speed = caster.currentSpeed()
+        mainHandler.post { callback(speed) }
     }
 
     /** 退出本端控制，保留电视上的播放；本地文件服务不适用于此模式。 */

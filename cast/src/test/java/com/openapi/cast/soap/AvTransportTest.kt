@@ -51,4 +51,21 @@ class AvTransportTest {
         }
         assertEquals(62 to 3723, transport.position())
     }
+
+    // 倍速必须回读校验：只声明 Speed=1 的电视（真机海信 VIDAA，2026-12-03
+    // 「倍速没效果」）接受 Play(Speed:2) 但照 1× 放。发完读 CurrentSpeed 才算数。
+
+    @Test fun currentSpeedParsesTransportInfo() {
+        var action = ""
+        val transport = AvTransport(device) { _, _, soapAction ->
+            action = soapAction
+            LanHttp.Response(200, "<CurrentTransportState>PLAYING</CurrentTransportState><CurrentSpeed>1</CurrentSpeed>")
+        }
+        assertEquals(1f, transport.currentSpeed())
+        assertTrue(action.endsWith("#GetTransportInfo"))
+    }
+
+    @Test fun currentSpeedReturnsNullWhenUnavailable() {
+        assertNull(AvTransport(device) { _, _, _ -> LanHttp.Response(200, "<CurrentSpeed>abc</CurrentSpeed>") }.currentSpeed())
+    }
 }

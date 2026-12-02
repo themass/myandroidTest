@@ -25,6 +25,8 @@ object DeviceDescription {
         val controlUrl: String,
         val renderingControlUrl: String? = null,
         val renderingControlServiceType: String? = null,
+        val avTransportScpdUrl: String? = null,
+        val renderingControlScpdUrl: String? = null,
     )
 
     /**
@@ -73,26 +75,28 @@ object DeviceDescription {
         var controlUrl: String? = null
         var renderingControlUrl: String? = null
         var renderingControlServiceType: String? = null
+        var avtScpd: String? = null
+        var rcScpd: String? = null
+        fun child(node: org.w3c.dom.Node, name: String): String? =
+            node.childNodes.let { nodes ->
+                (0 until nodes.length)
+                    .map { nodes.item(it) }
+                    .firstOrNull { it.nodeName == name }
+                    ?.textContent?.trim()
+            }
         for (i in 0 until services.length) {
             val service = services.item(i)
-            val type = service.childNodes.let { nodes ->
-                (0 until nodes.length)
-                    .map { nodes.item(it) }
-                    .firstOrNull { it.nodeName == "serviceType" }
-                    ?.textContent
-            } ?: continue
-            val url = service.childNodes.let { nodes ->
-                (0 until nodes.length)
-                    .map { nodes.item(it) }
-                    .firstOrNull { it.nodeName == "controlURL" }
-                    ?.textContent
-                    ?.trim()
-            }
+            val type = child(service, "serviceType") ?: continue
+            val url = child(service, "controlURL")
             if (url.isNullOrEmpty()) continue
-            if (type.contains("AVTransport", ignoreCase = true) && controlUrl == null) controlUrl = url
+            if (type.contains("AVTransport", ignoreCase = true) && controlUrl == null) {
+                controlUrl = url
+                avtScpd = child(service, "SCPDURL")
+            }
             if (type.contains("RenderingControl", ignoreCase = true) && renderingControlUrl == null) {
                 renderingControlUrl = url
                 renderingControlServiceType = type.trim()
+                rcScpd = child(service, "SCPDURL")
             }
         }
 
@@ -105,6 +109,8 @@ object DeviceDescription {
             controlUrl = resolvedControl,
             renderingControlUrl = renderingControlUrl?.let { resolve(base, it) },
             renderingControlServiceType = renderingControlServiceType,
+            avTransportScpdUrl = avtScpd?.takeIf { it.isNotBlank() }?.let { resolve(base, it) },
+            renderingControlScpdUrl = rcScpd?.takeIf { it.isNotBlank() }?.let { resolve(base, it) },
         )
     }
 

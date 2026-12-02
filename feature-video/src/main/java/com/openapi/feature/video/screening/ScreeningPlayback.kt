@@ -377,8 +377,23 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     fun changeSpeed(value: Float) {
         val caster = castState.active.takeIf { castState.activeDevice != null }
         if (caster == null) { speed = value; host.setSpeed(value); return }
+        // 2026-12-03 用户点名「倍速没效果」，根因：真机海信的 TransportPlaySpeed 只声明 `1`，
+        // Play(Speed:2) 电视会「HTTP 200 成功但照 1× 放」。两道防线：
+        // ① SCPD 声明了白名单且不含这一档 → 直接说明，不发注定被忽略的请求；
+        // ② 没声明（未取证）也要发完回读 GetTransportInfo/CurrentSpeed 校验，不乐观显示。
+        val declared = castState.castSpeeds
+        if (declared.isNotEmpty() && declared.none { kotlin.math.abs(it - value) < 0.01f }) {
+            info = "这台电视不支持 ${value}×（只支持 ${declared.joinToString("、") { g -> "${g}×" }}）"
+            return
+        }
         caster.setSpeed(value) { error ->
-            if (error != null) info = "电视不支持此倍速" else { speed = value; info = "${value}×" }
+            if (error != null) { info = "电视不支持此倍速"; return@setSpeed }
+            caster.currentSpeed { actual ->
+                when {
+                    actual == null || kotlin.math.abs(actual - value) < 0.01f -> { speed = value; info = "${value}×" }
+                    else -> { speed = actual; info = "这台电视不支持 ${value}×，实际 ${actual}×" }
+                }
+            }
         }
     }
     /**
@@ -491,34 +506,63 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             )
             // 电视音量（用户 2026-12-02：「声音控制也要手机可控」）。
             // 只在投屏中、且这台设备报得出 RenderingControl 音量时才画——不支持就诚实缺席。
+            // 2026-12-03 用户点名「太灵敏很难控制、无法静音」：滑条按设备声明的范围画、
+            // 拖动吸附到档（连续 0..100 在窄屏上一点就窜），两侧 ± 按钮精确微调，
+            // 静音走 UPnP 独立 SetMute 开关（不是把音量拖 0——那会把真实档位丢掉）。
             if (castState.activeDevice != null && castState.volume >= 0) {
+                val sendVolume: (Int) -> Unit = { v ->
+                    castState.volume = v
+                    // 防抖：每 200ms 最多发一条 SetVolume，连拖不会把电视 SOAP 端点打爆
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastVolumeSentAt > 200) {
+                        lastVolumeSentAt = now
+                        castState.active?.setVolume(v, null)
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.VolumeDown, null, Modifier.size(16.dp), tint = Muted)
+                    if (castState.supportsMute) {
+                        IconButton(
+                            onClick = {
+                                val target = !castState.muted
+                                castState.active?.setMute(target) { e ->
+                                    if (e != null) info = "电视不支持静音" else castState.muted = target
+                                }
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                if (castState.muted) Icons.Default.VolumeMute else Icons.Default.VolumeUp,
+                                if (castState.muted) "取消静音" else "静音",
+                                Modifier.size(18.dp),
+                                tint = if (castState.muted) Peach else Muted,
+                            )
+                        }
+                    }
+                    IconButton(onClick = { sendVolume(castState.snappedVolume(castState.volume - castState.volumeNudge)) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Remove, "音量减", Modifier.size(18.dp), tint = Muted)
+                    }
                     Slider(
-                        value = castState.volume.toFloat(),
-                        onValueChange = { v ->
-                            castState.volume = v.roundToInt()
-                            // 防抖：每 200ms 最多发一条 SetVolume，连拖不会把电视 SOAP 端点打爆
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastVolumeSentAt > 200) {
-                                lastVolumeSentAt = now
-                                castState.active?.setVolume(castState.volume, null)
-                            }
-                        },
+                        value = castState.volume.toFloat().coerceIn(castState.volumeMin.toFloat(), castState.volumeMax.toFloat()),
+                        onValueChange = { v -> sendVolume(castState.snappedVolume(v.roundToInt())) },
                         onValueChangeFinished = {
                             lastVolumeSentAt = SystemClock.elapsedRealtime()
                             castState.active?.setVolume(castState.volume) { e ->
                                 if (e != null) info = "电视不支持音量控制"
                             }
                         },
-                        valueRange = 0f..100f,
+                        valueRange = castState.volumeMin.toFloat()..castState.volumeMax.toFloat(),
+                        // material3 Slider 语义：steps+1 个等分区间 → 一档 = (max-min)/(steps+1)。
+                        // 取一档 = sliderNotch（± 一格），拖不灵敏；算不出 ≥1 个区间就连续（steps=0）。
+                        steps = (((castState.volumeMax - castState.volumeMin) / castState.sliderNotch) - 1).coerceAtLeast(0),
                         colors = SliderDefaults.colors(thumbColor = Mint, activeTrackColor = Mint),
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(Icons.Default.VolumeUp, null, Modifier.size(16.dp), tint = Muted)
+                    IconButton(onClick = { sendVolume(castState.snappedVolume(castState.volume + castState.volumeNudge)) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Add, "音量加", Modifier.size(18.dp), tint = Muted)
+                    }
                     Text("${castState.volume}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
                 }
             }

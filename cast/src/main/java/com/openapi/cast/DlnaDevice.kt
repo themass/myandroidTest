@@ -14,6 +14,12 @@ data class DlnaDevice @JvmOverloads constructor(
     val manufacturer: String?,
     val renderingControlUrl: String? = null,
     val renderingControlServiceType: String? = null,
+    /**
+     * 两个服务的 SCPD 描述地址（能力取证用，见 [DeviceCaps]）。
+     * 拿不到就是 null：界面按保守默认走，不猜。
+     */
+    val avTransportScpdUrl: String? = null,
+    val renderingControlScpdUrl: String? = null,
 ) {
     /** 设备唯一标识，用于列表去重与"上次投过的设备"。 */
     val id: String get() = location

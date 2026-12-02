@@ -22,6 +22,21 @@ class RenderingControl internal constructor(
         return call("SetVolume", "<DesiredVolume>$volume</DesiredVolume>").map { Unit }
     }
 
+    /**
+     * 静音是 UPnP 独立开关（Mute 0/1），不是把音量拖到 0：真机海信 VIDAA 声明了
+     * SetMute/GetMute（2026-12-03 取证 rc.xml），用音量=0 冒充静音会把用户的真实
+     * 音量档位丢掉，取消静音时回不去。
+     */
+    fun setMute(mute: Boolean): Result<Unit> =
+        call("SetMute", "<DesiredMute>${if (mute) 1 else 0}</DesiredMute>").map { Unit }
+
+    fun getMute(): Result<Boolean> = call("GetMute", "").mapCatching { xml ->
+        val value = Regex("<(?:[\\w.-]+:)?CurrentMute\\s*>\\s*([01])\\s*</(?:[\\w.-]+:)?CurrentMute\\s*>", RegexOption.IGNORE_CASE)
+            .find(xml)?.groupValues?.get(1)
+        require(value != null) { "设备返回的静音状态无效" }
+        value == "1"
+    }
+
     private fun call(action: String, extra: String): Result<String> = runCatching {
         val url = device.renderingControlUrl?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("设备不支持音量控制")

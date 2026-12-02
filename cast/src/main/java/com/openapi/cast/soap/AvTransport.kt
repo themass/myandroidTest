@@ -51,8 +51,18 @@ class AvTransport internal constructor(
         "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>${formatTime(seconds)}</Target>",
     )
 
-    /** @return (已播放秒数, 总时长秒数)；取不到时返回 null。 */
-    fun position(): Pair<Int, Int>? {
+    /**
+     * 电视当前真实播放倍速（GetTransportInfo/CurrentSpeed）。
+     *
+     * 倍速必须回读校验：Play(Speed:2) 在只声明 Speed=1 的电视上会「HTTP 200 成功但
+     * 照 1× 放」——不读回来就只能骗用户（2026-12-03「倍速没效果」）。取不到返回 null。
+     */
+    fun currentSpeed(): Float? {
+        val body = callRaw("GetTransportInfo", "<InstanceID>0</InstanceID>") ?: return null
+        return extract(body, "CurrentSpeed")?.trim()?.toFloatOrNull()
+    }
+
+    /** @return (已播放秒数, 总时长秒数)；取不到时返回 null。 */    fun position(): Pair<Int, Int>? {
         val body = callRaw(
             "GetPositionInfo",
             "<InstanceID>0</InstanceID>",

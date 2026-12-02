@@ -55,6 +55,35 @@ internal class ScreeningCastState {
     /** 电视当前音量 0..100；-1 = 未知（设备不支持 RenderingControl，或还没读到）。 */
     var volume by mutableIntStateOf(-1)
 
+    /**
+     * 设备声明的音量范围与粒度（SCPD 取证，见 cast/DeviceCaps）。
+     * 滑条按真实范围画、发送值吸附到 step——真机教训（2026-12-03「声音太灵敏，
+     * 很难控制大小」）：有的电视只声明 10 档，拿 0..100 硬映射必歪。
+     */
+    var volumeMin by mutableIntStateOf(0)
+    var volumeMax by mutableIntStateOf(100)
+    var volumeStep by mutableIntStateOf(1)
+    /** 设备是否声明 SetMute——静音是 UPnP 独立开关，不是把音量拖到 0。 */
+    var supportsMute by mutableStateOf(false)
+    var muted by mutableStateOf(false)
+    /** 设备声明允许的倍速；空 = 未声明（发请求后靠 CurrentSpeed 回读校验）。 */
+    var castSpeeds by mutableStateOf<List<Float>>(emptyList())
+
+    /** ± 按钮一格：设备 step 的 5 倍（再小就「点一下没变化」），并夹进范围。 */
+    val volumeNudge: Int get() = (volumeStep * 5).coerceAtLeast(volumeStep)
+
+    /**
+     * 滑条一档的增量。连续 0..100 在窄屏上「一丢就炸」（2026-12-03 用户：
+     * 「太灵敏，很难控制大小」），所以按 ± 一格的大小离散化，拖动只会按档跳。
+     */
+    val sliderNotch: Int get() = volumeNudge.coerceAtMost(((volumeMax - volumeMin) / 10).coerceAtLeast(1))
+
+    /** 把任意请求值夹进范围并吸附到设备声明的粒度。 */
+    fun snappedVolume(value: Int): Int =
+        value.coerceIn(volumeMin, volumeMax)
+            .let { v -> if (volumeStep > 1) volumeMin + ((v - volumeMin + volumeStep / 2) / volumeStep) * volumeStep else v }
+            .coerceIn(volumeMin, volumeMax)
+
     /** 页内复用的发现器（rememberScreeningCast 注入；离页 close）。 */
     var discovery: DlnaDiscoveryCallback? = null
 }
@@ -140,6 +169,16 @@ internal fun screeningCastPick(
             state.activeDevice = device
             // 投成功马上读一次电视音量，给手机上的音量条一个真实起点；读不到就不画条
             caster.getVolume { v, _ -> if (state.active === caster) state.volume = v ?: -1 }
+            // 能力取证（SCPD）：音量范围/静音/倍速按这台电视声明的来。
+            // 取证是异步的；取到前滑条按保守默认 0..100 走，不会画错也不会卡住。
+            caster.fetchCaps { caps ->
+                if (state.active === caster) {
+                    state.volumeMin = caps.volumeMin; state.volumeMax = caps.volumeMax
+                    state.volumeStep = caps.volumeStep; state.supportsMute = caps.supportsMute
+                    state.castSpeeds = caps.speeds
+                }
+            }
+            caster.getMute { m, _ -> if (state.active === caster && m != null) state.muted = m }
             state.recentNames = (listOf(device.friendlyName) + state.recentNames.filterNot { it == device.friendlyName }).take(5)
             context.getSharedPreferences("screening_cast", Context.MODE_PRIVATE).edit()
                 .putString("recent_names", org.json.JSONArray(state.recentNames).toString()).apply()
@@ -154,6 +193,9 @@ internal fun screeningCastStop(state: ScreeningCastState) {
     state.active?.stop()
     state.active = null
     state.activeDevice = null
+    // 能力取证属于这台电视：收回就清掉，下次投另一台要重新取证。
+    state.volumeMin = 0; state.volumeMax = 100; state.volumeStep = 1
+    state.supportsMute = false; state.muted = false; state.castSpeeds = emptyList()
 }
 
 @Composable

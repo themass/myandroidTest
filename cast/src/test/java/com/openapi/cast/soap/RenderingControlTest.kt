@@ -39,4 +39,31 @@ class RenderingControlTest {
         assertTrue(RenderingControl(device) { _, _, _ -> LanHttp.Response(200, "<s:Fault>error</s:Fault>") }.setVolume(1).isFailure)
         assertTrue(RenderingControl(device) { _, _, _ -> LanHttp.Response(200, "<CurrentVolume>bad</CurrentVolume>") }.getVolume().isFailure)
     }
+
+    // 静音是 UPnP 独立开关（真机海信 rc.xml 声明 SetMute/GetMute，2026-12-03）。
+    // 用音量=0 冒充静音会丢用户的真实音量档，取消静音回不去——用户点名「无法静音」。
+
+    @Test fun setMuteSendsDesiredMuteFlag() {
+        val seen = mutableListOf<String>()
+        val control = RenderingControl(device) { _, body, action ->
+            seen += action
+            assertTrue(body.contains("DesiredMute"))
+            LanHttp.Response(200, "<response/>")
+        }
+        assertTrue(control.setMute(true).isSuccess)
+        assertTrue(control.setMute(false).isSuccess)
+        assertTrue(seen.all { it.endsWith("#SetMute") })
+    }
+
+    @Test fun getMuteParsesDeviceFlag() {
+        val control = RenderingControl(device) { _, _, action ->
+            assertTrue(action.endsWith("#GetMute"))
+            LanHttp.Response(200, "<u:GetMuteResponse xmlns:u=\"urn:test\"><CurrentMute>1</CurrentMute></u:GetMuteResponse>")
+        }
+        assertTrue(control.getMute().getOrThrow())
+    }
+
+    @Test fun getMuteRejectsMalformedResponse() {
+        assertTrue(RenderingControl(device) { _, _, _ -> LanHttp.Response(200, "<CurrentMute>maybe</CurrentMute>") }.getMute().isFailure)
+    }
 }

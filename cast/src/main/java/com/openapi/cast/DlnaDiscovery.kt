@@ -26,6 +26,8 @@ class DlnaDiscovery(private val context: android.content.Context) {
                     manufacturer = parsed.manufacturer,
                     renderingControlUrl = parsed.renderingControlUrl,
                     renderingControlServiceType = parsed.renderingControlServiceType,
+                    avTransportScpdUrl = parsed.avTransportScpdUrl,
+                    renderingControlScpdUrl = parsed.renderingControlScpdUrl,
                 )
             }.getOrNull()
         }
