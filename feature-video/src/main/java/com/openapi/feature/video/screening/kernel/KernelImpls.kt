@@ -117,8 +117,10 @@ internal class IjkKernel(context: Context, private val callbacks: KernelCallback
             false
         }
         player.setOnCompletionListener { callbacks.onEnded(this@IjkKernel) }
-        player.setOnErrorListener { _, _, _ ->
-            callbacks.onFailure(this@IjkKernel, "IJK 解码失败")
+        player.setOnErrorListener { _, what, extra ->
+            // what/extra 必须带进文案：IJK 的错误来自 FFmpeg，只说「解码失败」等于把
+            // 定位片源问题的唯一线索扔掉了（403/404、不支持的编码、拉流断，码值各不相同）。
+            callbacks.onFailure(this@IjkKernel, ijkFailureReason(what, extra))
             true
         }
         player.setOnVideoSizeChangedListener { _, width, height, sarNum, sarDen ->

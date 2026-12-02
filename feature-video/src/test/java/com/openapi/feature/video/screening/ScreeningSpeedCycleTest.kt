@@ -38,9 +38,13 @@ class ScreeningSpeedCycleTest {
         val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningPlayback.kt").readText()
         // iconOnly 走带与信息态胶囊各一处 combinedClickable（单击=切档，长按=面板）。
         assertEquals("两处胶囊都要 combinedClickable", 2, Regex("""combinedClickable\(""").findAll(src).count())
-        // 单击切档要接到内核 seams：speed 与 host.setSpeed 一起走。
-        assertTrue("单击要同时更新 speed 与 host.setSpeed",
-            Regex("""host\.setSpeed\(""").findAll(src).count() >= 2)
+        // 单击切档走 changeSpeed（2026-12-02 起按是否投屏分流：本机 host.setSpeed / 电视 setSpeed）。
+        // 守卫钉的是「胶囊的 index==1 单击分支真调 changeSpeed」——iconOnly 与信息态各一处，
+        // 不数总调用次数（那条会连定义行一起数，脆）。
+        assertEquals("两处胶囊的单击分支都要调 changeSpeed", 2,
+            Regex("""changeSpeed\(next\)""").findAll(src).count())
+        assertTrue("changeSpeed 本机路径要调 host.setSpeed",
+            Regex("""host\.setSpeed\(""").findAll(src).count() >= 1)
         // 档位表只有一份。
         assertEquals("SPEED_CYCLE 只能定义一次", 1, Regex("""val SPEED_CYCLE""").findAll(src).count())
     }

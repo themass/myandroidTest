@@ -66,8 +66,8 @@ internal class KernelHost(private val context: Context) {
     private var retired: Slot? = null
     private var switchStartedAt = 0L
     private var retireAt = 0L
-    /** 打开失败时只自动兜一次，避免两个内核互相踢皮球 */
-    private var fallbackTried = false
+    /** 每次打开最多尝试每种内核一次，避免失败后循环切换。 */
+    private val attempted = mutableSetOf<Kernel>()
     private inner class Slot(val kind: Kernel, val surfaceView: TextureView, val player: KernelPlayer) {
         /** TextureView 给出的 Surface，释放时要跟着收掉 */
         var surface: Surface? = null
@@ -113,10 +113,13 @@ internal class KernelHost(private val context: Context) {
             // 同一个内核只处理第一次失败：后面还会补一枪，别把已经接上的画面再打回黑屏
             if (slot.failed) return
             slot.failed = true
+            attempted.add(slot.kind)
             when {
                 player === pending?.player -> {
-                    failure = "换到 ${pending?.kind?.title} 失败，仍在 ${kernel.title} 上播放"
+                    val previous = active
+                    failure = candidateFailureMessage(slot.kind, previous?.kind ?: kernel, previous != null && !previous.failed, reason)
                     abortPending()
+                    if (previous == null || previous.failed) tryFallback()
                 }
                 // 刚交接过去的内核出错：旧内核还在宽限期里，直接退回去
                 player === active?.player && retired != null -> {
@@ -124,17 +127,14 @@ internal class KernelHost(private val context: Context) {
                     failure = "${active?.kind?.title} 播不了这个片源，已退回 ${back?.kind?.title}"
                     active = back
                     retired = null
+                    drop(slot)
                     back?.let { restore(it) }
                 }
                 // 打开就失败、又没有旧内核可退：换个内核顶上去，免得进来就是黑屏
-                player === active?.player && !fallbackTried && source != null -> {
-                    fallbackTried = true
-                    failure = "${active?.kind?.title} 播不了这个片源，已换成 ${fallbackOf(active?.kind ?: kernel).title}"
-                    handoff(fallbackOf(active?.kind ?: kernel), persist = false)
-                }
                 player === active?.player -> {
-                    failure = reason
+                    failure = "${slot.kind.title} 播放失败：$reason"
                     playing = false
+                    if (pending == null) tryFallback()
                 }
             }
         }
@@ -151,7 +151,8 @@ internal class KernelHost(private val context: Context) {
         playing = true
         wantPlaying = true
         awaitingSeek = false
-        fallbackTried = false
+        attempted.clear()
+        attempted.add(kernel)
         releaseAll()
         active = spawn(kernel).also { start(it, startMs) }
     }
@@ -204,6 +205,7 @@ internal class KernelHost(private val context: Context) {
      */
     private fun handoff(kind: Kernel, persist: Boolean) {
         if (persist) PlaybackEnginePrefs.setEngine(context, kind.pref)
+        attempted.add(kind)
         switching = true
         switchStartedAt = SystemClock.elapsedRealtime()
         val next = spawn(kind)
@@ -214,9 +216,14 @@ internal class KernelHost(private val context: Context) {
         if (wantPlaying) next.player.play()
     }
 
-    private fun fallbackOf(kind: Kernel): Kernel = when (kind) {
-        Kernel.EXO -> Kernel.IJK
-        Kernel.IJK, Kernel.SYSTEM -> Kernel.EXO
+    /**
+     * 当前没有健康的内核在播时，换下一个这次打开还没试过的内核顶上。
+     * 每种内核最多试一次（[attempted]），全都试过就停在失败文案上——不再来回踢皮球。
+     */
+    private fun tryFallback() {
+        if (pending != null || source == null) return
+        val next = nextFallback(attempted) ?: return
+        handoff(next, persist = false)
     }
 
     /** 每 125ms 由 UI 调用：同步状态，并给换内核兜一个超时。 */
@@ -415,6 +422,29 @@ internal class KernelHost(private val context: Context) {
         const val RETIRE_GRACE_MS = 5000L
     }
 }
+
+/**
+ * 自动兜底的候选顺序：按 [Kernel.entries]（Exo → IJK → 系统）取下一个还没试过的。
+ *
+ * 以前只兜一次（`fallbackTried` 布尔），Exo 失败换 IJK、IJK 也失败就停——用户看到的正是
+ * 「很多视频播不了」。现在按 [attempted] 集合逐个试，每种最多一次，不会来回踢皮球。
+ */
+internal fun nextFallback(attempted: Set<Kernel>): Kernel? =
+    Kernel.entries.firstOrNull { it !in attempted }
+
+/**
+ * 候选内核失败时怎么说才算真话（用户 2026-12-02 点名「换到 IJK 失败，仍在 Exo 上播放」）。
+ *
+ * 那句话的坑在于「仍在 Exo 上播放」多半是假的：这条链路的起点就是 Exo 播不动才换的 IJK，
+ * Exo 自己也失败了。所以只有前一个内核**确实健康**（没失败过）才说「仍在 X 上播放」，
+ * 否则只报当前内核失败——宁可少说一半，也不给用户一个不存在的播放状态。
+ */
+internal fun candidateFailureMessage(candidate: Kernel, previous: Kernel, previousHealthy: Boolean, reason: String): String =
+    if (previousHealthy) "换到 ${candidate.title} 失败：$reason；仍在 ${previous.title} 上播放"
+    else "${candidate.title} 播放失败：$reason"
+
+/** IJK 的两枚原生错误码（what/extra）必须留在文案里：定位片源问题只靠「解码失败」等于没定位。 */
+internal fun ijkFailureReason(what: Int, extra: Int): String = "IJK 解码失败 (what=$what, extra=$extra)"
 
 /**
  * 每 tick 的位置同步：什么时候能信内核、什么时候必须钉住不动。
