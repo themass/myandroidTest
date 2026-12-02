@@ -6,21 +6,23 @@ import android.view.Surface
 import java.io.File
 
 /**
- * 播放内核的统一外壳。工程里已经有三套可用的内核（见 [com.openapi.feature.video.PlaybackEngineHelper]
- * 与 `PlaybackEnginePrefs`）：Media3 Exo、IJK + ex_so 的 FFmpeg、系统 MediaPlayer。
+ * 播放内核的统一外壳。工程里可用的内核：Media3 Exo、IJK + ex_so 的 FFmpeg、
+ * libVLC（新接入，见 [VLCKernel]）、系统 MediaPlayer。
  *
- * 这里不引入新的解码器，只是把三者收进同一个 `open / play / pause / seek / speed` 接口，
- * 让同一个画面槽位能在播放中途换内核。[pref] 与 `PlaybackEnginePrefs` 的常量保持一致，
- * 所以在预览页里换内核会同步写回全 App 的偏好，别处打开视频也走同一个选择。
+ * 这里把四者收进同一个 `open / play / pause / seek / speed` 接口，让同一个画面槽位
+ * 能在播放中途换内核。[pref] 与 `PlaybackEnginePrefs` 的常量保持一致，所以在预览页里
+ * 换内核会同步写回全 App 的偏好；**VLC 的 pref = -1** 是刻意的例外——它是 POC，
+ * 设置页不出现、偏好里不出现，只经自动回退链进场（[nextFallback] 按 entries 顺序）。
  */
 internal enum class Kernel(val title: String, val note: String, val pref: Int) {
     EXO("Exo", "Media3 · 兼容性最好", 0),
     IJK("IJK", "FFmpeg 扩展 · 冷门格式也能播", 1),
+    VLC("VLC", "libVLC · FFmpeg 全家桶（仅自动兜底）", -1),
     SYSTEM("系统", "系统解码器 · 最省电", 3),
     ;
 
     companion object {
-        fun ofPref(value: Int): Kernel = entries.firstOrNull { it.pref == value } ?: EXO
+        fun ofPref(value: Int): Kernel = entries.firstOrNull { it.pref >= 0 && it.pref == value } ?: EXO
     }
 }
 
@@ -63,5 +65,6 @@ internal fun createKernel(kind: Kernel, context: Context, callbacks: KernelCallb
     when (kind) {
         Kernel.EXO -> ExoKernel(context, callbacks)
         Kernel.IJK -> IjkKernel(context, callbacks)
+        Kernel.VLC -> VLCKernel(context, callbacks)
         Kernel.SYSTEM -> SystemKernel(context, callbacks)
     }

@@ -52,6 +52,9 @@ dependencies {
     implementation libs.androidx.media3.ui
     // HLS（m3u8）播放：原来声明在 :app，实际是视频播放用
     implementation libs.androidx.media3.exoplayer.hls
+    // 第四内核 libVLC（见 screening/kernel/VLCKernel）：IJK 上游已停维护，
+    // 冷门格式/协议的最后兜底要靠还在更新的 FFmpeg 栈。LGPL-2.1：动态链接+署名。
+    implementation 'org.videolan.android:libvlc-all:3.7.0'
     // Google Cast 投屏（AppCastOptionsProvider、CastButtonBinder 等），原来声明在 :app
     implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
 

@@ -204,7 +204,7 @@ internal class KernelHost(private val context: Context) {
      * [persist] 为真时写回设置（用户主动选的）；自动兜底不写，用户的偏好保持原样。
      */
     private fun handoff(kind: Kernel, persist: Boolean) {
-        if (persist) PlaybackEnginePrefs.setEngine(context, kind.pref)
+        if (persist && kind.pref >= 0) PlaybackEnginePrefs.setEngine(context, kind.pref)
         attempted.add(kind)
         switching = true
         switchStartedAt = SystemClock.elapsedRealtime()
@@ -297,7 +297,8 @@ internal class KernelHost(private val context: Context) {
     /** 从宽限期的旧内核退回来：它一直在原位置暂停着，直接接着播。 */
     private fun restore(slot: Slot) {
         kernel = slot.kind
-        PlaybackEnginePrefs.setEngine(context, slot.kind.pref)
+        // VLC（pref = -1）只是自动兜底，不落偏好——写 -1 会被钳成 Exo，把用户真正的选择盖掉。
+        if (slot.kind.pref >= 0) PlaybackEnginePrefs.setEngine(context, slot.kind.pref)
         slot.player.setSpeed(speed)
         slot.player.seekTo(position)
         slot.player.setVolume(1f)
@@ -424,7 +425,7 @@ internal class KernelHost(private val context: Context) {
 }
 
 /**
- * 自动兜底的候选顺序：按 [Kernel.entries]（Exo → IJK → 系统）取下一个还没试过的。
+ * 自动兜底的候选顺序：按 [Kernel.entries]（Exo → IJK → VLC → 系统）取下一个还没试过的。
  *
  * 以前只兜一次（`fallbackTried` 布尔），Exo 失败换 IJK、IJK 也失败就停——用户看到的正是
  * 「很多视频播不了」。现在按 [attempted] 集合逐个试，每种最多一次，不会来回踢皮球。
