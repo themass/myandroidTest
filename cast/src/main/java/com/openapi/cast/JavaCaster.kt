@@ -74,11 +74,12 @@ class JavaCaster(context: android.content.Context) {
         mainHandler.post { callback.onDone(error) }
     }
 
-    fun stop() = caster.stop()
+    fun stop() { scope.launch { caster.stop() } }
 
     fun close() {
-        caster.stop()
-        scope.cancel()
+        scope.launch {
+            try { caster.stop() } finally { scope.cancel() }
+        }
     }
 
     private fun notify(callback: CastCallback?) {
