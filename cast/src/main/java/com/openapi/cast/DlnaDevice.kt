@@ -6,12 +6,14 @@ package com.openapi.cast
  * [controlUrl] 是 AVTransport 服务的控制端点（SOAP 请求发到这里），
  * 不是设备根描述地址——根描述要先 GET 一次才能解析出它，见 [DlnaDiscovery]。
  */
-data class DlnaDevice(
+data class DlnaDevice @JvmOverloads constructor(
     val friendlyName: String,
     val location: String,
     val controlUrl: String,
     val modelName: String?,
     val manufacturer: String?,
+    val renderingControlUrl: String? = null,
+    val renderingControlServiceType: String? = null,
 ) {
     /** 设备唯一标识，用于列表去重与"上次投过的设备"。 */
     val id: String get() = location

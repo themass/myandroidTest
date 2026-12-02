@@ -45,7 +45,9 @@ class DeviceDescriptionTest {
     fun `hisense description yields AVTransport control url`() {
         val p = DeviceDescription.parse(hisenseXml, hisenseLocation)
         assertNotNull(p)
-        assertEquals("VIDAA-00", p!!.friendlyName)
+        assertEquals("http://192.168.0.107:49152/_urn:schemas-upnp-org:service:RenderingControl_control", p!!.renderingControlUrl)
+        assertEquals("urn:schemas-upnp-org:service:RenderingControl:1", p.renderingControlServiceType)
+        assertEquals("VIDAA-00", p.friendlyName)
         // 带冒号的相对 controlURL 必须挂到根下，而不是被当成协议吃掉。
         assertEquals(
             "http://192.168.0.107:49152/_urn:schemas-upnp-org:service:AVTransport_control",

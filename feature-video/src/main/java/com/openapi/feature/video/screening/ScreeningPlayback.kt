@@ -220,6 +220,10 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     var realtimeStatus by remember { mutableStateOf("") }
     val realtimeRunner = remember { RealtimeSubtitleRunner(context) }
     DisposableEffect(realtimeRunner) { onDispose { realtimeRunner.stop() } }
+    // 投屏（用户 2026-12-02：在线电影没有投屏入口）。可投地址在 screeningCastUrl 判：
+    // 只有 http/https 能交给电视拉；content://（手机上的文件）投不了，按钮诚实缺席。
+    // 声明在 open 之前：进入本页就要按「电视是否还在播」决定本机起不起播。
+    val castState = rememberScreeningCast(context)
     LaunchedEffect(source) {
         host.open(
             uri = checkNotNull(source.uri),
@@ -227,6 +231,9 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             // 网络片总长度这时还不知道，先按存的进度起播，host 拿到 duration 自己会夹
             startMs = initial,
         )
+        // 投屏会话是进程级的（离页电视继续播）。再进这一页时本机内核**不能再起播**，
+        // 否则手机和电视同时出声，用户听到双份——收回投屏时由下面的 resume 逻辑接回本机。
+        if (castState.activeDevice != null) host.pause()
     }
     var position by remember { mutableLongStateOf(initial) }
     var width by remember { mutableLongStateOf(0L) }
@@ -237,10 +244,9 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     var chrome by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var panel by remember { mutableStateOf<String?>(null) }
-    // 投屏（用户 2026-12-02：在线电影没有投屏入口）。可投地址在 screeningCastUrl 判：
-    // 只有 http/https 能交给电视拉；content://（手机上的文件）投不了，按钮诚实缺席。
-    val castState = rememberScreeningCast(context)
     var castPlaying by remember(castState.activeDevice) { mutableStateOf(true) }
+    // SetVolume 防抖时间戳（见走带区那条音量条）
+    var lastVolumeSentAt by remember { mutableLongStateOf(0L) }
     val playing = if (castState.activeDevice != null) castPlaying else host.playing
     val castUrl = remember(source.key) { screeningCastUrl(source.uri?.toString()) }
     var captions by remember { mutableStateOf<ScreeningCaption?>(null) }
@@ -375,6 +381,21 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             if (error != null) info = "电视不支持此倍速" else { speed = value; info = "${value}×" }
         }
     }
+    /**
+     * 收回投屏：停电视，并把本机播放器接回最后看到的位置继续放。
+     * 用户 2026-12-02 点名「退出投屏好像还不好使」——收回必须同时做两件事：
+     * 发 Stop 给电视（后台线程，见 JavaCaster.stop）+ 本机恢复播放，否则界面看着像没反应。
+     */
+    fun recallCast() {
+        if (castState.activeDevice == null) return
+        val at = position
+        screeningCastStop(castState)
+        castState.volume = -1
+        host.seekTo(at)
+        host.play()
+        refresh()
+        info = "已收回投屏，本机继续播放"
+    }
     fun sendDanmaku() {
         val text = danmakuDraft.trim()
         if (text.isEmpty()) return
@@ -468,6 +489,39 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            // 电视音量（用户 2026-12-02：「声音控制也要手机可控」）。
+            // 只在投屏中、且这台设备报得出 RenderingControl 音量时才画——不支持就诚实缺席。
+            if (castState.activeDevice != null && castState.volume >= 0) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.VolumeDown, null, Modifier.size(16.dp), tint = Muted)
+                    Slider(
+                        value = castState.volume.toFloat(),
+                        onValueChange = { v ->
+                            castState.volume = v.roundToInt()
+                            // 防抖：每 200ms 最多发一条 SetVolume，连拖不会把电视 SOAP 端点打爆
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastVolumeSentAt > 200) {
+                                lastVolumeSentAt = now
+                                castState.active?.setVolume(castState.volume, null)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            lastVolumeSentAt = SystemClock.elapsedRealtime()
+                            castState.active?.setVolume(castState.volume) { e ->
+                                if (e != null) info = "电视不支持音量控制"
+                            }
+                        },
+                        valueRange = 0f..100f,
+                        colors = SliderDefaults.colors(thumbColor = Mint, activeTrackColor = Mint),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Default.VolumeUp, null, Modifier.size(16.dp), tint = Muted)
+                    Text("${castState.volume}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+                }
+            }
         }
     }
     // iconOnly：影院态底部只要图标走带（设计稿），文字让给画面；信息态保留图标+文字在 Lift 卡上。
@@ -800,7 +854,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         if (castState.activeDevice == null) "投屏到电视" else "收回投屏",
                         {
                             if (castState.activeDevice == null) screeningCastSearch(context, castState)
-                            else screeningCastStop(castState)
+                            else recallCast()
                         },
                     )
                 }
@@ -937,7 +991,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                             if (castState.activeDevice == null) "投屏到电视" else "收回投屏",
                             {
                                 if (castState.activeDevice == null) screeningCastSearch(context, castState)
-                                else screeningCastStop(castState)
+                                else recallCast()
                             },
                         )
                     }
@@ -1058,7 +1112,8 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     if (castState.devices != null) {
         ScreeningCastDialog(
             state = castState,
-            onDismiss = { castState.devices = null },
+            onDismiss = { castState.dismissSearch() },
+            onRetry = { screeningCastSearch(context, castState) },
             onPick = { device ->
                 screeningCastPick(context, castState, device, castUrl, source.title) {
                     if (host.playing) host.pause()

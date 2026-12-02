@@ -48,7 +48,7 @@ object SsdpClient {
      * @param timeoutMs 总共监听多久；至少要有 MX_SECONDS 秒，否则设备还没来得及响应就收工了
      * @return location → 响应头（含 `ST`/`USN`），由上层再 GET 描述文档拿控制地址
      */
-    suspend fun search(context: Context, timeoutMs: Int = 4000): Map<String, Map<String, String>> =
+    suspend fun search(context: Context, timeoutMs: Int = 4000, onLocation: (String) -> Unit = {}): Map<String, Map<String, String>> =
         withContext(Dispatchers.IO) {
             val wifi = context.applicationContext
                 .getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -92,7 +92,7 @@ object SsdpClient {
                         val response = String(packet.data, 0, packet.length, Charsets.UTF_8)
                         val headers = parseHeaders(response)
                         val location = headers["location"] ?: continue
-                        found[location] = headers
+                        if (found.putIfAbsent(location, headers) == null) onLocation(location)
                     }
                 }
             } finally {

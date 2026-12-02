@@ -23,6 +23,8 @@ object DeviceDescription {
         val modelName: String?,
         val manufacturer: String?,
         val controlUrl: String,
+        val renderingControlUrl: String? = null,
+        val renderingControlServiceType: String? = null,
     )
 
     /**
@@ -69,6 +71,8 @@ object DeviceDescription {
         if (doc.getElementsByTagName("device").length == 0) return null
         val services = doc.getElementsByTagName("service")
         var controlUrl: String? = null
+        var renderingControlUrl: String? = null
+        var renderingControlServiceType: String? = null
         for (i in 0 until services.length) {
             val service = services.item(i)
             val type = service.childNodes.let { nodes ->
@@ -77,15 +81,19 @@ object DeviceDescription {
                     .firstOrNull { it.nodeName == "serviceType" }
                     ?.textContent
             } ?: continue
-            if (!type.contains("AVTransport", ignoreCase = true)) continue
-            controlUrl = service.childNodes.let { nodes ->
+            val url = service.childNodes.let { nodes ->
                 (0 until nodes.length)
                     .map { nodes.item(it) }
                     .firstOrNull { it.nodeName == "controlURL" }
                     ?.textContent
                     ?.trim()
             }
-            if (!controlUrl.isNullOrEmpty()) break
+            if (url.isNullOrEmpty()) continue
+            if (type.contains("AVTransport", ignoreCase = true) && controlUrl == null) controlUrl = url
+            if (type.contains("RenderingControl", ignoreCase = true) && renderingControlUrl == null) {
+                renderingControlUrl = url
+                renderingControlServiceType = type.trim()
+            }
         }
 
         val resolvedControl = controlUrl?.let { resolve(base, it) } ?: return null
@@ -95,6 +103,8 @@ object DeviceDescription {
             modelName = text("modelName"),
             manufacturer = text("manufacturer"),
             controlUrl = resolvedControl,
+            renderingControlUrl = renderingControlUrl?.let { resolve(base, it) },
+            renderingControlServiceType = renderingControlServiceType,
         )
     }
 

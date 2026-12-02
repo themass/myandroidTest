@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.openapi.cast.http.LocalMediaServer
 import com.openapi.cast.soap.AvTransport
+import com.openapi.cast.soap.RenderingControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ class DlnaCaster(private val context: Context) {
     val state: StateFlow<CastState> = _state.asStateFlow()
 
     private var transport: AvTransport? = null
+    private var renderingControl: RenderingControl? = null
     private var server: LocalMediaServer? = null
 
     /** 投一个在线视频。 */
@@ -38,6 +40,7 @@ class DlnaCaster(private val context: Context) {
         setState(CastState.Connecting)
         val t = AvTransport(device)
         transport = t
+        renderingControl = RenderingControl(device)
         val ok = t.setUri(url, title).isSuccess &&
             t.play().isSuccess
         _state.value = if (ok) CastState.Playing(device, 0, 0) else CastState.Error("投屏失败：设备无响应")
@@ -96,10 +99,19 @@ class DlnaCaster(private val context: Context) {
         transport?.play(speed) ?: Result.failure(IllegalStateException("未连接投屏设备"))
     }
 
+    suspend fun getVolume(): Result<Int> = withContext(Dispatchers.IO) {
+        renderingControl?.getVolume() ?: Result.failure(IllegalStateException("未连接投屏设备"))
+    }
+
+    suspend fun setVolume(volume: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        renderingControl?.setVolume(volume) ?: Result.failure(IllegalStateException("未连接投屏设备"))
+    }
+
     /** 取消投屏并释放本地 HTTP 服务。 */
     fun stop() {
         runCatching { transport?.stop() }
         transport = null
+        renderingControl = null
         server?.stop()
         server = null
         _state.value = CastState.Idle

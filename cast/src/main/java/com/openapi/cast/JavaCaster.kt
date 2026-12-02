@@ -63,6 +63,18 @@ class JavaCaster(context: android.content.Context) {
         notifyResult(callback, result)
     }
 
+    fun getVolume(callback: VolumeCallback) = scope.launch {
+        val result = runCatching { caster.getVolume().getOrThrow() }
+        mainHandler.post { callback.onDone(result.getOrNull(), result.exceptionOrNull()?.message ?: if (result.isFailure) "获取音量失败" else null) }
+    }
+
+    fun setVolume(volume: Int, callback: CastCallback?) = scope.launch {
+        notifyResult(callback, runCatching { caster.setVolume(volume).getOrThrow() })
+    }
+
+    /** 退出本端控制，保留电视上的播放；本地文件服务不适用于此模式。 */
+    fun detach() { scope.cancel() }
+
     fun progress(callback: (Pair<Int, Int>?) -> Unit) = scope.launch {
         val progress = runCatching { caster.pollProgress() }.getOrNull()
         mainHandler.post { callback(progress) }
