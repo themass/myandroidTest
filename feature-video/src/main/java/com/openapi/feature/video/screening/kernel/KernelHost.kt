@@ -28,7 +28,7 @@ internal class KernelHost(private val context: Context) {
 
     val view = FrameLayout(context).apply { setBackgroundColor(0xFF000000.toInt()) }
 
-    var kernel by mutableStateOf(Kernel.ofPref(PlaybackEnginePrefs.getEngine(context)))
+    var kernel by mutableStateOf(debugKernelOverride(context) ?: Kernel.ofPref(PlaybackEnginePrefs.getEngine(context)))
         private set
     var position by mutableLongStateOf(0L)
         private set
@@ -446,6 +446,17 @@ internal fun candidateFailureMessage(candidate: Kernel, previous: Kernel, previo
 
 /** IJK 的两枚原生错误码（what/extra）必须留在文案里：定位片源问题只靠「解码失败」等于没定位。 */
 internal fun ijkFailureReason(what: Int, extra: Int): String = "IJK 解码失败 (what=$what, extra=$extra)"
+
+/**
+ * POC 调试入口（仅 debug 包）：`adb shell run-as com.openapi.ks.chat` 往 app_preferences
+ * 写 `kernel_debug_override=<entries 下标>`（VLC=2），放映场首开即指定内核，
+ * 不用等前面两档都失败才轮到它。设置页与用户偏好都不感知；release 包标志位为 0，直接忽略。
+ */
+internal fun debugKernelOverride(context: Context): Kernel? {
+    if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+    val index = com.openapi.common.util.android.PreferenceUtils.getPrefInt(context, "kernel_debug_override", -1)
+    return if (index in Kernel.entries.indices) Kernel.entries[index] else null
+}
 
 /**
  * 每 tick 的位置同步：什么时候能信内核、什么时候必须钉住不动。
