@@ -145,6 +145,7 @@
         </activity-alias>
         <activity
             android:name="com.openapi.app.home.HomeActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:label="@string/main_activity_name"
             android:launchMode="singleTask"

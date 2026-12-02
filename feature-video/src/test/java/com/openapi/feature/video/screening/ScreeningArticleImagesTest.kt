@@ -88,10 +88,10 @@ class ScreeningArticleImagesTest {
         val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningText.kt").readText()
         // AnimatedContent 的退场内容会拖到动效结束才 onRelease——阅览层里是 WebView，
         // 快速进出时两个 Chromium 渲染器叠着解码大图，正是闪退现场（A40）。
-        assertTrue("退离阅览层（initialState==2）必须换零时长退场那条转场",
-            Regex("""initialState == 2""").containsMatchIn(src))
-        assertTrue("ScreeningText 要走 screenSlideNoExit",
-            src.contains("screenSlideNoExit("))
+        assertTrue("正文只在 article 非空时组合，关闭时立即移除",
+            src.contains("article?.let { ref ->"))
+        assertTrue("返回时立即清空正文引用",
+            src.contains("onBack = { article = null }"))
         // 零时长退场本体在 ScreeningMotion（别在调用点复制一份入场动效）。
         val motion = File("src/main/java/com/openapi/feature/video/screening/ScreeningMotion.kt").readText()
         assertTrue("screenSlideNoExit 必须让旧内容零时长退场",

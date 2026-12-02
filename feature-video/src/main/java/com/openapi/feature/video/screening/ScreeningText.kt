@@ -64,13 +64,8 @@ internal fun ScreeningText(
     var article by rememberSaveable { mutableStateOf<TextArticleRef?>(null) }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = article != null || hub != null) {
-        when {
-            article != null -> article = null
-            hub != null -> hub = null
-            else -> onExit()
-        }
-    }
+    BlockAncestorBackOverlay(article != null)
+    BackHandler(enabled = article != null) { article = null }
 
     // 两层列表的 pager 都建在这一层：AnimatedContent 换层拆的是展示组件，不是取数状态。
     val hubs = remember(hubChannel) {
@@ -93,23 +88,11 @@ internal fun ScreeningText(
     val slidePx = with(density) { motion.slideDistanceDp().dp.toPx() }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
-        AnimatedContent(
-            targetState = when {
-                article != null -> 2
-                hub != null -> 1
-                else -> 0
-            },
-            transitionSpec = {
-                if (initialState == 2) {
-                    // 从阅览层退回（A40「快速进出闪退」）：AnimatedContent 的退场内容要演完
-                    // 动画才走 onRelease——WebView 的 destroy 跟着拖到动效结束。连点进出时
-                    // 两三个 Chromium 渲染核叠着解码大图，就是 OOM 现场。退回时旧阅览层
-                    // 零时长退场（当场 release/destroy），入场照常滑入。
-                    screenSlideNoExit(motion, slidePx, targetState > initialState)
-                } else screenSlide(motion, slidePx, targetState > initialState)
-            },
-            label = "textLevel",
-        ) { level ->
+        ScreeningBackTransition(
+            current = if (hub != null) 1 else 0,
+            previous = if (hub != null && article == null) 0 else null,
+            onBack = { hub = null },
+        ) { level, back ->
             when (level) {
                 0 -> TextHubPicker(
                     pager = hubs,
@@ -123,7 +106,7 @@ internal fun ScreeningText(
                     pager = articles,
                     state = articlesState,
                     seen = articleSeen,
-                    onBack = { hub = null },
+                    onBack = back,
                     onOpenBody = { entry ->
                         val ref = entry.textArticleRef() ?: return@TextArticleList
                         if (ref.fileUrl.endsWith("html", ignoreCase = true)) {
@@ -133,12 +116,12 @@ internal fun ScreeningText(
                         }
                     },
                 )
-                else -> TextArticleReader(
-                    store = store,
-                    ref = article ?: return@AnimatedContent,
-                    onBack = { article = null },
-                )
+                else -> Unit
             }
+        }
+        // The reader is removed immediately on exit so its WebView is released promptly.
+        article?.let { ref ->
+            TextArticleReader(store = store, ref = ref, onBack = { article = null })
         }
     }
 }

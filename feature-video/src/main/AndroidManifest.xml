@@ -25,6 +25,7 @@
              am start HomeActivity → 点「频道」标签。 -->
         <activity
             android:name="com.openapi.feature.video.screening.ScreeningActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:label="放映场"
             android:screenOrientation="portrait"

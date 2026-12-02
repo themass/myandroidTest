@@ -64,13 +64,8 @@ internal fun ScreeningGallery(
     var viewing by remember { mutableStateOf(-1) }
     val coverState = rememberLazyListState()
 
-    BackHandler(enabled = viewing >= 0 || album != null) {
-        when {
-            viewing >= 0 -> viewing = -1
-            album != null -> album = null
-            else -> onExit()
-        }
-    }
+    BlockAncestorBackOverlay(viewing >= 0)
+    BackHandler(enabled = viewing >= 0) { viewing = -1 }
 
     val pagerScope = rememberCoroutineScope()
     val covers = remember(channelParam) {
@@ -100,16 +95,16 @@ internal fun ScreeningGallery(
     val (fadeEnter, fadeExit) = screenFade(motion)
 
     Box(Modifier.fillMaxSize().background(Ink)) {
-        AnimatedContent(
-            targetState = if (selected == null) 0 else 1,
-            transitionSpec = { screenSlide(motion, slidePx, targetState > initialState) },
-            label = "albumLevel",
-        ) { level ->
+        ScreeningBackTransition(
+            current = if (selected == null) 0 else 1,
+            previous = if (selected != null && viewing < 0) 0 else null,
+            onBack = { album = null },
+        ) { level, back ->
             if (level == 0) {
                 AlbumCovers(covers, coverState, onOpen = { album = it }, onExit = onExit)
             } else {
-                val book = selected ?: return@AnimatedContent
-                AlbumContents(book, shots, onBack = { album = null }, onOpen = { viewing = it })
+                val book = selected ?: return@ScreeningBackTransition
+                AlbumContents(book, shots, onBack = back, onOpen = { viewing = it })
             }
         }
         val images = shots.items

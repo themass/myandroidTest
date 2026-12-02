@@ -79,9 +79,6 @@ internal fun ScreeningSound(
     var hub by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = hub != null) {
-        if (hub != null) hub = null else onExit()
-    }
 
     val context = LocalContext.current
     val hubs = remember(hubChannel) {
@@ -156,11 +153,11 @@ internal fun ScreeningSound(
     val slidePx = with(density) { motion.slideDistanceDp().dp.toPx() }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
-        AnimatedContent(
-            targetState = if (hub == null) 0 else 1,
-            transitionSpec = { screenSlide(motion, slidePx, targetState > initialState) },
-            label = "soundLevel",
-        ) { level ->
+        ScreeningBackTransition(
+            current = if (hub == null) 0 else 1,
+            previous = if (hub != null) 0 else null,
+            onBack = { hub = null },
+        ) { level, back ->
             if (level == 0) {
                 SoundHubPicker(
                     pager = hubs,
@@ -192,7 +189,7 @@ internal fun ScreeningSound(
                     playbackSpeed = playbackSpeed,
                     onPlaybackSpeedChange = { playbackSpeed = clampSoundPlaybackSpeed(it) },
                     onSelect = { currentIndex = it },
-                    onBack = { hub = null },
+                    onBack = back,
                 )
             }
         }

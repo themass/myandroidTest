@@ -131,7 +131,11 @@ internal fun Activity.setScreeningImmersive(on: Boolean) {
 private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     val scope = rememberCoroutineScope()
     val store = remember { ScreeningFeedStore(activity) }
-    var channelPage by remember { mutableStateOf<ScreeningChannelPage?>(null) }
+    val channelStack = remember { mutableStateListOf<LibraryScreen>() }
+    val channelPage = channelStack.lastOrNull()?.page
+    val closeChannel: () -> Unit = {
+        if (channelStack.isNotEmpty()) channelStack.removeAt(channelStack.lastIndex)
+    }
     var selection by remember { mutableStateOf<ScreeningSource?>(null) }
     var gallery by remember { mutableStateOf(false) }
     var textHub by remember { mutableStateOf(false) }
@@ -158,7 +162,7 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
      * 片单原样留在屏上，不重新取数——用户点名「不是进入列表页都要刷新」。
      * 下钻换页（新的 ScreeningChannelPage）才换一份 pager。
      */
-    var libraryPager by remember { mutableStateOf<Pair<ScreeningChannelPage, FeedPager>?>(null) }
+    var nextLibraryId by remember { mutableIntStateOf(0) }
     /** 懒播放地址在路上：点了卡到地址回来之间要有反馈，不能像没点上。 */
     var opening by remember { mutableStateOf(false) }
     val holder = rememberSaveableStateHolder()
@@ -224,11 +228,8 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
             }
         }
         // 同键（同一个频道再点一次）复用已加载的那份，不重新取；换频道才新建。
-        val existing = libraryPager
-        val pager = if (existing != null && sameLibraryPage(existing.first, page)) existing.second
-        else FeedPager(feedScope, fetch = fetch)
-        libraryPager = page to pager
-        channelPage = page
+        val pager = FeedPager(feedScope, fetch = fetch)
+        channelStack.add(LibraryScreen(nextLibraryId++, page, pager))
         // 旧 MovieChannleActivity.java:50 等进频道页弹插屏；放映场对应这一步。
         // 时机闸门（静默期+最小间隔）在 tryInterstitialOnDrill 里，主干从来没有那道闸。
         tryInterstitialOnDrill(activity)
@@ -288,10 +289,10 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
         textHubOpen = textHub,
         soundHubOpen = soundHub,
     )
-    BackHandler(backStep != ScreeningBackStep.NONE && backStep != ScreeningBackStep.PLAYER) {
+    val leaveList: () -> Unit = {
         forward = false
         when (backStep) {
-            ScreeningBackStep.CHANNEL_PAGE -> channelPage = null
+            ScreeningBackStep.CHANNEL_PAGE -> closeChannel()
             ScreeningBackStep.GALLERY -> gallery = false
             ScreeningBackStep.TEXT_HUB -> textHub = false
             ScreeningBackStep.SOUND_HUB -> soundHub = false
@@ -308,7 +309,7 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     // 优先级跟原来一致：播放 > 频道内页 > 图集 > 首页。
     val screen: Any = when {
         selected != null -> PlayScreen(selected, current?.title.orEmpty())
-        current != null -> LibraryScreen(current)
+        current != null -> channelStack.last()
         gallery -> GalleryScreen(galleryChannel)
         textHub -> TextScreen(textChannel)
         soundHub -> SoundScreen(soundChannel)
@@ -317,9 +318,17 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     Surface(Modifier.fillMaxSize()) {
         // 动效契约（含系统的减弱动态开关）在这里下发，深层卡片不逐层传参。
         CompositionLocalProvider(LocalScreeningMotion provides motion) {
-        AnimatedContent(targetState = screen, transitionSpec = {
-            screenSlide(motion, slidePx, forward)
-        }, label = "screen") { target ->
+        val previousScreen: Any? = when (backStep) {
+            ScreeningBackStep.CHANNEL_PAGE -> channelStack.getOrNull(channelStack.lastIndex - 1) ?: when {
+                gallery -> GalleryScreen(galleryChannel)
+                textHub -> TextScreen(textChannel)
+                soundHub -> SoundScreen(soundChannel)
+                else -> HomeScreen
+            }
+            ScreeningBackStep.GALLERY, ScreeningBackStep.TEXT_HUB, ScreeningBackStep.SOUND_HUB -> HomeScreen
+            else -> null
+        }
+        ScreeningBackTransition(current = screen, previous = previousScreen, onBack = leaveList) { target, back ->
             when (target) {
                 is PlayScreen -> key(target.source) {
                     holder.SaveableStateProvider(target.source.key) {
@@ -336,29 +345,21 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
                     }
                 }
                 is GalleryScreen -> holder.SaveableStateProvider("gallery") {
-                    ScreeningGallery(store, target.channelParam) { forward = false; gallery = false }
+                    ScreeningGallery(store, target.channelParam, onExit = back)
                 }
                 is TextScreen -> holder.SaveableStateProvider("text") {
                     ScreeningText(store, target.channelParam,
-                        onExit = { forward = false; textHub = false },
+                        onExit = back,
                         onOpenWeb = { url, title -> openUrl(url, title) },
                     )
                 }
                 is SoundScreen -> holder.SaveableStateProvider("sound") {
-                    ScreeningSound(store, target.channelParam) { forward = false; soundHub = false }
+                    ScreeningSound(store, target.channelParam, onExit = back)
                 }
-                is LibraryScreen -> holder.SaveableStateProvider(target.page.title) {
-                    // 片单 pager 由 openChannel 在首页层建好带过来（feedScope 也在首页层）：
-                    // 从播放器退回内页、tab 切走再回来，列表原样在，不重建不重取
-                    //（用户点名「不是进入列表页都要刷新」）。重取只由用户下拉触发。
-                    val pagePager = libraryPager?.second
-                    if (pagePager != null) {
-                        Library(target.page, progress, preferences, pagePager,
-                            back = { forward = false; channelPage = null }, openEntry = openRoute,
-                            onWeb = { url, title -> openUrl(url, title) })
-                    }
-                    // libraryPager 与 channelPage 由 openChannel 成对写，为 null 理论上不发生；
-                    // 真发生了就留空屏——不拿空 pager 现建一份去重复打接口。
+                is LibraryScreen -> holder.SaveableStateProvider("library-${target.id}") {
+                    Library(target.page, progress, preferences, target.pager,
+                        back = back, openEntry = openRoute,
+                        onWeb = { url, title -> openUrl(url, title) })
                 }
                 else -> holder.SaveableStateProvider("channels") {
                     HomeTabs(store, feedScope, homeTab, { homeTab = it },
@@ -712,7 +713,7 @@ internal fun screeningBackStep(
  * 页面要渲染的数据都装在这里，退场动画期间渲染的是离开页自己的快照。
  */
 private object HomeScreen
-private data class LibraryScreen(val page: ScreeningChannelPage)
+private data class LibraryScreen(val id: Int, val page: ScreeningChannelPage, val pager: FeedPager)
 private data class GalleryScreen(val channelParam: String?)
 private data class TextScreen(val channelParam: String?)
 private data class SoundScreen(val channelParam: String?)
