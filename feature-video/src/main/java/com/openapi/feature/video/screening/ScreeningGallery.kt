@@ -1,12 +1,6 @@
 package com.openapi.feature.video.screening
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -66,8 +60,6 @@ internal fun ScreeningGallery(
     var viewing by remember { mutableStateOf(-1) }
     val coverState = rememberLazyListState()
 
-    BlockAncestorBackOverlay(viewing >= 0)
-    BackHandler(enabled = viewing >= 0) { viewing = -1 }
 
     val pagerScope = rememberCoroutineScope()
     val covers = remember(channelParam) {
@@ -90,43 +82,29 @@ internal fun ScreeningGallery(
     LaunchedEffect(covers, channelParam) { if (channelParam != null) covers.load() }
     LaunchedEffect(shots, selected) { if (selected?.imageListKey() != null) shots.load() }
 
-    // 三层之间是「进一层/退一层」，跟放映场主页共用同一套转场契约。
-    val motion = LocalScreeningMotion.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val slidePx = with(density) { motion.slideDistanceDp().dp.toPx() }
-    val (fadeEnter, fadeExit) = screenFade(motion)
-
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        ScreeningBackTransition(
-            current = if (selected == null) 0 else 1,
-            previous = if (selected != null && viewing < 0) 0 else null,
-            onBack = { album = null },
-        ) { level, back ->
-            if (level == 0) {
-                AlbumCovers(covers, coverState, onOpen = { album = it }, onExit = onExit)
-            } else {
-                val book = selected ?: return@ScreeningBackTransition
-                AlbumContents(book, shots, onBack = back, onOpen = { viewing = it })
+    val images = shots.items
+    val gridScroll = remember(selected) { LazyListState() }
+    val level = when {
+        selected == null -> 0
+        viewing in images.indices -> 2
+        else -> 1
+    }
+    ScreeningBackTransition(
+        current = level,
+        previous = (level - 1).takeIf { it >= 0 },
+        onBack = { if (level == 2) viewing = -1 else album = null },
+    ) { page, back ->
+        when (page) {
+            0 -> AlbumCovers(covers, coverState, onOpen = { album = it }, onExit = onExit)
+            1 -> selected?.let { book ->
+                AlbumContents(book, shots, gridScroll, onBack = back, onOpen = { viewing = it })
             }
-        }
-        val images = shots.items
-        AnimatedVisibility(
-            visible = viewing in images.indices,
-            enter = fadeIn(tween(motion.enterDurationMs(), easing = EaseStandard)),
-            exit = fadeOut(tween(motion.exitDurationMs(), easing = EaseExit)),
-            label = "lightbox",
-        ) {
-            if (viewing in images.indices) Lightbox(
-                images,
-                viewing,
-                onMove = { viewing = it },
-                onTail = { current ->
-                    galleryTailItemUrl(current)?.let { itemUrl ->
-                        tailItemUrl = itemUrl
-                        shots.loadMore()
-                    }
-                },
-            )
+            2 -> if (images.isNotEmpty()) Lightbox(images, viewing, onClose = back) { current ->
+                galleryTailItemUrl(current)?.let { itemUrl ->
+                    tailItemUrl = itemUrl
+                    shots.loadMore()
+                }
+            }
         }
     }
 }
@@ -228,8 +206,7 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
 }
 
 @Composable
-private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Unit, onOpen: (Int) -> Unit) {
-    val state = rememberLazyListState()
+private fun AlbumContents(book: RemoteEntry, pager: FeedPager, state: LazyListState, onBack: () -> Unit, onOpen: (Int) -> Unit) {
     val seen = remember { mutableSetOf<String>() }
     feedShouldLoadMore(state, pager)
     val shots = pager.items
@@ -296,10 +273,10 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, onBack: () -> Uni
 
 /** 全屏阅览：滑动换张、双指缩放、单击开关信息、返回收起。 */
 @Composable
-private fun Lightbox(
+internal fun Lightbox(
     shots: List<RemoteEntry>,
     start: Int,
-    onMove: (Int) -> Unit,
+    onClose: () -> Unit,
     onTail: (RemoteEntry) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -313,7 +290,9 @@ private fun Lightbox(
         if (pager.currentPage == shots.lastIndex) shots.lastOrNull()?.let(onTail)
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+        detectTapGestures { chrome = !chrome }
+    }) {
         HorizontalPager(
             state = pager,
             userScrollEnabled = zoom <= 1.01f,
@@ -373,9 +352,6 @@ private fun Lightbox(
                 )
             }
         }
-        Box(Modifier.matchParentSize().pointerInput(Unit) {
-            detectTapGestures { chrome = !chrome }
-        })
         if (chrome) {
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -384,7 +360,7 @@ private fun Lightbox(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { onMove(-1) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "收起", tint = White) }
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "收起", tint = White) }
                 Column(Modifier.weight(1f)) {
                     val shot = shots[pager.currentPage.coerceIn(shots.indices)]
                     Text(shot.title, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

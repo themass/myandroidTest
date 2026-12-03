@@ -1,5 +1,8 @@
 package com.openapi.feature.video.screening
 
+import androidx.compose.foundation.background
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -127,21 +130,27 @@ internal fun <T> ScreeningBackTransition(
             // 用它最接近：offset 恒 0，下层全程不动）。
             ContentTransform(
                 targetContentEnter = slideInHorizontally(tween(duration)) { 0 },
-                initialContentExit = slideOutHorizontally(tween(duration)) { it },
+                initialContentExit = slideOutHorizontally(tween(duration, easing = LinearEasing)) { it },
                 targetContentZIndex = -1f,
             )
         } else {
             slideInHorizontally(tween(duration)) { it } togetherWith
                 slideOutHorizontally(tween(duration)) { -it / 5 }
         }
-    }) { page -> CompositionLocalProvider(LocalBackChildren provides children) { content(page, goBack) } }
+    }) { page ->
+        CompositionLocalProvider(LocalBackChildren provides if (page == current) children else null) {
+            Box(Modifier.fillMaxSize().background(Ink)) { content(page, goBack) }
+        }
+    }
     if (Build.VERSION.SDK_INT < 34 && previous != null && children.count == 0) {
         Box(Modifier.fillMaxHeight().width(24.dp).systemGestureExclusion().pointerInput(current, previous, widthPx) {
+            val velocity = VelocityTracker()
             var distance = 0f
             var update: kotlinx.coroutines.Job? = null
             detectHorizontalDragGestures(
-                onDragStart = { distance = 0f; navigating = true; backwards = true },
+                onDragStart = { velocity.resetTracking(); distance = 0f; navigating = true; backwards = true },
                 onHorizontalDrag = { change, delta ->
+                    velocity.addPosition(change.uptimeMillis, change.position)
                     change.consume()
                     distance = (distance + delta).coerceIn(0f, widthPx)
                     val progress = if (widthPx > 0f) distance / widthPx else 0f
@@ -154,7 +163,9 @@ internal fun <T> ScreeningBackTransition(
                 },
                 onDragEnd = {
                     update?.cancel()
-                    val complete = widthPx > 0 && distance / widthPx >= .35f
+                    val vx = velocity.calculateVelocity().x
+                    val fling = 400.dp.toPx()
+                    val complete = vx >= fling || (vx > -fling && distance >= widthPx * .30f)
                     scope.launch {
                         try {
                             if (complete) { state.animateTo(previous); onBack() }
