@@ -10,7 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -33,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -319,9 +321,46 @@ private fun Lightbox(
         ) { page ->
             val shot = shots[page]
             Box(Modifier.fillMaxSize().pointerInput(shot.key) {
-                detectTransformGestures { _, drag, gesture, _ ->
-                    zoom = (zoom * gesture).coerceIn(1f, 4f)
-                    pan = if (zoom > 1f) pan + drag else Offset.Zero
+                // 用户 2026-12-04「图集页图片不能访问，但应该支持滑动，现在无法滑动」。
+                // 根因：以前这页挂的是**变换手势检测器**——它把任何拖动（含单指）都
+                // 消费掉，外层 HorizontalPager 在 Main pass 收不到事件，翻页整条是死的
+                // （与图片能否访问无关，迁源集起就吞翻页）。改成：单指让给 pager 翻页，
+                // 双指才做缩放；放大后单指平移（那时 pager 的 userScrollEnabled 已关）。
+                awaitEachGesture {
+                    awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = false)
+                    var spread = 0f
+                    var centroid = Offset.Zero
+                    var lastCount = 0
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2) {
+                            val a = pressed[0].position
+                            val b = pressed[1].position
+                            val nextSpread = (a - b).getDistance()
+                            val nextCentroid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+                            // lastCount>=2：抬手再落不算新一帧的比例（旧 spread 对新距离
+                            // 会算出荒谬倍率，缩放会跳）。
+                            if (lastCount >= 2 && spread > 0f && nextSpread > 0f) {
+                                zoom = (zoom * (nextSpread / spread)).coerceIn(1f, 4f)
+                                if (zoom > 1.01f) pan += nextCentroid - centroid
+                            }
+                            spread = nextSpread
+                            centroid = nextCentroid
+                            event.changes.forEach { change -> if (!change.isConsumed) change.consume() }
+                        } else if (zoom > 1.01f) {
+                            // 放大态的单指：平移看细节。position-previousPosition 不消费，
+                            // 平移要自己显式 consume；未放大时整条不碰事件，留给 pager。
+                            val change = pressed.first()
+                            val delta = change.position - change.previousPosition
+                            if (delta != Offset.Zero) {
+                                pan += delta
+                                change.consume()
+                            }
+                        }
+                        lastCount = pressed.size
+                    }
                 }
             }) {
                 RemoteCover(

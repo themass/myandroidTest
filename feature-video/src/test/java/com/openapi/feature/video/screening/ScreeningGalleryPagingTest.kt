@@ -62,6 +62,19 @@ class ScreeningGalleryPagingTest {
         assertFalse(grid.contains("imageItemPage"))
     }
 
+    @Test
+    fun `看图页单指不消费事件——翻页归 pager，双指才做缩放`() {
+        // 用户 2026-12-04「图集页图片不能访问，但应该支持滑动，现在无法滑动」。
+        // 根因：detectTransformGestures 在页面层把任何拖动（含单指）都消费掉，
+        // HorizontalPager 收不到事件，翻页整条死。守卫：Lightbox 里不能再有
+        // detectTransformGestures；手势循环用 awaitEachGesture，且只在双指或放大态消费。
+        val text = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
+        val lightbox = bodyOf(text, "private fun Lightbox(")
+        assertFalse("Lightbox 不能再吞单指拖动", lightbox.contains("detectTransformGestures"))
+        assertTrue("要用 awaitEachGesture 让单指事件穿过", lightbox.contains("awaitEachGesture"))
+        assertTrue("pager 仍要有滚动开关（放大态才关）", lightbox.contains("userScrollEnabled = zoom"))
+    }
+
     private fun bodyOf(text: String, signature: String): String {
         val start = text.indexOf(signature)
         assertTrue("找不到 $signature", start >= 0)
