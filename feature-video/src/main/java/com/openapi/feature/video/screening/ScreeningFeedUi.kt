@@ -196,6 +196,13 @@ private fun SearchRow(
     onSubmit: (String) -> Unit,
     onClear: () -> Unit,
 ) {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val submit = {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onSubmit(draft)
+    }
     Row(
         Modifier.fillMaxWidth().background(Ink).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -216,7 +223,7 @@ private fun SearchRow(
                 imeAction = androidx.compose.ui.text.input.ImeAction.Search,
             ),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                onSearch = { onSubmit(draft) },
+                onSearch = { submit() },
             ),
         )
         if (activeKeyword.isNotEmpty()) {
@@ -224,7 +231,7 @@ private fun SearchRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 8.dp))
         }
-        TextButton(onClick = { onSubmit(draft) }) { Text("搜索", color = Mint, fontSize = 13.sp) }
+        TextButton(onClick = submit) { Text("搜索", color = Mint, fontSize = 13.sp) }
         if (activeKeyword.isNotEmpty() || draft.isNotEmpty()) {
             TextButton(onClick = onClear) { Text("清除", color = Muted, fontSize = 13.sp) }
         }
