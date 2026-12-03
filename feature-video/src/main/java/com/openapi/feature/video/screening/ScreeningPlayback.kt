@@ -251,6 +251,10 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     var chrome by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var panel by remember { mutableStateOf<String?>(null) }
+    // 边缘滑带分级闸（和图集看片时禁外层层是同一机制）：面板开着/锁定/影院态时，
+    // 外层 24dp 滑带和预测返回让位——那几级由上面 BackHandler 一层层退；
+    // 只有竖屏信息态才允许「边缘一划=退出播放页」（用户 2026-12-03 要跟手渐出）。
+    BlockAncestorBackOverlay(panel != null || locked || full)
     var castPlaying by remember(castState.activeDevice) { mutableStateOf(true) }
     // SetVolume 防抖时间戳（见走带区那条音量条）
     var lastVolumeSentAt by remember { mutableLongStateOf(0L) }
@@ -393,7 +397,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
         // ② 没声明（未取证）也要发完回读 GetTransportInfo/CurrentSpeed 校验，不乐观显示。
         val declared = castState.castSpeeds
         if (declared.isNotEmpty() && declared.none { kotlin.math.abs(it - value) < 0.01f }) {
-            info = "这台电视不支持 ${value}×（只支持 ${declared.joinToString("、") { g -> "${g}×" }}）"
+            info = "这台电视只支持 ${declared.joinToString("、") { g -> "${g}×" }}；想调速就收回投屏在手机上看"
             return
         }
         caster.setSpeed(value) { error ->
@@ -590,13 +594,14 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             }
         }
     }
-    // iconOnly：影院态底部只要图标走带（设计稿），文字让给画面；信息态保留图标+文字在 Lift 卡上。
+    // iconOnly：影院态底部走带（用户 2026-12-03「文字和图标最好上下结构」）：图标上、一行小字下。
+    // 倍速胶囊的文案就是当前档位——之前影院态只有图标，切完档屏幕上没有任何变化，
+    // 用户读到的就是「倍速没反应、字也没变」（根因之一：可见反馈缺失）。
     // 字幕开着时再点一下=直接关掉（之前必须钻进面板，看着像没反应）。
     // 内核 2026-12-03 用户点名重新上页：当前内核要一眼可见（胶囊文案就是内核名），
     // 「播放内核」面板里手动切（selectKernel 按当前进度交接）；自动兜底链仍保留。
-    // 信息态（用户点名 2026-11-25「按钮布局换行太丑」）：不再是一排竖排 tab（图标上文字下、
-    // 间距挤成换行观感），改成一排等高胶囊——字幕/倍速/弹幕/更多 四枚等宽 + 收藏心形收尾，
-    // 一行装下、永不换行；收藏不再是下面孤零零的一整行。
+    // 信息态同一套上下结构（用户 2026-12-03「现在布局太拥挤」）：图标+文字横排时五枚胶囊
+    // 在窄屏上互相挤；改成图标在上、标签在下的等高方块，一行装下、永不换行。
     val toolsRow: @Composable (Boolean) -> Unit = { iconOnly ->
         if (iconOnly) {
             Row(
@@ -614,7 +619,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         // 倍速胶囊改单击切档（A40 用户 2026-11-26）：单击沿 SPEED_CYCLE 走一格
                         // 直接生效（文案就是当前倍速，切完一眼可见），长按才开面板
                         // （.5×/2.5× 那两档收在面板里）。其余胶囊行为不变。
-                        Modifier.weight(1f).heightIn(min = 40.dp).clip(Tile).combinedClickable(
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(Tile).combinedClickable(
                             onClick = {
                                 when {
                                     index == 0 && captionSource != 0 -> { captionSource = 0; info = "字幕已关闭" }
@@ -632,7 +637,14 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(picture, name, Modifier.size(18.dp), tint = if (index == 0 && captionSource != 0 || index == 2 && danmaku) Mint else White)
+                        val active = index == 0 && captionSource != 0 || index == 2 && danmaku
+                        Icon(picture, name, Modifier.size(18.dp), tint = if (active) Mint else White)
+                        Text(
+                            if (index == 3) host.kernel.title else name,
+                            Modifier.padding(top = 2.dp),
+                            fontSize = 10.sp, maxLines = 1,
+                            color = if (active) Mint else White.copy(alpha = .85f),
+                        )
                     }
                 }
             }
@@ -650,10 +662,10 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     "更多" to Icons.Default.MoreHoriz,
                 ).forEachIndexed { index, (name, picture) ->
                     val active = index == 0 && captionSource != 0 || index == 2 && danmaku
-                    Row(
+                    Column(
                         // 信息态同款：倍速单击切档、长按开面板（与走带那条同一份 SPEED_CYCLE）。
                         // 内核胶囊的文案就是当前内核名（用户 2026-12-03：要一眼看出在用哪个内核）。
-                        Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp))
+                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp))
                             .background(if (active) Mint.copy(alpha = .14f) else Lift)
                             .combinedClickable(
                                 onClick = {
@@ -669,22 +681,22 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                                 },
                                 onLongClick = { if (index == 1) { info = ""; panel = "倍速" } },
                             ),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(picture, null, Modifier.size(15.dp),
+                        Icon(picture, null, Modifier.size(16.dp),
                             tint = if (active) Mint else White)
-                        Spacer(Modifier.width(5.dp))
                         Text(
                             if (index == 3) host.kernel.title else name,
-                            fontSize = 12.sp, maxLines = 1,
+                            Modifier.padding(top = 3.dp),
+                            fontSize = 11.sp, maxLines = 1,
                             color = if (active) Mint else White,
                         )
                     }
                 }
                 // 收藏：一枚和胶囊同高的心形钮（原「已收藏」整行下线——孤行太浪费，用户点名）。
                 Box(
-                    Modifier.width(44.dp).height(38.dp).clip(RoundedCornerShape(12.dp))
+                    Modifier.width(48.dp).height(48.dp).clip(RoundedCornerShape(12.dp))
                         .background(if (liked) Color(0xFF243A3F) else Lift)
                         .clickable { liked = !liked; store.edit().putBoolean("favorite:$id", liked).apply() },
                     contentAlignment = Alignment.Center,
@@ -1019,6 +1031,21 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     color = Peach, fontSize = 12.sp,
                 )
             }
+            // 可见的操作回执（用户 2026-12-03「倍速没反应」+「投屏情况下倍速不好使」）：
+            // info 原来只在面板底部渲染——不开面板时切档、投屏被电视拒绝，屏幕上零变化，
+            // 用户读到的就是「没反应」。回执直接浮在画面上（画面顶部、错误条之下），2.5s 自动收。
+            if (info.isNotEmpty() && panel == null) {
+                Text(
+                    info,
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = if (full) 128.dp else 40.dp, start = 12.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = .78f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = Mint, fontSize = 12.sp,
+                )
+            }
+            LaunchedEffect(info) { if (info.isNotEmpty()) { delay(2500); info = "" } }
             // 弹幕占上半区：底部永远留给字幕和控件，二者不互相压
             if (danmaku && !locked) {
                 DanmakuOverlay(

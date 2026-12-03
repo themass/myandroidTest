@@ -278,8 +278,10 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     // 图集封面列表级、文字/声音馆选择器级这些子页自己深层的 BackHandler 此刻是 disabled 的，
     // 返回键没人接 → 穿透到系统默认 → 结束任务回桌面。现在枚举全部非根态，
     // 按下面 `screen` when 分支同一优先级清一个 flag 回到上一层（判定纯函数见 screeningBackStep）。
-    // 播放器态刻意排除：ScreeningPlayback 自己的无条件 BackHandler 在 AnimatedContent 内层
-    // 后组合、优先消费，这里既不抢也不与之同态竞争。同理，图集/文字/声音馆深层退层的
+    // 播放器态：返回键仍由 ScreeningPlayback 自己的无条件 BackHandler 优先消费
+    // （分级退出：面板→全屏→离页），这里既不抢也不与之同态竞争；但 PLAYER 现在有真实
+    // 下层页（previousScreen）且 leaveList 接住它——边缘滑动手势离页走的是这条，
+    // 滑出去垫的是进片前那一页（用户 2026-12-03「不要透明背景」）。
     // BackHandler（ScreeningGallery/ScreeningText/ScreeningSound）都在我们之后组合，
     // 它们 enabled 时先退一层，深层退层语义不变。
     val backStep = screeningBackStep(
@@ -292,6 +294,9 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     val leaveList: () -> Unit = {
         forward = false
         when (backStep) {
+            // 播放器离页也走这条出口（边缘滑动手势和 goBack 确认都调它）：右滑=退出播放页。
+            // 分级退出（面板→全屏→离页）仍是 ScreeningPlayback 自己 BackHandler 的事，两条不冲突。
+            ScreeningBackStep.PLAYER -> selection = null
             ScreeningBackStep.CHANNEL_PAGE -> closeChannel()
             ScreeningBackStep.GALLERY -> gallery = false
             ScreeningBackStep.TEXT_HUB -> textHub = false
@@ -319,6 +324,16 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
         // 动效契约（含系统的减弱动态开关）在这里下发，深层卡片不逐层传参。
         CompositionLocalProvider(LocalScreeningMotion provides motion) {
         val previousScreen: Any? = when (backStep) {
+            // 播放器也有真实下层（用户 2026-12-03「不要透明背景」）：进片前是哪页就是哪页，
+            // 和下面 CHANNEL_PAGE 用的同一份对象（channelStack.last() / GalleryScreen…）。
+            // 离页时（onExit 清 selection）backStep 落到下层态、backwards=true，播的是
+            // 「当前页右移揭层」——下层全程钉死垫底，滑出去看到的是真页面，不是空底。
+            ScreeningBackStep.PLAYER -> channelStack.lastOrNull() ?: when {
+                gallery -> GalleryScreen(galleryChannel)
+                textHub -> TextScreen(textChannel)
+                soundHub -> SoundScreen(soundChannel)
+                else -> HomeScreen
+            }
             ScreeningBackStep.CHANNEL_PAGE -> channelStack.getOrNull(channelStack.lastIndex - 1) ?: when {
                 gallery -> GalleryScreen(galleryChannel)
                 textHub -> TextScreen(textChannel)
@@ -337,8 +352,11 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
                         // prefs 存着 1:58，冷启动却从头播。缺就现取一次（阈值判定在 storedProgress）。
                         val entryKey = target.source.key
                         val resumeAt = progress[entryKey] ?: storedProgress(preferences, entryKey).also { progress[entryKey] = it }
+                        // onExit 走 back（goBack）而不是裸清 selection：离页必须经过转场状态机
+                        // （backwards=true + animateTo(下层页)），系统返回退出播放器才有揭层动画，
+                        // 不再是「整窗滑走露空底」（用户 2026-12-03「不要透明背景」）。
                         ScreeningPlayback(activity, target.source, target.channel, resumeAt,
-                            onExit = { forward = false; selection = null }, onSave = { position ->
+                            onExit = back, onSave = { position ->
                                 progress[target.source.key] = position
                                 preferences.edit().putLong(progressKey(target.source.key), position).apply()
                             })

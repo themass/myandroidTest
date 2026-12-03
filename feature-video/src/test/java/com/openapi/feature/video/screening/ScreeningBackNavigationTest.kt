@@ -1,5 +1,6 @@
 package com.openapi.feature.video.screening
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -52,6 +53,22 @@ class ScreeningBackNavigationTest {
     fun `播放器在栈上时优先于其它任何层`() {
         assertEquals(ScreeningBackStep.PLAYER,
             step(playing = true, channelPageOpen = true, galleryOpen = true, textHubOpen = true, soundHubOpen = true))
+    }
+
+    // —— 播放页滑出必须垫真实下层（用户 2026-12-03「不要透明背景」源码守卫）——
+
+    @Test
+    fun `播放态也要算出真实下层页 不再给空底`() {
+        val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningActivity.kt").readText()
+        // previousScreen 的 when 里 PLAYER 分支要真给页面对象（channelStack.lastOrNull 兜底到各馆）。
+        assertEquals("previousScreen 要有 PLAYER 分支", 1,
+            Regex("""ScreeningBackStep\.PLAYER -> channelStack\.lastOrNull""").findAll(src).count())
+        // leaveList 要接住 PLAYER：右滑确认=退出播放页（清 selection），不再是 no-op。
+        assertEquals("leaveList 要处理 PLAYER", 1,
+            Regex("""ScreeningBackStep\.PLAYER -> selection = null""").findAll(src).count())
+        // 系统返回离页走 back（转场状态机），不裸清状态绕过揭层动画。
+        assertEquals("PlayScreen 的 onExit 要走 back", 1,
+            Regex("""onExit = back, onSave""").findAll(src).count())
     }
 
     // —— 优先级与 `screen` when 分支一致：一次只退最上面一层 ——

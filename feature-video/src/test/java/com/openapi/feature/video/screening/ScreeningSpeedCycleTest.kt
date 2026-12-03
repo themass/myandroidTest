@@ -48,4 +48,16 @@ class ScreeningSpeedCycleTest {
         // 档位表只有一份。
         assertEquals("SPEED_CYCLE 只能定义一次", 1, Regex("""val SPEED_CYCLE""").findAll(src).count())
     }
+
+    @Test
+    fun `切倍速要有可见文字回执 不再只有图标`() {
+        // 用户 2026-12-03「倍速没反应，也没效果，字也没变」：影院态走带以前只画图标，
+        // 切完档屏幕零变化。守卫：iconOnly 分支要在图标下画当前档位/内核名文字，
+        // 且操作回执（info）要浮在画面上，而不是只藏在面板底部。
+        val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningPlayback.kt").readText()
+        assertTrue("影院态图标下要有档位/内核文字",
+            Regex("""fontSize = 10\.sp, maxLines = 1""").findAll(src).toList().isNotEmpty())
+        assertTrue("回执要浮在播放画面上并自动收",
+            Regex("""LaunchedEffect\(info\)""").findAll(src).toList().isNotEmpty())
+    }
 }
