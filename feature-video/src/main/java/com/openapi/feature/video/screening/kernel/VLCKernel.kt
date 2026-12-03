@@ -116,7 +116,7 @@ internal class VLCKernel(
         }.onFailure { Log.w(TAG, "setVideoSurface 失败", it) }
     }
 
-    override fun open(uri: Uri, file: File?, startMs: Long) {
+    override fun open(uri: Uri, file: File?, startMs: Long, headers: PlayHeaders) {
         val app = context.applicationContext
         val lib = SharedVlc.acquire(app)
         if (lib == null) {
@@ -131,6 +131,11 @@ internal class VLCKernel(
             val m = if (file != null) Media(lib, Uri.fromFile(file)) else Media(lib, uri)
             // 网络流的起播缓冲给 1.5s：VLC 默认值在弱网 HLS 上太抠，首帧比 Exo 还慢会被当卡死
             m.addOption(":network-caching=1500")
+            // Referer/UA 对齐旧页面口径（VLC http 模块认 http-referrer / http-user-agent）。
+            // TLS 信任另有 gnutls-dir-trust（VLC 3.0 gnutls 模块没有单文件 ca-file），暂不动：
+            // 取证里 VLC 挂的片子（1080pzy）是 200+空 body，四个内核全挂，不是证书问题。
+            headers.referer?.let { m.addOption(":http-referrer=$it") }
+            m.addOption(":http-user-agent=${headers.userAgent}")
             media = m
             val p = MediaPlayer(lib)
             player = p

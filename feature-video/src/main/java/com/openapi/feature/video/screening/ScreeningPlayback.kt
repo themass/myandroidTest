@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.openapi.feature.video.screening.kernel.Kernel
 import com.openapi.feature.video.screening.kernel.KernelHost
 import com.openapi.common.net.http.NetConfig
 import com.openapi.common.util.android.PreferenceUtils
@@ -92,6 +93,11 @@ internal data class ScreeningSource(
      * 现取、带时效签名，发给别人等于发一张过期链接（A40 用户 2026-11-26）。
      */
     val shareUrl: String? = null,
+    /**
+     * Referer 来源站（服务端 `baseurl`，同旧页 `VideoUtil.headersForRecommend` 口径）。
+     * 播放请求不带它会被按头鉴权的 CDN 回成网页壳（见 kernel/PlayHeaders 真机取证）。
+     */
+    val baseurl: String? = null,
 )
 
 /**
@@ -230,6 +236,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             file = null,
             // 网络片总长度这时还不知道，先按存的进度起播，host 拿到 duration 自己会夹
             startMs = initial,
+            baseurl = source.baseurl,
         )
         // 投屏会话是进程级的（离页电视继续播）。再进这一页时本机内核**不能再起播**，
         // 否则手机和电视同时出声，用户听到双份——收回投屏时由下面的 resume 逻辑接回本机。
@@ -247,6 +254,9 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
     var castPlaying by remember(castState.activeDevice) { mutableStateOf(true) }
     // SetVolume 防抖时间戳（见走带区那条音量条）
     var lastVolumeSentAt by remember { mutableLongStateOf(0L) }
+    // 尾沿补发是否已排上（防「调不到无声」，用户 2026-12-03）：skip 式去抖会把窗口里
+    // 最后一次 SetVolume 直接吞掉——UI 显示到 0、电视停在上一帧的值。补发保证终值必达。
+    var volumeTailScheduled by remember { mutableStateOf(false) }
     val playing = if (castState.activeDevice != null) castPlaying else host.playing
     val castUrl = remember(source.key) { screeningCastUrl(source.uri?.toString()) }
     var captions by remember { mutableStateOf<ScreeningCaption?>(null) }
@@ -512,11 +522,25 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
             if (castState.activeDevice != null && castState.volume >= 0) {
                 val sendVolume: (Int) -> Unit = { v ->
                     castState.volume = v
-                    // 防抖：每 200ms 最多发一条 SetVolume，连拖不会把电视 SOAP 端点打爆
+                    // 防抖：每 200ms 最多发一条 SetVolume，连拖不会把电视 SOAP 端点打爆。
+                    // 「调不到无声」（用户 2026-12-03）：旧 skip 式去抖把窗口里**最后一次**
+                    // SetVolume 直接吞掉——UI 数字到 0，电视停在上一帧的值（rc.xml 没声明
+                    // min/max，0 名义在范围内；setprobe 实测 TV 收得到 SetVolume 0，差的
+                    // 就是这条终值）。改首沿必发 + 尾沿补发：窗口内不丢帧终值。
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastVolumeSentAt > 200) {
                         lastVolumeSentAt = now
                         castState.active?.setVolume(v, null)
+                    } else if (!volumeTailScheduled) {
+                        volumeTailScheduled = true
+                        scope.launch {
+                            delay(250)
+                            volumeTailScheduled = false
+                            lastVolumeSentAt = SystemClock.elapsedRealtime()
+                            castState.active?.setVolume(castState.volume) { e ->
+                                if (e != null) info = "电视不支持音量控制"
+                            }
+                        }
                     }
                 }
                 Row(
@@ -548,10 +572,8 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         value = castState.volume.toFloat().coerceIn(castState.volumeMin.toFloat(), castState.volumeMax.toFloat()),
                         onValueChange = { v -> sendVolume(castState.snappedVolume(v.roundToInt())) },
                         onValueChangeFinished = {
-                            lastVolumeSentAt = SystemClock.elapsedRealtime()
-                            castState.active?.setVolume(castState.volume) { e ->
-                                if (e != null) info = "电视不支持音量控制"
-                            }
+                            // 拖完必达终值：走同一条首沿/尾沿通道（窗口内则已排上尾沿补发）
+                            sendVolume(castState.volume)
                         },
                         valueRange = castState.volumeMin.toFloat()..castState.volumeMax.toFloat(),
                         // material3 Slider 语义：steps+1 个等分区间 → 一档 = (max-min)/(steps+1)。
@@ -569,8 +591,9 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
         }
     }
     // iconOnly：影院态底部只要图标走带（设计稿），文字让给画面；信息态保留图标+文字在 Lift 卡上。
-    // 两处按用户点名改动：字幕开着时再点一下=直接关掉（之前必须钻进面板，看着像没反应）；
-    // 内核不再上工具台——换内核只在后台按失败自动兜底，不再暴露给用户手动切。
+    // 字幕开着时再点一下=直接关掉（之前必须钻进面板，看着像没反应）。
+    // 内核 2026-12-03 用户点名重新上页：当前内核要一眼可见（胶囊文案就是内核名），
+    // 「播放内核」面板里手动切（selectKernel 按当前进度交接）；自动兜底链仍保留。
     // 信息态（用户点名 2026-11-25「按钮布局换行太丑」）：不再是一排竖排 tab（图标上文字下、
     // 间距挤成换行观感），改成一排等高胶囊——字幕/倍速/弹幕/更多 四枚等宽 + 收藏心形收尾，
     // 一行装下、永不换行；收藏不再是下面孤零零的一整行。
@@ -584,6 +607,7 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     "字幕" to Icons.Default.Subtitles,
                     (if (speed == 1f) "倍速" else "${speed}×") to Icons.Default.Speed,
                     "弹幕" to Icons.Default.ChatBubbleOutline,
+                    "播放内核" to Icons.Default.Memory,
                     "更多" to Icons.Default.MoreHoriz,
                 ).forEachIndexed { index, (name, picture) ->
                     Column(
@@ -622,11 +646,13 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                     "字幕" to Icons.Default.Subtitles,
                     (if (speed == 1f) "倍速" else "${speed}×") to Icons.Default.Speed,
                     "弹幕" to Icons.Default.ChatBubbleOutline,
+                    "播放内核" to Icons.Default.Memory,
                     "更多" to Icons.Default.MoreHoriz,
                 ).forEachIndexed { index, (name, picture) ->
                     val active = index == 0 && captionSource != 0 || index == 2 && danmaku
                     Row(
                         // 信息态同款：倍速单击切档、长按开面板（与走带那条同一份 SPEED_CYCLE）。
+                        // 内核胶囊的文案就是当前内核名（用户 2026-12-03：要一眼看出在用哪个内核）。
                         Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(12.dp))
                             .background(if (active) Mint.copy(alpha = .14f) else Lift)
                             .combinedClickable(
@@ -649,8 +675,11 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         Icon(picture, null, Modifier.size(15.dp),
                             tint = if (active) Mint else White)
                         Spacer(Modifier.width(5.dp))
-                        Text(name, fontSize = 12.sp, maxLines = 1,
-                            color = if (active) Mint else White)
+                        Text(
+                            if (index == 3) host.kernel.title else name,
+                            fontSize = 12.sp, maxLines = 1,
+                            color = if (active) Mint else White,
+                        )
                     }
                 }
                 // 收藏：一枚和胶囊同高的心形钮（原「已收藏」整行下线——孤行太浪费，用户点名）。
@@ -857,6 +886,20 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                             color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
+                    "播放内核" -> {
+                        // 手动切内核（用户 2026-12-03 点名重新上页）：按当前进度做内核交接
+                        // （新内核静音准备→第一帧→切画面，见 KernelHost.handoff）；失败时
+                        // 自动兜底链（Exo→IJK→VLC→系统）仍然独立工作，两条不冲突。
+                        Text("当前：${host.kernel.title}", color = Muted, fontSize = 12.sp)
+                        Kernel.entries.forEach { kind ->
+                            Setting(kind.title, kind.note, host.kernel == kind) {
+                                host.selectKernel(kind)
+                            }
+                        }
+                        host.failure?.let { failureText ->
+                            Text(failureText, Modifier.padding(top = 6.dp), color = Peach, fontSize = 12.sp)
+                        }
+                    }
                     "更多" -> {
                         Setting("适应画面", "保留原始比例", !fill) { fill = false }
                         Setting("填满画面", "可能裁掉画面边缘", fill) { fill = true }
@@ -961,6 +1004,20 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     ) { Text("从头播放", color = Mint, fontSize = 12.sp) }
                 }
+            }
+            // 失败原因页内可见（用户 2026-12-03：埋折叠下方等于没有——「所有视频都播不出来」
+            // 时用户只看到 0:00 黑屏，不知道是片源死了还是内核的事）。挂在播放器 Box 里：
+            // 全屏和信息态都在画面上一眼可见；折叠下方那条保留完整长文案。
+            error?.let { message ->
+                Text(
+                    message,
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = if (full) 52.dp else 4.dp, start = 12.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = .78f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = Peach, fontSize = 12.sp,
+                )
             }
             // 弹幕占上半区：底部永远留给字幕和控件，二者不互相压
             if (danmaku && !locked) {

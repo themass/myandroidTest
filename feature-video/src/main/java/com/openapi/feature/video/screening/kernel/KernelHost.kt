@@ -28,7 +28,12 @@ internal class KernelHost(private val context: Context) {
 
     val view = FrameLayout(context).apply { setBackgroundColor(0xFF000000.toInt()) }
 
-    var kernel by mutableStateOf(debugKernelOverride(context) ?: Kernel.ofPref(PlaybackEnginePrefs.getEngine(context)))
+    /**
+     * 用户在播放页手动选的内核（用户 2026-12-03：「播放页增加选择内核的功能，也显示当前内核」）。
+     * 手动选择压过设置与调试覆盖，本次打开也从它起；VLC（pref=-1）只活在这一层，不落偏好。
+     */
+    private var sessionSelection: Kernel? = null
+    var kernel by mutableStateOf(sessionSelection ?: debugKernelOverride(context) ?: Kernel.ofPref(PlaybackEnginePrefs.getEngine(context)))
         private set
     var position by mutableLongStateOf(0L)
         private set
@@ -58,6 +63,8 @@ internal class KernelHost(private val context: Context) {
 
     private var source: Uri? = null
     private var sourceFile: File? = null
+    /** 网络请求要带的 Referer/UA；每次 open 按当前地址现算（懒地址会变），兜底交接沿用。 */
+    private var headers: PlayHeaders = headersForPlay("", null)
     private var speed = 1f
     private var fill = false
     private var active: Slot? = null
@@ -140,9 +147,14 @@ internal class KernelHost(private val context: Context) {
         }
     }
 
-    fun open(uri: Uri, file: File?, startMs: Long) {
+    /**
+     * [baseurl] 是服务端给的来源站（条目 baseurl），只用来算 Referer——
+     * 旧页面带了一路的老 header，新内核不能再裸发（见 [headersForPlay]）。
+     */
+    fun open(uri: Uri, file: File?, startMs: Long, baseurl: String? = null) {
         source = uri
         sourceFile = file
+        headers = headersForPlay(uri.toString(), baseurl)
         failure = null
         duration = 0
         ratio = 0f
@@ -180,6 +192,21 @@ internal class KernelHost(private val context: Context) {
         seekIssuedAt = SystemClock.elapsedRealtime()
         awaitingSeek = true
         active?.player?.seekTo(target)
+    }
+
+    /**
+     * 播放页手动换内核（用户 2026-12-03 点名：「播放页增加一个选择内核的功能，也显示出当前播放内核」，
+     * 推翻此前「内核不上工具台」的决定）。走同一套无缝交接（静音准备→第一帧→提层），
+     * 中途不黑屏不从 0 重来。这份选择成为本页后续打开的起始内核；
+     * Exo/IJK/系统写回全 App 偏好，VLC（pref=-1）只活在页内选择层，不落偏好。
+     */
+    fun selectKernel(kind: Kernel) {
+        sessionSelection = kind
+        if (pending != null) return // 交接在路上：选择记下了，这次不动
+        if (source == null) { kernel = kind; return } // 还没开片：下次 open 直接用它
+        if (kind == kernel) return
+        failure = null // 手动换内核是用户新的决定：旧的失败文案先收掉
+        handoff(kind, persist = kind.pref >= 0)
     }
 
     /**
@@ -222,7 +249,16 @@ internal class KernelHost(private val context: Context) {
      */
     private fun tryFallback() {
         if (pending != null || source == null) return
-        val next = nextFallback(attempted) ?: return
+        val next = nextFallback(attempted)
+        if (next == null) {
+            // 四种内核全试完还失败：把「不是内核没选对，是片源取不到」说清楚。
+            // 真机取证（2026-12-03 邵氏线）：源站对任何请求回 200+空 body，换内核救不了——
+            // 只报最后一个内核的失败会把用户引向「再换个内核试试」的死循环。
+            if (failure != null && !failure!!.contains("都试过")) {
+                failure = "$failure（Exo/IJK/VLC/系统 都试过，这个片源当前取不到内容）"
+            }
+            return
+        }
         handoff(next, persist = false)
     }
 
@@ -259,7 +295,7 @@ internal class KernelHost(private val context: Context) {
         if (!slot.attached) return
         slot.opened = true
         slot.player.setSpeed(speed)
-        slot.player.open(uri, sourceFile, at)
+        slot.player.open(uri, sourceFile, at, headers)
     }
 
     private fun slotOf(player: KernelPlayer): Slot? = when {

@@ -29,8 +29,12 @@ internal enum class Kernel(val title: String, val note: String, val pref: Int) {
 internal interface KernelPlayer {
     /** 绑定输出画面。两套内核各占一格画面槽，交接时才能同时有画面。 */
     fun attach(surface: Surface)
-    /** [file] 非空时优先用文件路径（asset 已落盘）；否则按 [uri] 交给内核自己解析。 */
-    fun open(uri: Uri, file: File?, startMs: Long)
+    /**
+     * [file] 非空时优先用文件路径（asset 已落盘）；否则按 [uri] 交给内核自己解析。
+     * [headers] 是网络请求要带的 Referer/User-Agent（见 [headersForPlay]）：旧页面
+     * 一直在带、新内核一度全裸发，CDN 按请求头决定回真播单还是网页壳——四家都要带。
+     */
+    fun open(uri: Uri, file: File?, startMs: Long, headers: PlayHeaders)
     fun play()
     fun pause()
     fun seekTo(ms: Long)

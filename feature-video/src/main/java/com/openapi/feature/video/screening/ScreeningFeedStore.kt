@@ -136,17 +136,23 @@ internal class ScreeningFeedStore(context: Context) {
     /**
      * 懒播放地址：`needLazyUrl` 的条目要再问一次才拿到真正可播的地址。
      * 与 `VideoShowActivityLazyUrl` 用同一份接口、同一条兜底（问不到就用原 actionUrl）。
+     *
+     * 一并带回 Referer 来源站（旧页面 `VideoUtil.headersForRecommend` 用 `vo.baseurl`；
+     * 懒取响应里有 baseurl 就用响应里的——它和播放地址同源，口径最准）。
      */
-    suspend fun playUrl(item: RemoteEntry): String {
+    suspend fun playUrl(item: RemoteEntry): Pair<String, String?> {
         val id = item.key.substringAfter(SERVER_KEY_PREFIX, "")
-        if (!item.needsLazyUrl || id.isBlank()) return item.actionUrl
+        if (!item.needsLazyUrl || id.isBlank()) return item.actionUrl to item.baseurl
         val resolved = runCatching {
             val fetched = service.awaitGet(
                 Constants.getUrlWithParam(Constants.API_VIDEO_ITEM_URL, id), RecommendVo::class.java, NET_TAG,
             )
-            RecommendUrl.resolve(fetched.baseurl, fetched.actionUrl)
+            RecommendUrl.resolve(fetched.baseurl, fetched.actionUrl) to
+                (fetched.baseurl?.takeIf { it.isNotBlank() } ?: item.baseurl)
         }.getOrNull()
-        return resolved?.takeIf { it.isNotBlank() } ?: item.actionUrl
+        return resolved?.let { (url, referer) ->
+            (url.takeIf { it.isNotBlank() } ?: item.actionUrl) to referer
+        } ?: (item.actionUrl to item.baseurl)
     }
 
     /**

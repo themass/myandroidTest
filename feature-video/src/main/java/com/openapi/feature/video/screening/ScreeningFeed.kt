@@ -28,6 +28,11 @@ internal data class RemoteEntry(
      * 所以两者要分开存，不能混成一个。
      */
     val param: String? = null,
+    /**
+     * 服务端下发的 `baseurl`（来源站点）。播放请求的 Referer 用它——旧页面
+     * `VideoUtil.headersForRecommend` 的口径就是 `vo.baseurl`（见 kernel/PlayHeaders）。
+     */
+    val baseurl: String? = null,
     val isImageCard: Boolean,
     /** 服务端条目 id（声音馆歌词按它挂轨）；服务端没下发的条目为 null。 */
     val serverId: Long? = null,
@@ -171,6 +176,7 @@ internal fun remoteEntry(
     needsLazyUrl: Boolean,
     dataType: Int,
     param: String? = null,
+    baseurl: String? = null,
 ): RemoteEntry? {
     if (actionUrl.isNullOrEmpty()) return null
     return RemoteEntry(
@@ -183,6 +189,7 @@ internal fun remoteEntry(
         needsLazyUrl = needsLazyUrl,
         channelParam = channelParamOf(actionUrl),
         param = param?.takeIf { it.isNotBlank() },
+        baseurl = baseurl?.takeIf { it.isNotBlank() },
         // 6 = RecommendVo.dataType_IMG_CHANNEL；scheme 兜底给没标 dataType 的老数据
         isImageCard = dataType == DATA_TYPE_IMG_CHANNEL || schemeOf(actionUrl) == "img",
     )

@@ -14,6 +14,7 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
@@ -117,8 +118,18 @@ internal fun <T> ScreeningBackTransition(
         if (motion.reduceMotion) {
             fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
         } else if (backwards) {
-            slideInHorizontally(tween(duration)) { -it / 5 } togetherWith
-                slideOutHorizontally(tween(duration)) { it }
+            // 卡片揭层（用户 2026-12-03「右滑退出一点不丝滑」）：下层页**钉死不动**且画在
+            // 当前页之下（默认 target 内容画在上层——同 zIndex 时后画的盖前画的，这里用
+            // targetContentZIndex=-1f 翻过来），当前页作为一张卡随手指右移、露出下层。
+            // 只有一层在动、下层零重绘，比旧「双层全页互滑」省一半手势帧的绘制成本；
+            // 跟手路径（seekTo）和确认路径（animateTo）共用这一份 spec。
+            // 零位移 slideIn = 恒等进入（animation 1.9.3 没有 EmptyEnterTransition，
+            // 用它最接近：offset 恒 0，下层全程不动）。
+            ContentTransform(
+                targetContentEnter = slideInHorizontally(tween(duration)) { 0 },
+                initialContentExit = slideOutHorizontally(tween(duration)) { it },
+                targetContentZIndex = -1f,
+            )
         } else {
             slideInHorizontally(tween(duration)) { it } togetherWith
                 slideOutHorizontally(tween(duration)) { -it / 5 }

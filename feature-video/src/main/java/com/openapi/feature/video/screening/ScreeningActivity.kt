@@ -173,11 +173,11 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     val openEntry: (RemoteEntry) -> Unit = { entry ->
         scope.launch {
             opening = true
-            // needLazyUrl 的条目这一步才拿到真正能播的地址
-            val url = store.playUrl(entry)
+            // needLazyUrl 的条目这一步才拿到真正能播的地址（一并带回 Referer 来源站）
+            val (url, referer) = store.playUrl(entry)
             forward = true
             // shareUrl=服务端身份地址：分享发它，不发 uri（懒播放地址带时效签名，发出去会过期）。
-            selection = ScreeningSource(entry.title, entry.description, uri = Uri.parse(url), key = entry.key, shareUrl = entry.actionUrl)
+            selection = ScreeningSource(entry.title, entry.description, uri = Uri.parse(url), key = entry.key, shareUrl = entry.actionUrl, baseurl = referer)
             opening = false
         }
     }

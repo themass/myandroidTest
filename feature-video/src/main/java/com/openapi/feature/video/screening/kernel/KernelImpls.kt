@@ -22,7 +22,23 @@ import java.io.File
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class ExoKernel(context: Context, private val callbacks: KernelCallbacks) : KernelPlayer {
 
-    private val player = ExoPlayer.Builder(context).build()
+    /**
+     * HTTP 头挂在数据源上：Referer/UA 每次 open 现算（懒播放地址会变）。
+     * 旧页面 `setHttpHeaders` 一直在带这四个头里最关键的两个；裸发的 Exo 会被
+     * 按头鉴权的 CDN 回成网页壳（真机 ParserException「Input does not start with
+     * the #EXTM3U header」，2026-12-03）。跨协议重定向放开：这些 CDN 常见 https→http 跳。
+     */
+    private val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+    private val player = ExoPlayer.Builder(context)
+        // DefaultMediaSourceFactory 把这套数据源同时喂给 HLS/ progressive 各条路；
+        // DefaultDataSource 保证 file/content:// 仍走本地通道不受 HTTP 头影响。
+        .setMediaSourceFactory(
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory),
+            ),
+        )
+        .build()
     private var starts = false
     private var aspect = 0f
     private var isBuffering = false
@@ -52,7 +68,11 @@ internal class ExoKernel(context: Context, private val callbacks: KernelCallback
 
     override fun attach(surface: Surface) = player.setVideoSurface(surface)
 
-    override fun open(uri: Uri, file: File?, startMs: Long) {
+    override fun open(uri: Uri, file: File?, startMs: Long, headers: PlayHeaders) {
+        val requests = LinkedHashMap<String, String>()
+        headers.referer?.let { requests[com.openapi.core.config.CommonConstants.REFERER] = it }
+        requests[com.openapi.core.config.CommonConstants.USER_AGENT] = headers.userAgent
+        httpFactory.setDefaultRequestProperties(requests)
         player.setMediaItem(MediaItem.fromUri(file?.let(Uri::fromFile) ?: uri))
         if (startMs > 0) player.seekTo(startMs)
         player.volume = 0f
@@ -135,7 +155,13 @@ internal class IjkKernel(context: Context, private val callbacks: KernelCallback
         runCatching { player.setSurface(surface) }
     }
 
-    override fun open(uri: Uri, file: File?, startMs: Long) {
+    override fun open(uri: Uri, file: File?, startMs: Long, headers: PlayHeaders) {
+        // FFmpeg 的 http_headers：一条串「K: v\r\nK: v\r\n」。Referer 大小写按 FFmpeg
+        // 惯例（hls 段请求也会带）。
+        buildString {
+            headers.referer?.let { append("Referer: ").append(it).append("\r\n") }
+            append("User-Agent: ").append(headers.userAgent).append("\r\n")
+        }.let { player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "headers", it) }
         try {
             if (file != null) player.setDataSource(file.path) else player.setDataSource(app, uri)
             player.prepareAsync()
@@ -221,9 +247,17 @@ internal class SystemKernel(private val context: Context, private val callbacks:
         runCatching { player.setSurface(surface) }
     }
 
-    override fun open(uri: Uri, file: File?, startMs: Long) {
+    override fun open(uri: Uri, file: File?, startMs: Long, headers: PlayHeaders) {
         try {
-            if (file != null) player.setDataSource(file.path) else player.setDataSource(context, uri)
+            if (file != null) {
+                player.setDataSource(file.path)
+            } else {
+                // 系统 MediaPlayer 原生支持请求头（API 24+）——同样不能裸发。
+                val map = HashMap<String, String>()
+                headers.referer?.let { map[com.openapi.core.config.CommonConstants.REFERER] = it }
+                map[com.openapi.core.config.CommonConstants.USER_AGENT] = headers.userAgent
+                player.setDataSource(context, uri, map)
+            }
             player.prepareAsync()
         } catch (failure: Exception) {
             callbacks.onFailure(this, failure.message ?: "系统解码器打不开这个片源")
