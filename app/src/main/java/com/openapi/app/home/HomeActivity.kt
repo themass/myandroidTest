@@ -78,6 +78,9 @@ class HomeActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SCRIPT_CASE = "script_case"
         const val EXTRA_CHARACTER_ID = "character_id"
+        /** 频道正文「和角色聊这篇」：标题 + 摘录，进陪伴对话作为待发送草稿（不自动发送）。 */
+        const val EXTRA_CHANNEL_CHAT_TITLE = "channel_chat_title"
+        const val EXTRA_CHANNEL_CHAT_EXCERPT = "channel_chat_excerpt"
 
         @JvmStatic
         fun start(context: Context) {

@@ -82,6 +82,10 @@ internal class HistoryActions(
                     m
                 }
             }
-        return (server + recovered).sortedBy { it.createdAtMillis }
+        // 服务端历史可能还没收录停止/报错时定格的那条回复：本地草稿要留在屏上，
+        // 同一轮的服务端回复出现后按时间窗对齐，取较长正文并接过正式 id。
+        val drafts = repository.localDraftReplies(sessionId).filter { it.id !in serverIds }
+        val replyKeep = HistoryMerge.keepReplyDrafts(server, drafts)
+        return (replyKeep.servers + recovered + replyKeep.drafts).sortedBy { it.createdAtMillis }
     }
 }

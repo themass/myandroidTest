@@ -118,6 +118,12 @@ interface ChatRepository {
     suspend fun localPendingMessages(sessionId: Long): List<ChatMessage>
 
     /**
+     * 本地定格过、服务端历史可能还没收录的助手回复（停止/报错后的半截回复）。
+     * 冷启动重新加载时和服务端页合并；同一条服务端回复出现后由 [ChatMessage.id] 对齐去重。
+     */
+    suspend fun localDraftReplies(sessionId: Long): List<ChatMessage>
+
+    /**
      * 本地记录里**还不能当垃圾删**的附件路径（图片、视频、文件，跨会话）。
      *
      * 附件暂存目录做超龄清扫之前问一次（见

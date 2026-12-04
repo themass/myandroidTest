@@ -7,11 +7,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -21,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,9 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -111,6 +117,12 @@ fun CompanionRoute(
      * 并在连接后自动进通话页以便听下行。
      */
     scriptCaseId: String? = null,
+    /**
+     * 从频道正文带过来的待发送草稿（标题 + 摘录）。进页即落到聊天并填进输入框，
+     * 由用户确认后发送；消费后由宿主清空，避免反复出现。
+     */
+    initialDraft: String? = null,
+    onDraftConsumed: () -> Unit = {},
     /** 打开抽屉。由 HomeScreen 传入，与「对话」页一致。 */
     onMenuClick: (() -> Unit)? = null,
     /**
@@ -155,7 +167,7 @@ fun CompanionRoute(
     }
 
     var page by rememberSaveable {
-        mutableStateOf(companionLandingPage(launchCallOnOpen = launchCallOnOpen, scriptCaseId = scriptCaseId))
+        mutableStateOf(companionLandingPage(launchCallOnOpen = launchCallOnOpen, scriptCaseId = scriptCaseId, hasDraft = initialDraft != null))
     }
     // HERS 的返回目标取决于从哪进来：着陆页的「呈现形象」→ 回着陆页；聊天页菜单 → 回聊天。
     // 只有这一份回退状态，仍走 page 状态机，不另起返回栈（见 backTargetFor）。
@@ -177,6 +189,12 @@ fun CompanionRoute(
             }
         },
     )
+    LaunchedEffect(initialDraft) {
+        if (!initialDraft.isNullOrBlank()) {
+            chatViewModel.onInputChange(initialDraft)
+            onDraftConsumed()
+        }
+    }
 
     // 系统返回键：在子页面时回到它进来的地方，而不是把整个应用退出（真机上踩到：
     // 子页面只是 page 状态切换，没有返回栈，返回键会直接回到桌面）。
@@ -476,6 +494,10 @@ fun CompanionRoute(
         // - 贴纸数据源 = 当前在岗 her 的详情（生产口径）：加载/失败/空/列表四态由
         //   fxStickerSection 决定画哪块，空不隐藏整节。
         var fxPanelOpen by rememberSaveable { mutableStateOf(false) }
+        // 点选一次性特效后把面板收成一条预览条：动作只有 1~2 秒，面板不收起时
+        // 人物下半身和字幕被 260dp 的滚动区挡住（用户 2026-12-04「点了很多看不见」）。
+        var fxPreview by remember { mutableStateOf<com.openapi.feature.companion.fx.FxOption?>(null) }
+        val reducedMotion = rememberReducedMotion()
         var fxLoopAssetId by remember { mutableStateOf<String?>(null) }
         var fxStickers by remember { mutableStateOf<List<HerAssetItem>>(emptyList()) }
         var fxStickersLoading by remember { mutableStateOf(false) }
@@ -970,12 +992,30 @@ fun CompanionRoute(
             avatarStage = when (val chosen = callStage) {
                 null -> layeredPack?.let { pack ->
                     {
-                        LayeredAvatar(
-                            pack = pack,
-                            modifier = Modifier.fillMaxSize(),
-                            mouthLevel = { aiMouthLevel() },
-                            onTapped = chatViewModel::onAvatarTapped,
-                        )
+                        Box(Modifier.fillMaxSize()) {
+                            LayeredAvatar(
+                                pack = pack,
+                                modifier = Modifier.fillMaxSize(),
+                                mouthLevel = { aiMouthLevel() },
+                                onTapped = chatViewModel::onAvatarTapped,
+                            )
+                            // 分层立绘以前只有 FX 入口、没有绘制层：面板行可点、舞台永远没反应。
+                            // 与数字人同一条 gestureSeq 订阅与叠加层，不另起总线。
+                            com.openapi.feature.companion.fx.LottieFxLayer(
+                                gestureId = uiState.gesture,
+                                gestureSeq = uiState.gestureSeq,
+                                reducedMotion = reducedMotion,
+                                particles = waveOptions.particles,
+                                loopAssetId = fxLoopAssetId,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            FxPreviewBar(
+                                option = fxPreview,
+                                onReplay = { fxPreview?.gestureId?.let { chatViewModel.emitStageGesture(it) } },
+                                onMore = { closeOtherPopups(); fxPanelOpen = true },
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -1031,6 +1071,12 @@ fun CompanionRoute(
                             labFaceCameraPip = labEnabled && faceCameraOn,
                         )
                         }
+                        FxPreviewBar(
+                            option = fxPreview,
+                            onReplay = { fxPreview?.gestureId?.let { chatViewModel.emitStageGesture(it) } },
+                            onMore = { closeOtherPopups(); fxPanelOpen = true },
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                        )
                         if (labEnabled && !actionTrayOpen && chosen == DhEngineId.LIVE2D &&
                             stageEngine?.id == DhEngineId.LIVE2D &&
                             stageModel == OriginalAvatarDemo.MODEL_DIR
@@ -1082,7 +1128,7 @@ fun CompanionRoute(
         if (fxPanelOpen) {
             FxPanelSheet(
                 particles = waveOptions.particles,
-                reducedMotion = rememberReducedMotion(),
+                reducedMotion = reducedMotion,
                 activeAmbience = fxLoopAssetId,
                 stickers = fxStickers,
                 stickersLoading = fxStickersLoading,
@@ -1098,7 +1144,11 @@ fun CompanionRoute(
                             option.gestureId?.let { chatViewModel.emitStageGesture(it) }
                         }
                         FxRowAction.STOP -> fxLoopAssetId = null
-                        FxRowAction.REPLAY -> option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        FxRowAction.REPLAY -> {
+                            fxPreview = option
+                            fxPanelOpen = false
+                            option.gestureId?.let { chatViewModel.emitStageGesture(it) }
+                        }
                         FxRowAction.NONE -> Unit
                     }
                 },
@@ -1204,3 +1254,33 @@ object CompanionConfig {
 
 /** 默认角色。角色列表选过之后以列表为准，这里只保证第一次进来有一个角色。 */
 const val DEFAULT_CHARACTER_ID = "linche"
+
+/**
+ * 一次性特效的收起态预览条（2026-12-04）：点选后面板收起，只留「名字 · 重播 · 更多」，
+ * 让人物动作、字幕和手部区域完整可见；「更多」回面板，列表滚动位置由面板自身保留。
+ * 不拦截舞台手势：只有两个按钮自身可点。
+ */
+@Composable
+private fun FxPreviewBar(
+    option: com.openapi.feature.companion.fx.FxOption?,
+    onReplay: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (option == null) return
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = option.label, color = Color.White, fontSize = 13.sp)
+        TextButton(onClick = onReplay) {
+            Text(stringResource(com.openapi.feature.companion.R.string.companion_fx_preview_replay), color = Color.White, fontSize = 13.sp)
+        }
+        TextButton(onClick = onMore) {
+            Text(stringResource(com.openapi.feature.companion.R.string.companion_fx_preview_more), color = Color.White, fontSize = 13.sp)
+        }
+    }
+}

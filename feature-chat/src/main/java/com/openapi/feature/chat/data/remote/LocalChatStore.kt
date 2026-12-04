@@ -73,6 +73,12 @@ class LocalChatStore @JvmOverloads constructor(
                 it.delivery != com.openapi.feature.chat.domain.model.DeliveryStatus.SENT
         }
 
+    /** 本地定格过的助手半截回复（停止/报错时保存），服务端历史还没收录时用来恢复。 */
+    fun localDraftReplies(sessionId: Long): List<ChatMessage> =
+        loadCached(sessionId).filter {
+            it.role == ChatRole.ASSISTANT && it.id.startsWith("local-") && it.text.isNotBlank()
+        }
+
     /**
      * 本地行还引用着的附件路径，**跨会话**、只算没到 SENT 的那些（接口注释见
      * [com.openapi.feature.chat.domain.repository.ChatRepository.localAttachmentPathsInUse]）。

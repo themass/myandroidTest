@@ -249,7 +249,23 @@ internal class ReplyStreamer(
             }
 
             ended = true
-            reveal.join()
+            try {
+                reveal.join()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 终帧已到、屏幕还在逐字显示时点停止：取消发生在 reveal.join()，
+                // 上面的停止收尾（finishStoppedLocally）盖不到这里，旧实现会留下
+                // sending=true、气泡 pending=true。这里按同一套本地收尾定格：
+                // 收到过 Done 就直接展示服务端全文，否则定格已显示 + 缓冲区剩余。
+                val kept = finishRevealStopped(placeholder.key, fullText, buffer.toString(), serverId)
+                val serverKnown = serverId ?: serverUserId
+                userMessageId?.let { setDelivery(serverKnown ?: it, if (kept != null) DeliveryStatus.SENT else DeliveryStatus.FAILED) }
+                if (syncAfter && serverId == null) scope.launch { reconcile() }
+                if (startsNewSession) scope.launch { syncSessions() }
+                if (kept != null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { persistStopped(kept) }
+                }
+                throw e
+            }
 
             // 流正常结束但一个字都没有：撤掉占位气泡，给提示，用户消息标成可重试
             val emptyReply = !failed && !cancelled && fullText.isNullOrEmpty() && buffer.isEmpty()
@@ -372,6 +388,39 @@ internal class ReplyStreamer(
     /** 定格的内容交给服务端（服务端会保存已生成的部分；这里拿不到正式 id，靠兜底拉历史对齐）。 */
     private suspend fun persistStopped(kept: ChatMessage) {
         repository.saveMessage(repository.currentSessionId(), kept)
+    }
+
+    /**
+     * 打字动画阶段的停止收尾（[reveal.join] 被取消）。与 [finishStoppedLocally] 的区别：
+     * 收到过 Done 时服务端全文已经完整，用户点停止只是不想再等动画，应直接展示全文并
+     * 接过服务端 id，不能再按「半截回复」处理。
+     */
+    private fun finishRevealStopped(key: String, doneText: String?, bufferedText: String, serverId: String?): ChatMessage? {
+        var kept: ChatMessage? = null
+        state.update { current ->
+            current.copy(
+                messages = current.messages.mapNotNull { m ->
+                    if (m.key != key) {
+                        m
+                    } else {
+                        val merged = if (doneText != null) doneText else m.text + bufferedText
+                        if (merged.isEmpty()) {
+                            null
+                        } else {
+                            m.copy(
+                                id = serverId ?: m.id,
+                                text = merged,
+                                pending = false,
+                                interrupted = serverId == null,
+                            ).also { kept = it }
+                        }
+                    }
+                },
+                sending = false,
+                streaming = attachmentActive(),
+            )
+        }
+        return kept
     }
 
     /**

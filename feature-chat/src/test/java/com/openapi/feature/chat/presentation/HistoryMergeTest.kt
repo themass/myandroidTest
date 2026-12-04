@@ -63,4 +63,32 @@ class HistoryMergeTest {
         assertEquals(DeliveryStatus.SENT, merged.first { it.id == "srv-1" }.delivery)
         assertEquals(DeliveryStatus.FAILED, merged.first { it.id == "local-1" }.delivery)
     }
+
+    @Test
+    fun stoppedReplySurvivesStaleHistoryPage() {
+        val current = listOf(
+            user("srv-u", "讲个故事", 1_000L),
+            assistant("local-pending-1", "从前有一座山", 1_500L).copy(interrupted = true),
+        )
+        val merged = HistoryMerge.merge(current, listOf(user("srv-u", "讲个故事", 1_000L)))
+        assertEquals(listOf("srv-u", "local-pending-1"), merged.map { it.id })
+        assertTrue(merged.last().interrupted)
+    }
+
+    @Test
+    fun stoppedReplyAlignsWithServerReplyWithoutDuplicating() {
+        val current = listOf(assistant("local-pending-1", "从前有一座山，山里有座庙", 1_500L))
+        val server = listOf(assistant("srv-a", "从前有一座山", 2_000L))
+        val merged = HistoryMerge.merge(current, server)
+        assertEquals(listOf("srv-a"), merged.map { it.id })
+        assertEquals("从前有一座山，山里有座庙", merged.single().text)
+    }
+
+    @Test
+    fun draftDroppedWhenLaterAssistantTurnProvesItWasSuperseded() {
+        val current = listOf(assistant("local-pending-1", "半截", 1_000L))
+        val server = listOf(assistant("srv-a", "下一轮回复", 1_000L + 200_000L))
+        val merged = HistoryMerge.merge(current, server)
+        assertEquals(listOf("srv-a"), merged.map { it.id })
+    }
 }

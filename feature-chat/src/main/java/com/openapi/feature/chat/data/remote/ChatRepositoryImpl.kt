@@ -173,6 +173,9 @@ class ChatRepositoryImpl(private val context: Context) : ChatRepository {
     override suspend fun localPendingMessages(sessionId: Long): List<ChatMessage> =
         withContext(Dispatchers.IO) { cache.localPending(sessionId) }
 
+    override suspend fun localDraftReplies(sessionId: Long): List<ChatMessage> =
+        withContext(Dispatchers.IO) { cache.localDraftReplies(sessionId) }
+
     override suspend fun localAttachmentPathsInUse(): Set<String> =
         withContext(Dispatchers.IO) { cache.localAttachmentPathsInUse() }
 

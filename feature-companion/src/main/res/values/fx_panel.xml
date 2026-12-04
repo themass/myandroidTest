@@ -51,4 +51,6 @@
          Wording rule: SCREEN anchors don't follow body parts, so "butterfly swarm" is honest
          and "lands on her shoulder" would promise something that cannot happen (report S5). -->
     <string name="fx_label_butterfly">Butterfly swarm</string>
+    <string name="companion_fx_preview_replay">Replay</string>
+    <string name="companion_fx_preview_more">More</string>
 </resources>

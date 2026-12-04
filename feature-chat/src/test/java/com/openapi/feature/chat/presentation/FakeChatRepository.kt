@@ -104,6 +104,8 @@ internal class FakeChatRepository : ChatRepository {
         clearedLocal++
     }
     override suspend fun localPendingMessages(sessionId: Long): List<ChatMessage> = pending
+    var draftReplies: List<ChatMessage> = emptyList()
+    override suspend fun localDraftReplies(sessionId: Long): List<ChatMessage> = draftReplies
     /**
      * 清扫白名单：测试里想钉「引用中的字节不能被删」就塞 [attachmentPathsInUse]
      * （与 [pending] 是两处：前者是库里真实查出来的形状，后者是界面恢复用的消息列表）。

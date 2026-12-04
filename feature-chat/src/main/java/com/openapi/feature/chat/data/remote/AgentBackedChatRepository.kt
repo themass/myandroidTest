@@ -594,6 +594,9 @@ class AgentBackedChatRepository(
     override suspend fun localPendingMessages(sessionId: Long): List<ChatMessage> =
         withContext(Dispatchers.IO) { local.localPending(sessionId) }
 
+    override suspend fun localDraftReplies(sessionId: Long): List<ChatMessage> =
+        withContext(Dispatchers.IO) { local.localDraftReplies(sessionId) }
+
     override suspend fun localAttachmentPathsInUse(): Set<String> =
         withContext(Dispatchers.IO) { local.localAttachmentPathsInUse() }
 

@@ -136,6 +136,26 @@ fun HomeScreen() {
     }
     val scriptCaseId = launchIntent.getStringExtra(HomeActivity.EXTRA_SCRIPT_CASE)?.takeIf { it.isNotBlank() }
     val scriptCharacterId = launchIntent.getStringExtra(HomeActivity.EXTRA_CHARACTER_ID)?.takeIf { it.isNotBlank() }
+    // 频道正文「和角色聊这篇」：一次性草稿。进程内 remember（同 callLaunchPending 的理由），
+    // 消费即清，回首页不会反复把旧草稿塞回输入框。
+    var channelChatDraft by remember {
+        mutableStateOf(
+            launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)?.let { title ->
+                val excerpt = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT).orEmpty()
+                if (excerpt.isBlank()) "聊聊这篇《$title》" else "聊聊这篇《$title》\n\n$excerpt"
+            },
+        )
+    }
+    LaunchedEffect(launchIntent) {
+        if (launchIntent.hasExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)) {
+            channelChatDraft = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)?.let { title ->
+                val excerpt = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT).orEmpty()
+                if (excerpt.isBlank()) "聊聊这篇《$title》" else "聊聊这篇《$title》\n\n$excerpt"
+            }
+            selected = HomeTab.Companion.ordinal
+            profilePageOpen = false
+        }
+    }
     LaunchedEffect(scriptCaseId) {
         if (scriptCaseId != null) {
             selected = HomeTab.Companion.ordinal
@@ -363,6 +383,8 @@ fun HomeScreen() {
                             scriptCaseId = scriptCaseId,
                             launchCallOnOpen = callLaunchPending,
                             onLaunchCallHandled = { callLaunchPending = false },
+                            initialDraft = channelChatDraft,
+                            onDraftConsumed = { channelChatDraft = null },
                             onLoginRequired = {
                                 context.startActivity(
                                     Intent(context, com.openapi.feature.user.login.LoginActivity::class.java)

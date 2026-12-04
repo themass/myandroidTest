@@ -162,9 +162,24 @@ fun LottieFxLayer(
     }
     val composition = preloaded[effect.assetId]
     if (composition == null) {
-        LaunchedEffect(effect, tick) {
-            Log.i(TAG, "no cached composition for ${effect.assetId}, drop")
-            active = null
+        if (preloaded.containsKey(effect.assetId)) {
+            // 预热跑完但这条素材解析失败：没有可播的帧，自报原因后清场。
+            LaunchedEffect(effect, tick) {
+                Log.i(TAG, "no cached composition for ${effect.assetId}, drop")
+                active = null
+            }
+        } else {
+            // 预热还没轮到这条（冷启动刚进房第一次点击）：旧实现直接丢掉，
+            // 用户表现为「第一次点挥手没反应，再点才有」。保留本次请求，
+            // preloaded 就绪触发重组合后从头开播；超时才清场并留痕。
+            LaunchedEffect(effect, tick) {
+                Log.i(TAG, "waiting prewarm for ${effect.assetId}, seq=$tick")
+                kotlinx.coroutines.delay(PREWARM_WAIT_MS)
+                if (active?.second == tick && preloaded[effect.assetId] == null) {
+                    Log.w(TAG, "prewarm timeout for ${effect.assetId}, drop")
+                    active = null
+                }
+            }
         }
         return
     }
@@ -243,3 +258,5 @@ private fun RenderFx(
 
 private const val STATIC_FRAME_PROGRESS = 0.5f
 private const val TAG = "LottieFxLayer"
+/** 冷启动首击等预热的上限；超过仍无素材说明这一条不可播。 */
+private const val PREWARM_WAIT_MS = 4_000L

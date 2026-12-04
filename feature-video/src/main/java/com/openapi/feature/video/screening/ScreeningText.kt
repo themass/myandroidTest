@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -59,6 +60,8 @@ internal fun ScreeningText(
     onExit: () -> Unit,
     /** 条目 fileUrl 以 .html 结尾时交回 WebView（旧 TextChannelListFragment 分支）。 */
     onOpenWeb: (String, String) -> Unit,
+    /** 「和角色聊这篇」：标题 + 正文摘录交给陪伴对话，由用户确认后发送。 */
+    onChatAboutArticle: ((title: String, excerpt: String) -> Unit)? = null,
 ) {
     var hub by rememberSaveable { mutableStateOf<String?>(null) }
     var article by rememberSaveable { mutableStateOf<TextArticleRef?>(null) }
@@ -121,7 +124,7 @@ internal fun ScreeningText(
         }
         // The reader is removed immediately on exit so its WebView is released promptly.
         article?.let { ref ->
-            TextArticleReader(store = store, ref = ref, onBack = { article = null })
+            TextArticleReader(store = store, ref = ref, onBack = { article = null }, onChatAboutArticle = onChatAboutArticle)
         }
     }
 }
@@ -253,6 +256,7 @@ private fun TextArticleReader(
     store: ScreeningFeedStore,
     ref: TextArticleRef,
     onBack: () -> Unit,
+    onChatAboutArticle: ((title: String, excerpt: String) -> Unit)? = null,
 ) {
     val retryScope = rememberCoroutineScope()
     var html by remember(ref.id) { mutableStateOf<String?>(null) }
@@ -285,6 +289,12 @@ private fun TextArticleReader(
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回目录") }
             Text(ref.title, Modifier.weight(1f), color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 读完一段想接着聊时，一步进入和角色的对话；正文还在本页背后，返回即原位置。
+            if (onChatAboutArticle != null && html != null) {
+                TextButton(onClick = { onChatAboutArticle(ref.title, htmlExcerpt(html!!)) }) {
+                    Text("和角色聊这篇", color = White, fontSize = 13.sp)
+                }
+            }
         }
         when {
             loading -> ListSkeleton(rows = 4, rowHeight = 120.dp)
@@ -510,4 +520,22 @@ private suspend fun PointerInputScope.detectSwipeBack(
             }
         }
     }
+}
+
+/**
+ * 正文摘录：只取可读文字，交给对话当草稿。用户发送前能看到并编辑，
+ * 所以这里不做摘要也不截断成半句——去掉标签、折叠空白，最多 [max] 字。
+ */
+internal fun htmlExcerpt(html: String, max: Int = 240): String {
+    val text = html
+        .replace(Regex("""(?is)<(script|style)[^>]*>.*?</\1>"""), " ")
+        .replace(Regex("""(?s)<[^>]+>"""), " ")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    return if (text.length <= max) text else text.take(max).trimEnd() + "…"
 }

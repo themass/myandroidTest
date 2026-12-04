@@ -1,5 +1,6 @@
 package com.openapi.feature.video.screening
 
+import android.content.Intent
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -369,6 +370,18 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
                     ScreeningText(store, target.channelParam,
                         onExit = back,
                         onOpenWeb = { url, title -> openUrl(url, title) },
+                        // 陪伴对话在首页 Activity：用显式组件串过去，feature 之间不建依赖边。
+                        // 本页留在返回栈上，返回时正文和阅读位置原样还在。
+                        onChatAboutArticle = { title, excerpt ->
+                            activity.startActivity(
+                                Intent().apply {
+                                    setClassName(activity.packageName, "com.openapi.app.home.HomeActivity")
+                                    putExtra("channel_chat_title", title)
+                                    putExtra("channel_chat_excerpt", excerpt)
+                                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                },
+                            )
+                        },
                     )
                 }
                 is SoundScreen -> holder.SaveableStateProvider("sound") {

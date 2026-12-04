@@ -69,6 +69,23 @@ internal class MessageCache {
         }
     }
 
+    /** 本地定格过的助手半截回复（停止/报错时保存），服务端历史还没收录时用来恢复。 */
+    fun localDraftReplies(sessionId: Long): List<ChatMessage> {
+        val dao = AppDatabase.getInstance().chatLogDao()
+        return dao.bySession(sessionId)
+            .filter { (it.chatId ?: "").startsWith(LOCAL_ID_PREFIX) && it.who == ChatLogMapper.toWho(ChatRole.ASSISTANT) }
+            .mapNotNull { log ->
+                ChatLogMapper.toDomain(
+                    chatId = log.chatId,
+                    who = log.who,
+                    msgType = log.msgType,
+                    rawContent = log.content,
+                    createdAtMillis = log.createTime?.time ?: 0L,
+                )
+            }
+            .filter { it.text.isNotBlank() }
+    }
+
     /**
      * 本地行还引用着的附件路径（跨会话，只算没到 SENT 的）。给暂存清扫当白名单，
      * 为什么必须有：见 [ChatRepository.localAttachmentPathsInUse] 的注释；

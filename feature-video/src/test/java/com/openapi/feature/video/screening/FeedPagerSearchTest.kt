@@ -1,5 +1,6 @@
 package com.openapi.feature.video.screening
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -28,6 +29,23 @@ class FeedPagerSearchTest {
 
     private fun entry(title: String) =
         remoteEntry(1L, 0, title, null, null, 0f, "video://x", needsLazyUrl = false, dataType = 0)!!
+
+    @Test
+    fun `迟到的旧搜索不能覆盖新结果`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val oldRequest = CompletableDeferred<Unit>()
+        val pager = FeedPager(this) { _, keyword ->
+            if (keyword == "A") oldRequest.await()
+            page(listOf(entry(keyword)))
+        }
+        pager.search("A")
+        pager.search("B")
+        advanceUntilIdle()
+        assertEquals("B", pager.items.single().title)
+        oldRequest.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("B", pager.items.single().title)
+    }
 
     @Test
     fun `search 记住关键词、重取首屏，取数带当前词`() = runTest {

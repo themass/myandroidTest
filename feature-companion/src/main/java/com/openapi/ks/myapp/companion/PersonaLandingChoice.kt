@@ -80,8 +80,8 @@ fun personaCardBadge(isCurrent: Boolean): String? = if (isCurrent) "使用中" e
  * - adb 剧本房（[scriptCaseId] 非空白）：自动化要直达会话现场。
  * 其余情形落在 PERSONAS（稿 01 的本义：先选一个想陪你说话的人）。
  */
-fun companionLandingPage(launchCallOnOpen: Boolean, scriptCaseId: String?): CompanionPage =
-    if (launchCallOnOpen || !scriptCaseId.isNullOrBlank()) CompanionPage.CHAT else CompanionPage.PERSONAS
+fun companionLandingPage(launchCallOnOpen: Boolean, scriptCaseId: String?, hasDraft: Boolean = false): CompanionPage =
+    if (launchCallOnOpen || !scriptCaseId.isNullOrBlank() || hasDraft) CompanionPage.CHAT else CompanionPage.PERSONAS
 
 /**
  * 子页面返回键的去向。HERS 取决于从哪进来（着陆页的「呈现形象」→ 回着陆页；

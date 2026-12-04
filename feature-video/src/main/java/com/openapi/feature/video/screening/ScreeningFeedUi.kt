@@ -328,6 +328,7 @@ internal class FeedPager(
         private set
 
     private var nextStart: Int? = 0
+    private var requestGeneration = 0L
     private var requested = false
     /**
      * 防空转：上一次 append 取回后 [items] 条数没涨（服务端回重复页等），
@@ -401,6 +402,7 @@ internal class FeedPager(
         loading = true
         // 取数那一刻的关键词快照：搜索框在请求路上又改了词，这一枪仍按发起时的词回，
         // 回词后的那一枪由 search() 自己发——不这样，路上两枪会拿不同关键词往同一个列表里拼。
+        val generation = ++requestGeneration
         val at = keyword
         scope.launch(Dispatchers.Main) {
             // 目视验证钩子：`adb shell setprop log.tag.FeedPagerDbg DEBUG` 后每次取数慢 5 秒，
@@ -410,11 +412,13 @@ internal class FeedPager(
                 // 首屏失败自动补一次（短退避）：一次网络抖动不该逼用户去找「重试」按钮；
                 // 只补这一次，再失败就落到 error，不会无限打服务端。
                 // 翻页失败不补——屏上已有列表，保留它、说清失败就够了。
-                if (!retryOnFail) throw cause
+                if (!retryOnFail || generation != requestGeneration) throw cause
                 Log.i(TAG, "首屏取数失败，${RETRY_BACKOFF_MS}ms 后自动重试: ${cause.message}")
                 delay(RETRY_BACKOFF_MS)
+                if (generation != requestGeneration) throw cause
                 fetch(start, at)
             }
+            if (generation != requestGeneration) return@launch
             loading = false
             refreshing = false
             page.fold(
