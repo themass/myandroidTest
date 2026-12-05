@@ -14,6 +14,6 @@ import com.openapi.feature.video.screening.ScreeningRoute
  * （旧 ChannelsScreen/ChannelsViewModel 整链已作为死代码删除。）
  */
 @Composable
-fun ChannelsHub() {
-    ScreeningRoute()
+fun ChannelsHub(onChatAboutArticle: (String, String) -> Unit) {
+    ScreeningRoute(onChatAboutArticle = onChatAboutArticle)
 }

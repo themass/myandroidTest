@@ -71,12 +71,15 @@ fun LottieFxLayer(
     // 去重闸：按 assetId 记上次放行时刻。不是总线，是既有 gesture 流上的合并窗口。
     val lastSeen = remember { HashMap<String, Long>() }
 
-    LaunchedEffect(Unit) {
+    val requestedAsset = loopAssetId ?: (StageEffectMapper.fromGesture(gestureId) as? StageEffect.Play)?.assetId
+    LaunchedEffect(requestedAsset) {
         // 6a 粒子通道的条目没有 json（由 ParticleFxLayer 画）——不预热它们，
         // 否则日志里永远挂着一条注定失败的 "prewarm failed"。
-        var failed = 0
         val total = FxAssets.all.count { !it.particleChannel }
-        FxAssets.all.filter { !it.particleChannel }.forEach { spec ->
+        val assets = FxAssets.all.filter { !it.particleChannel }.map { it.assetId }
+        fxLoadOrder(assets, requestedAsset).forEach { assetId ->
+            if (preloaded.containsKey(assetId)) return@forEach
+            val spec = FxAssets.lookup(assetId) ?: return@forEach
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     LottieCompositionFactory
@@ -85,7 +88,6 @@ fun LottieFxLayer(
             }
             val composition = result.getOrNull()?.value
             if (composition == null) {
-                failed++
                 // **别只打 "prewarm failed"**：2026-11-30 真机 fx_sakura/fx_sunlight 就是这么
                 // 悄悄挂了一整个验收轮——日志没有原因，本地 Gson 校验又是绿的，只能靠装机走查抓。
                 // 现在把 parser 的异常打出来（JVM 侧同一份原因钉在 FxLottieParsableTest）。
@@ -97,7 +99,21 @@ fun LottieFxLayer(
         }
         // 汇总一行：走查时「27/28 就绪」这条是判断「这条特效到底有没有素材可用」的起点，
         // 没有它，某条不显示就只能是「素材没加载 vs 策略挡了 vs 画了看不见」三选一猜。
-        Log.i(TAG, "prewarm done: ${total - failed}/$total ready")
+        Log.i(TAG, "prewarm done: ${assets.count { preloaded[it] != null }}/$total ready")
+    }
+
+    // 循环槽占用时，一次性点击也要立即加载，不能排在循环素材之后。
+    LaunchedEffect(gestureSeq) {
+        if (gestureSeq == 0L) return@LaunchedEffect
+        val asset = (StageEffectMapper.fromGesture(gestureId) as? StageEffect.Play)?.assetId
+            ?: return@LaunchedEffect
+        if (!FxAssets.hasLottieAsset(asset) || preloaded.containsKey(asset)) return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) {
+            runCatching { LottieCompositionFactory.fromAssetSync(context, FxAssets.assetPath(asset)) }
+        }
+        val composition = result.getOrNull()?.value
+        if (composition == null) Log.w(TAG, "requested load failed: $asset", result.exceptionOrNull() ?: result.getOrNull()?.exception)
+        preloaded[asset] = composition
     }
 
     // 氛围循环：先画（垫底），一次性特效画在它上面。槽位清空 = 立刻消失（面板再点就是停）。
@@ -128,7 +144,11 @@ fun LottieFxLayer(
     // tick 随 gestureSeq 走：同 assetId 再触发时 key 变 → 动画重开。
     var active by remember { mutableStateOf<Pair<StageEffect.Play, Long>?>(null) }
     LaunchedEffect(gestureSeq) {
-        if (gestureSeq == 0L) return@LaunchedEffect
+        if (gestureSeq == 0L) {
+            active = null
+            lastSeen.clear()
+            return@LaunchedEffect
+        }
         val effect = StageEffectMapper.fromGesture(gestureId) as? StageEffect.Play
             ?: return@LaunchedEffect
         // 词表分流：粒子通道的条目归 ParticleFxLayer 画，本层没有它的 json。
@@ -169,14 +189,12 @@ fun LottieFxLayer(
                 active = null
             }
         } else {
-            // 预热还没轮到这条（冷启动刚进房第一次点击）：旧实现直接丢掉，
-            // 用户表现为「第一次点挥手没反应，再点才有」。保留本次请求，
-            // preloaded 就绪触发重组合后从头开播；超时才清场并留痕。
+            // 保留本次请求，直加载完成后重组合；新请求或离开舞台会取消旧请求。
             LaunchedEffect(effect, tick) {
-                Log.i(TAG, "waiting prewarm for ${effect.assetId}, seq=$tick")
-                kotlinx.coroutines.delay(PREWARM_WAIT_MS)
+                Log.i(TAG, "waiting for ${effect.assetId}, seq=$tick")
+                kotlinx.coroutines.delay(4_000L)
                 if (active?.second == tick && preloaded[effect.assetId] == null) {
-                    Log.w(TAG, "prewarm timeout for ${effect.assetId}, drop")
+                    Log.w(TAG, "load timed out for ${effect.assetId}, seq=$tick")
                     active = null
                 }
             }
@@ -258,5 +276,3 @@ private fun RenderFx(
 
 private const val STATIC_FRAME_PROGRESS = 0.5f
 private const val TAG = "LottieFxLayer"
-/** 冷启动首击等预热的上限；超过仍无素材说明这一条不可播。 */
-private const val PREWARM_WAIT_MS = 4_000L

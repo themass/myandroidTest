@@ -14,6 +14,15 @@ import org.junit.Test
 class HomeBackStepTest {
 
     @Test
+    fun `文章交接返回优先回频道 但覆盖层先关闭`() {
+        assertEquals(HomeTab.Channels, articleReturnTarget(true, HomeTab.Companion, false, false))
+        assertEquals(null, articleReturnTarget(true, HomeTab.Companion, true, false))
+        assertEquals(null, articleReturnTarget(true, HomeTab.Companion, false, true))
+        assertEquals(null, articleReturnTarget(false, HomeTab.Companion, false, false))
+        assertEquals(null, articleReturnTarget(true, HomeTab.Channels, false, false))
+    }
+
+    @Test
     fun `抽屉开着先收抽屉`() {
         assertEquals(HomeBackStep.DRAWER,
             homeBackStep(drawerOpen = true, profilePageOpen = true, currentTab = HomeTab.Channels))

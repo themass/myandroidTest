@@ -75,6 +75,71 @@ class TurnEventCollectorTest {
         frame(null, "message.done", """{"turn_id":"$turn","assistant_message_id":$assistantId}""")
 
     @Test
+    fun queuedTurnRequiresMatchingUserMessageBeforeAttributingTurnId() = runTest {
+        val events = mutableListOf<ChatStreamEvent>()
+        val collector = TurnEventCollector(
+            open = { flowOf(
+                frame(null, "turn.started", """{"turn_id":"other","user_message_ids":[99]}"""),
+                frame(null, "turn.started", """{"turn_id":"ours","user_message_ids":[42]}"""),
+                delta("ours", "hello"), done("ours"),
+            ) },
+            parse = ::parseAgentEvent,
+        )
+        collector.collect(emit = { events += it }, expectedTurnId = null, assistantLocalId = "a",
+            userMessageId = "42", persist = {}, skipTurnId = "old")
+        assertEquals("ours", events.filterIsInstance<ChatStreamEvent.Done>().single().turnId)
+    }
+
+    @Test
+    fun queuedWithoutOwnerIdAcceptsOnlySnapshotContainingItsUser() = runTest {
+        val events = mutableListOf<ChatStreamEvent>()
+        TurnEventCollector(
+            open = { flowOf(
+                snapshot("other", "unrelated"),
+                frame(null, "turn.snapshot", """{"turn_id":"ours","user_message_ids":[42],"text":"answer"}"""),
+                done("ours"),
+            ) },
+            parse = ::parseAgentEvent,
+        ).collect(emit = { events += it }, expectedTurnId = null, assistantLocalId = "a",
+            userMessageId = "42", persist = {}, requireUserProof = true)
+        val result = events.filterIsInstance<ChatStreamEvent.Done>().single()
+        assertEquals("ours", result.turnId)
+        assertEquals("answer", result.fullText)
+    }
+
+    @Test
+    fun queuedUnscopedErrorIsReportedBeforeTurnIsKnown() = runTest {
+        val events = mutableListOf<ChatStreamEvent>()
+        TurnEventCollector(open = { flowOf(frame(null, "error", """{"code":"content_policy"}""")) }, parse = ::parseAgentEvent)
+            .collect(emit = { events += it }, expectedTurnId = null, assistantLocalId = "a", userMessageId = "42", persist = {}, requireUserProof = true)
+        assertEquals(describeAgentError("content_policy"), events.filterIsInstance<ChatStreamEvent.Error>().single().message)
+    }
+
+    @Test
+    fun unscopedErrorIsReportedAfterQueuedTurnProof() = runTest {
+        val events = mutableListOf<ChatStreamEvent>()
+        TurnEventCollector(open = { flowOf(
+            frame(null, "turn.started", """{"turn_id":"ours","user_message_ids":[42]}"""),
+            frame(null, "error", """{"code":"content_policy"}"""),
+        ) }, parse = ::parseAgentEvent).collect(emit = { events += it }, expectedTurnId = null,
+            assistantLocalId = "a", userMessageId = "42", persist = {}, requireUserProof = true)
+        assertEquals(describeAgentError("content_policy"), events.filterIsInstance<ChatStreamEvent.Error>().single().message)
+    }
+
+    @Test
+    fun queuedIgnoresOtherTurnErrorsAndReportsItsOwnAfterProof() = runTest {
+        val events = mutableListOf<ChatStreamEvent>()
+        TurnEventCollector(open = { flowOf(
+            frame(null, "error", """{"turn_id":"other","code":"content_policy"}"""),
+            frame(null, "turn.started", """{"turn_id":"ours","user_message_ids":[42]}"""),
+            frame(null, "error", """{"turn_id":"other","code":"content_policy"}"""),
+            frame(null, "error", """{"turn_id":"ours","code":"turn_failed"}"""),
+        ) }, parse = ::parseAgentEvent).collect(emit = { events += it }, expectedTurnId = null,
+            assistantLocalId = "a", userMessageId = "42", persist = {}, requireUserProof = true)
+        assertEquals(describeAgentError("turn_failed"), events.filterIsInstance<ChatStreamEvent.Error>().single().message)
+    }
+
+    @Test
     fun aDropMidTurnReconnectsAndOnlyTheMissingTailReappears() = runTest {
         // 第 1 条流吐了"你好"就掉线；重连带上最后见过的帧 id；
         // 服务端先 snapshot 全文（含已有部分！）再补尾、再 done。
@@ -273,7 +338,7 @@ class TurnEventCollectorTest {
     }
 
     @Test
-    fun skipTurnIdLatchesOnTheFirstDifferentTurn() = runTest {
+    fun skipTurnIdWaitsForMatchingUserInNextTurn() = runTest {
         // A40「接住下一回合」：订阅时上一轮（t-old）还在跑。它的 snapshot/delta/done
         // 一律咽掉——否则会在别人的回合上固定锁扣，真正要接的排空回合反而被当串台丢掉。
         val events = mutableListOf<ChatStreamEvent>()
@@ -282,6 +347,7 @@ class TurnEventCollectorTest {
             open = { flowOf(
                 snapshot("t-old", "上一轮的尾巴"),
                 done("t-old", assistantId = 11L),
+                frame(null, "turn.started", """{"turn_id":"t-new","user_message_ids":[42]}"""),
                 delta("t-new", "排空回合的回复"),
                 done("t-new", assistantId = 22L),
             ) },
@@ -290,7 +356,7 @@ class TurnEventCollectorTest {
             emit = { events += it },
             expectedTurnId = null,
             assistantLocalId = "a1",
-            userMessageId = null,
+            userMessageId = "42",
             persist = { persisted += it },
             skipTurnId = "t-old",
         )

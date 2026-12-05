@@ -107,6 +107,29 @@ class HistoryActionsTest {
         assertEquals(listOf("21"), merged.map { it.id })
     }
 
+    @Test
+    fun mergePendingDoesNotRecoverDeletedLocalMessagesOrDrafts() {
+        val h = Harness()
+        val pending = msg("local-user", 10L)
+        val draft = msg("local-assistant", 20L, role = ChatRole.ASSISTANT)
+        h.repo.pending = listOf(pending)
+        h.repo.draftReplies = listOf(draft)
+        h.pendingDeletions.mark(pending)
+        h.pendingDeletions.mark(draft)
+        val merged = runBlocking { h.history.mergePending(emptyList(), sessionId = 1L) }
+        assertTrue(merged.isEmpty())
+    }
+
+    @Test
+    fun pendingDeletionFiltersPersistedLocalDraft() {
+        val h = Harness()
+        val draft = msg("local-draft", 10L, role = ChatRole.ASSISTANT).copy(turnId = "turn-1")
+        h.repo.draftReplies = listOf(draft)
+        h.pendingDeletions.mark(draft)
+        val merged = runBlocking { h.history.mergePending(emptyList(), sessionId = 1L) }
+        assertTrue(merged.isEmpty())
+    }
+
     /** loadOlder 那一页同理：刚删过的条目不能在翻页时从服务端历史里回来。 */
     @Test
     fun loadOlderDoesNotRevivePendingDeletions() {

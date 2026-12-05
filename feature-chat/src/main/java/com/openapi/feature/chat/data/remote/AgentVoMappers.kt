@@ -51,6 +51,7 @@ internal fun AgentMessageVo.toChatMessage(): ChatMessage {
         interrupted = interrupted,
         // 「喜欢/不喜欢」同样不能在映射处丢掉（W2）：JSON 边界已归一（脏值→null），这里原样带过去。
         feedback = feedback,
+        turnId = turnId,
     )
 }
 

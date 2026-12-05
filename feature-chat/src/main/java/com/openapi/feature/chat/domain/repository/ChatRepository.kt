@@ -197,7 +197,7 @@ interface ChatRepository {
      * ReplyStreamer 在本轮流结束时取）：新订阅 = 只看未来事件 + 活跃回合的 snapshot，
      * 所以晚订阅不会丢字（snapshot 补齐已生成的部分），但早订阅会串台——
      * [skipTurnId] 就是防串台的：那一条回合（插话时正在跑的那轮）的所有事件一律忽略，
-     * 直到出现**另一个** turn_id 才认作要接的回合（服务端排空队列自动开的新回合）。
+     * 排空回合还必须通过 started/snapshot 的 user_message_ids 包含 [userServerId] 来确认。
      *
      * 默认空流：旧后端没有服务端队列，也就没有可接的回合。
      */

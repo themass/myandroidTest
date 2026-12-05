@@ -189,6 +189,7 @@ class LocalChatStore @JvmOverloads constructor(
                         location = location,
                         delivery = com.openapi.feature.chat.domain.model.DeliveryStatus.SENT,
                         clientMessageId = null,
+                        turnId = message.turnId ?: mine.turnId,
                     ),
                 ),
             )

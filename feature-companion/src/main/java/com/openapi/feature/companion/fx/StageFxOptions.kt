@@ -16,6 +16,12 @@ package com.openapi.feature.companion.fx
  * 的 `StickerAssetIds.ALLOWED` **镜像**过来的，由 [StickerPanelMirrorTest] 扫源码钉住
  * 两边一致（漂移 = 面板可点但相机侧 require 抛，是这里最贵的错）。
  */
+internal fun fxLoadOrder(assets: List<String>, requested: String?): List<String> =
+    if (requested in assets) listOf(requested!!) + assets.filterNot { it == requested } else assets
+
+internal fun fxStageGestureSeq(sequence: Long, baseline: Long): Long =
+    if (sequence <= baseline) 0L else sequence
+
 enum class FxTarget { HER, USER }
 
 data class FxOption(

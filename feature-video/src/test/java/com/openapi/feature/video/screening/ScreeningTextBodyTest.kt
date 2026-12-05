@@ -14,6 +14,36 @@ import org.junit.Test
 class ScreeningTextBodyTest {
 
     @Test
+    fun `恢复滚动只在正文准备完成后执行一次且忽略加载期间的滚动`() {
+        val state = ArticleScrollRestore(840)
+        org.junit.Assert.assertNull(state.onScroll(0))
+        org.junit.Assert.assertEquals(840, state.onPageReady())
+        org.junit.Assert.assertNull(state.onPageReady())
+        val newPosition = state.onScroll(920)
+        org.junit.Assert.assertEquals(920, newPosition)
+        org.junit.Assert.assertEquals(920, ArticleScrollRestore(newPosition!!).onPageReady())
+        org.junit.Assert.assertEquals(0, ArticleScrollRestore(-5).onPageReady())
+    }
+
+    @Test
+    fun `文章引用可序列化恢复标题地址和标识`() {
+        val original = TextArticleRef(42L, "文章", "https://example.invalid/article")
+        val bytes = java.io.ByteArrayOutputStream().also { output ->
+            java.io.ObjectOutputStream(output).use { it.writeObject(original) }
+        }.toByteArray()
+        val restored = java.io.ObjectInputStream(bytes.inputStream()).use { it.readObject() }
+        org.junit.Assert.assertEquals(original, restored)
+    }
+
+    @Test
+    fun `选区解码保留换行引号和长文本 空选区不打开确认`() {
+        org.junit.Assert.assertEquals("第一段\n\"第二段\"", decodeArticleSelection("\"第一段\\n\\\"第二段\\\"\""))
+        org.junit.Assert.assertEquals("字".repeat(300), decodeArticleSelection("\"${"字".repeat(300)}\""))
+        org.junit.Assert.assertNull(decodeArticleSelection("\"  \""))
+        org.junit.Assert.assertNull(decodeArticleSelection("null"))
+    }
+
+    @Test
     fun `正文包装必须自带浅色纸面和深色字色`() {
         val wrapped = articleBodyHtml("<div class=\"t_msgfontfix\">正文内容</div>")
         // 真机黑底黑字的根因就缺这两样：显式浅色底 + 显式字色

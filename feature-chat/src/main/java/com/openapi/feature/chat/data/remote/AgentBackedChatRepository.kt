@@ -68,11 +68,17 @@ class AgentBackedChatRepository(
 
     // ------------------------------------------------------------ 会话 id
 
-    override fun currentSessionId(): Long =
-        PreferenceUtils.getPrefLong(context, PREF_SESSION, 0L)
+    private val sessionSelectionLock = Any()
+    private var sessionSelectionVersion = 0L
 
-    override fun setCurrentSessionId(sessionId: Long) {
+    override fun currentSessionId(): Long = synchronized(sessionSelectionLock) {
+        PreferenceUtils.getPrefLong(context, PREF_SESSION, 0L)
+    }
+
+    override fun setCurrentSessionId(sessionId: Long) = synchronized(sessionSelectionLock) {
         PreferenceUtils.setSettingLong(context, PREF_SESSION, sessionId)
+        sessionSelectionVersion++
+        Unit
     }
 
     /**
@@ -86,6 +92,7 @@ class AgentBackedChatRepository(
         roleId: String?,
         characterId: Int?,
         name: String = "新会话",
+        selectionVersion: Long? = null,
     ): Long = withContext(Dispatchers.IO) {
         if (sessionId > 0) return@withContext sessionId
         // chat 线 Int 角色 id → role_id 的桥提公在 :common 的 CharacterIds（单一事实源，
@@ -94,7 +101,11 @@ class AgentBackedChatRepository(
             ?: characterId?.takeIf { it > 0 }?.let(CharacterIds::toRoleId)
             ?: FALLBACK_ROLE_ID
         val created = remote.createSession(role, name)
-        setCurrentSessionId(created.id)
+        synchronized(sessionSelectionLock) {
+            if (currentSessionId() <= 0L && (selectionVersion == null || selectionVersion == sessionSelectionVersion)) {
+                setCurrentSessionId(created.id)
+            }
+        }
         created.id
     }
 
@@ -109,9 +120,12 @@ class AgentBackedChatRepository(
         clientMessageId: String?,
         attachments: List<OutgoingAttachment>,
         location: com.openapi.feature.chat.domain.model.GeoLocation?,
-    ): Flow<ChatStreamEvent> = flow {
+    ): Flow<ChatStreamEvent> {
+        val selectionVersion = synchronized(sessionSelectionLock) { sessionSelectionVersion }
+        return flow {
         val guard = MigrationGuard
-        val sid = resolveSessionId(sessionId, roleId, characterId)
+        val sid = resolveSessionId(sessionId, roleId, characterId, selectionVersion = selectionVersion)
+        emit(ChatStreamEvent.SessionResolved(sid))
         val clientId = clientMessageId ?: "local-user-${System.currentTimeMillis()}"
         val assistantId = "local-assistant-${System.currentTimeMillis()}"
 
@@ -181,18 +195,21 @@ class AgentBackedChatRepository(
             }
             collectTurn(
                 sid,
-                receipt.turnId,
+                receipt.turnId.takeIf { receipt.disposition == "started" },
                 assistantId,
                 clientId,
                 userText,
                 persistUserMessage,
                 // 回执里的正式 id：带进 Done.userId，刚发出的气泡立刻可编辑/删除
                 userServerId = receipt.messageId.takeIf { it > 0 }?.toString(),
+                skipTurnId = receipt.turnId.takeIf { receipt.disposition == "queued" },
+                requireUserProof = receipt.disposition == "queued",
             )
         } finally {
             guard.end()
         }
     }.flowOn(Dispatchers.IO)
+    }
 
     override fun regenerateStream(
         sessionId: Long,
@@ -235,6 +252,8 @@ class AgentBackedChatRepository(
         userText: String?,
         persistUser: Boolean,
         userServerId: String?,
+        skipTurnId: String? = null,
+        requireUserProof: Boolean = false,
     ) {
         TurnEventCollector(
             open = { lastEventId -> remote.events(sessionId, lastEventId) },
@@ -245,9 +264,11 @@ class AgentBackedChatRepository(
             assistantLocalId = assistantLocalId,
             userMessageId = userServerId,
             persist = { fullText -> persistTurn(sessionId, clientMessageId, userText, persistUser, fullText) },
-            persistWithAssistantId = { fullText, assistantId ->
-                persistTurn(sessionId, clientMessageId, userText, persistUser, fullText, assistantId)
+            persistConfirmed = { fullText, assistantId, turnId ->
+                persistTurn(sessionId, clientMessageId, userText, persistUser, fullText, assistantId, turnId)
             },
+            skipTurnId = skipTurnId,
+            requireUserProof = requireUserProof,
         )
     }
 
@@ -258,6 +279,7 @@ class AgentBackedChatRepository(
         persistUser: Boolean,
         reply: String,
         assistantMessageId: String? = null,
+        turnId: String? = null,
     ) {
         if (reply.isEmpty()) return
         withContext(Dispatchers.IO) {
@@ -269,6 +291,7 @@ class AgentBackedChatRepository(
                         createdAtMillis = System.currentTimeMillis(),
                         // 走到这里 submit 已成功、回合已开始：发送中的临时状态到此为止。
                         delivery = com.openapi.feature.chat.domain.model.DeliveryStatus.SENT,
+                        turnId = turnId,
                     ),
                 )
             }
@@ -278,6 +301,7 @@ class AgentBackedChatRepository(
                     id = assistantMessageId ?: "local-assistant-${System.currentTimeMillis()}",
                     role = ChatRole.ASSISTANT, text = reply,
                     createdAtMillis = System.currentTimeMillis(),
+                    turnId = turnId,
                 ),
             )
         }
@@ -319,6 +343,7 @@ class AgentBackedChatRepository(
                 id = clientMessageId, role = ChatRole.USER, text = userText,
                 createdAtMillis = System.currentTimeMillis(),
                 delivery = com.openapi.feature.chat.domain.model.DeliveryStatus.SENT,
+                turnId = receipt.turnId?.takeIf { mapped == com.openapi.feature.chat.domain.model.SteerDisposition.STARTED && it.isNotBlank() },
             ),
         )
         com.openapi.feature.chat.domain.model.SteerResult(
@@ -354,10 +379,11 @@ class AgentBackedChatRepository(
             assistantLocalId = assistantId,
             userMessageId = userServerId?.takeIf { it > 0 }?.toString(),
             persist = { fullText -> persistTurn(sessionId, null, null, false, fullText) },
-            persistWithAssistantId = { fullText, assistantId ->
-                persistTurn(sessionId, null, null, false, fullText, assistantId)
+            persistConfirmed = { fullText, assistantId, turnId ->
+                persistTurn(sessionId, null, null, false, fullText, assistantId, turnId)
             },
             skipTurnId = skipTurnId,
+            requireUserProof = expectedTurnId == null,
         )
     }
 

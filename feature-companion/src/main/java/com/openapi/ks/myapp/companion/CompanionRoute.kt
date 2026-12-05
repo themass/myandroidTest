@@ -191,7 +191,9 @@ fun CompanionRoute(
     )
     LaunchedEffect(initialDraft) {
         if (!initialDraft.isNullOrBlank()) {
-            chatViewModel.onInputChange(initialDraft)
+            val existing = chatViewModel.state.value.input
+            chatViewModel.onInputChange(if (existing.isBlank()) initialDraft else "$existing\n\n$initialDraft")
+            page = CompanionPage.CHAT
             onDraftConsumed()
         }
     }
@@ -496,9 +498,7 @@ fun CompanionRoute(
         var fxPanelOpen by rememberSaveable { mutableStateOf(false) }
         // 点选一次性特效后把面板收成一条预览条：动作只有 1~2 秒，面板不收起时
         // 人物下半身和字幕被 260dp 的滚动区挡住（用户 2026-12-04「点了很多看不见」）。
-        var fxPreview by remember { mutableStateOf<com.openapi.feature.companion.fx.FxOption?>(null) }
         val reducedMotion = rememberReducedMotion()
-        var fxLoopAssetId by remember { mutableStateOf<String?>(null) }
         var fxStickers by remember { mutableStateOf<List<HerAssetItem>>(emptyList()) }
         var fxStickersLoading by remember { mutableStateOf(false) }
         var fxStickersFailed by remember { mutableStateOf(false) }
@@ -598,6 +598,10 @@ fun CompanionRoute(
         // Live2D 多形象（用户 2026-11-23「demo里有好几个形象，是否可以都集成建立可切换」）：
         // 偏好持久化，托盘「换形象」行在设备上真实存在的模型里循环。
         var live2dModel by remember { mutableStateOf(dhPrefs.live2dModel) }
+        var fxPreview by remember(characterId, stageChoice, callStage, live2dModel) { mutableStateOf<com.openapi.feature.companion.fx.FxOption?>(null) }
+        var fxLoopAssetId by remember(characterId, stageChoice, callStage, live2dModel) { mutableStateOf<String?>(null) }
+        var fxGestureBaseline by remember(characterId, stageChoice, callStage, live2dModel) { mutableStateOf(uiState.gestureSeq) }
+        val fxGestureSeq = com.openapi.feature.companion.fx.fxStageGestureSeq(uiState.gestureSeq, fxGestureBaseline)
         var demoSmileEnabled by rememberSaveable { mutableStateOf(false) }
         var demoCapeEnabled by rememberSaveable { mutableStateOf(false) }
         // 当前在岗的引擎实例快照（LabHost 在切引擎/切形象时更新，销毁时回 null）。
@@ -1003,7 +1007,7 @@ fun CompanionRoute(
                             // 与数字人同一条 gestureSeq 订阅与叠加层，不另起总线。
                             com.openapi.feature.companion.fx.LottieFxLayer(
                                 gestureId = uiState.gesture,
-                                gestureSeq = uiState.gestureSeq,
+                                gestureSeq = fxGestureSeq,
                                 reducedMotion = reducedMotion,
                                 particles = waveOptions.particles,
                                 loopAssetId = fxLoopAssetId,
@@ -1059,7 +1063,7 @@ fun CompanionRoute(
                             simpleFallback = if (avatarFiles == null) layeredPack else null,
                             // 特效层：订阅既有 gesture/gestureSeq（cmp.cue → Gesture），不另起总线。
                             gestureId = uiState.gesture,
-                            gestureSeq = uiState.gestureSeq,
+                            gestureSeq = fxGestureSeq,
                             particles = waveOptions.particles,
                             // FX 面板的氛围循环槽（面板显示与画面同一份状态；再点清槽=停）。
                             fxLoopAssetId = fxLoopAssetId,
@@ -1123,7 +1127,7 @@ fun CompanionRoute(
         )
 
         // FX 面板（OpenDesign 03 #overlay，正式入口）。点击语义全部走 fxRowAction：
-        // 氛围 PLAY=发一次 gesture 起头 + 置循环槽（画面持续循环），STOP=清槽即停
+        // 氛围 PLAY=置循环槽（画面持续循环），STOP=仅清除循环槽
         // （投诉「再点一次不消失」）；事件类每次 REPLAY；不可用行 NONE（行上已写原因）。
         if (fxPanelOpen) {
             FxPanelSheet(
@@ -1141,7 +1145,6 @@ fun CompanionRoute(
                     when (fxRowAction(option.assetId, fxLoopAssetId, option.enabled)) {
                         FxRowAction.PLAY -> {
                             fxLoopAssetId = option.assetId
-                            option.gestureId?.let { chatViewModel.emitStageGesture(it) }
                         }
                         FxRowAction.STOP -> fxLoopAssetId = null
                         FxRowAction.REPLAY -> {

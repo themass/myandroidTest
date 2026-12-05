@@ -57,8 +57,8 @@ internal class ReplyStreamer(
 
     /**
      * A40：登记一个「插话」后要接住的回合。两种裁决两种锁扣：
-     * - `queued`：回执带的 turn_id 是**当时正在跑**的那条回合（要跳过它，认之后出现的
-     *   第一条别的回合）→ 传 [skipTurnId]；
+     * - `queued`：回执带的 turn_id 是**当时正在跑**的那条回合 → 传 [skipTurnId]；
+     *   新回合还必须由事件中的 user_message_ids 证明归属。
      * - `started`：这条输入自己开了新回合，回执直接带它的 id → 传 [expectedTurnId]。
      */
     fun noteCaughtTurn(
@@ -117,7 +117,8 @@ internal class ReplyStreamer(
     ) {
         val snapshot = state.value
         // 本轮是否会新建会话（请求时还没有当前会话）：结束后要同步会话列表
-        val startsNewSession = repository.currentSessionId() <= 0L
+        val turnSessionId = repository.currentSessionId().takeIf { it > 0L }
+        val startsNewSession = turnSessionId == null
         val existing = replaceKey?.let { key -> snapshot.messages.firstOrNull { it.key == key } }
         val placeholder = existing?.copy(text = "", pending = true) ?: newPlaceholder()
         state.update { current ->
@@ -130,9 +131,8 @@ internal class ReplyStreamer(
         }
         userMessageId?.let { setDelivery(it, DeliveryStatus.SENDING) }
 
-        replyJob = scope.launch {
-            val events = if (regenerate) {
-                repository.regenerateStream(repository.currentSessionId(), snapshot.selectedCharacterId, snapshot.selectedRole?.id)
+        val events = if (regenerate) {
+                repository.regenerateStream(turnSessionId ?: 0L, snapshot.selectedCharacterId, snapshot.selectedRole?.id)
             } else {
                 sendMessage(
                     text.orEmpty(),
@@ -144,7 +144,8 @@ internal class ReplyStreamer(
                     location = location,
                 )
             }
-            runTurn(events, placeholder, existing, userMessageId, startsNewSession, syncAfter)
+        replyJob = scope.launch {
+            runTurn(events, placeholder, existing, userMessageId, startsNewSession, syncAfter, turnSessionId)
         }
     }
 
@@ -162,8 +163,10 @@ internal class ReplyStreamer(
         userMessageId: String?,
         startsNewSession: Boolean,
         syncAfter: Boolean,
+        turnSessionId: Long?,
     ) {
             val buffer = StringBuilder()
+            val received = StringBuilder()
             var ended = false
             var failed = false
             var cancelled = false
@@ -171,6 +174,8 @@ internal class ReplyStreamer(
             var serverUserId: String? = null
             var errorUserId: String? = null
             var fullText: String? = null
+            var confirmedTurnId: String? = null
+            var resolvedSessionId = turnSessionId
 
             val reveal = launch {
                 while (true) {
@@ -189,18 +194,30 @@ internal class ReplyStreamer(
             try {
                 events.collect { event ->
                         when (event) {
-                            is ChatStreamEvent.Delta -> buffer.append(event.text)
+                            is ChatStreamEvent.SessionResolved -> {
+                                if (resolvedSessionId == null && event.sessionId > 0L) resolvedSessionId = event.sessionId
+                            }
+                            is ChatStreamEvent.Delta -> {
+                                buffer.append(event.text)
+                                received.append(event.text)
+                                event.turnId?.let { turn ->
+                                    confirmedTurnId = turn
+                                    updateByKey(placeholder.key) { it.copy(turnId = turn) }
+                                }
+                            }
                             is ChatStreamEvent.Restarted -> {
                                 // A40：服务端把这条回合并入新输入后原地重跑（turn.restarted）。
                                 // 重跑后服务端只发新一轮的 delta，done 的 fullText 也只含新一轮：
                                 // 已显示/已缓冲的旧半截必须作废，不能拼接成「回复重复一遍」。
                                 buffer.setLength(0)
+                                received.setLength(0)
                                 updateByKey(placeholder.key) { it.copy(text = "") }
                             }
                             is ChatStreamEvent.Done -> {
                                 serverId = event.assistantId
                                 serverUserId = event.userId
                                 fullText = event.fullText
+                                confirmedTurnId = event.turnId
                             }
                             is ChatStreamEvent.Cancelled -> {
                                 cancelled = true
@@ -226,16 +243,17 @@ internal class ReplyStreamer(
                 // 慢网络下表现为「按了停止但界面还在生成」。
                 reveal.cancel()
                 val kept = finishStoppedLocally(placeholder.key, buffer.toString())
+                    ?: placeholder.takeIf { resolvedSessionId != null && repository.currentSessionId() != resolvedSessionId && received.isNotEmpty() }
+                        ?.copy(text = received.toString(), pending = false, interrupted = true, turnId = confirmedTurnId)
                 // 停止时一个字都没收到：用户消息标成未发出（可点重试），不当作已发送
                 userMessageId?.let { setDelivery(it, if (kept != null) DeliveryStatus.SENT else DeliveryStatus.FAILED) }
                 // 服务端会保存已生成的部分，但这里拿不到正式 id：兜底拉一页历史
-                if (syncAfter) scope.launch { reconcile() }
-                if (startsNewSession) scope.launch { syncSessions() }
-                // 保留的内容交给服务端（失败只记日志，见 persistStopped）；NonCancellable 里做：
-                // 取消后的第一个挂起点会再次抛出取消，吞掉收尾是对整个协程系统撒谎（整改清单 P3-20）。
-                if (kept != null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { persistStopped(kept) }
+                // 先落盘再对齐：界面已同步定格，慢 IO 不会阻塞首帧。
+                val saved = kept == null || kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    persistStopped(kept, resolvedSessionId)
                 }
+                if (syncAfter && saved) scope.launch { reconcile() }
+                if (startsNewSession) scope.launch { syncSessions() }
                 // A43-#9：停止后**不再弹底部提示**（设计 20261126 §5）。一个字都没收到时
                 // 用户看到的可重试入口在气泡自己的 delivery 标（FAILED → 点重试），
                 // 底部那条「已停止，消息未发出」是重复提示，删。看门狗/409 那两句
@@ -257,24 +275,27 @@ internal class ReplyStreamer(
                 // sending=true、气泡 pending=true。这里按同一套本地收尾定格：
                 // 收到过 Done 就直接展示服务端全文，否则定格已显示 + 缓冲区剩余。
                 val kept = finishRevealStopped(placeholder.key, fullText, buffer.toString(), serverId)
+                    ?: placeholder.takeIf { resolvedSessionId != null && repository.currentSessionId() != resolvedSessionId && (fullText ?: received.toString()).isNotEmpty() }
+                        ?.copy(id = serverId ?: placeholder.id, text = fullText ?: received.toString(), pending = false,
+                            interrupted = serverId == null, turnId = confirmedTurnId)
                 val serverKnown = serverId ?: serverUserId
                 userMessageId?.let { setDelivery(serverKnown ?: it, if (kept != null) DeliveryStatus.SENT else DeliveryStatus.FAILED) }
-                if (syncAfter && serverId == null) scope.launch { reconcile() }
-                if (startsNewSession) scope.launch { syncSessions() }
-                if (kept != null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { persistStopped(kept) }
+                val saved = kept == null || kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    persistStopped(kept, resolvedSessionId)
                 }
+                if (syncAfter && serverId == null && saved) scope.launch { reconcile() }
+                if (startsNewSession) scope.launch { syncSessions() }
                 throw e
             }
 
             // 流正常结束但一个字都没有：撤掉占位气泡，给提示，用户消息标成可重试
-            val emptyReply = !failed && !cancelled && fullText.isNullOrEmpty() && buffer.isEmpty()
+            val emptyReply = !failed && !cancelled && fullText.isNullOrEmpty() && received.isEmpty()
             state.update { current ->
                 current.copy(
                     messages = current.messages.mapNotNull { m ->
                         when {
                             // 用户气泡：拿到正式 id 就直接替换（编辑、删除用它）
-                            m.id == userMessageId && (serverUserId ?: errorUserId) != null -> m.copy(id = (serverUserId ?: errorUserId)!!)
+                            m.id == userMessageId && (serverUserId ?: errorUserId) != null -> m.copy(id = (serverUserId ?: errorUserId)!!, turnId = confirmedTurnId ?: m.turnId)
                             m.key != placeholder.key -> m
                             // 出错或空回复且一个字都没收到：撤掉占位气泡；已经有内容就保留
                             // 重新生成失败：恢复原来的回复，不能把用户已经看到的内容删掉
@@ -284,6 +305,7 @@ internal class ReplyStreamer(
                                 text = fullText ?: m.text,
                                 pending = false,
                                 interrupted = m.interrupted || cancelled,
+                                turnId = confirmedTurnId ?: m.turnId,
                             )
                         }
                     },
@@ -303,7 +325,13 @@ internal class ReplyStreamer(
             }
             userMessageId?.let { setDelivery(serverUserId ?: errorUserId ?: it, if (failed || emptyReply || truncated) DeliveryStatus.FAILED else DeliveryStatus.SENT) }
             // 正常路径靠 done 帧里的正式 id，不再每轮拉历史；只有缺 id（失败、没有 done 帧、空回复）时兜底拉一页
-            if (syncAfter && (failed || serverId == null)) reconcile()
+            val partial = if (failed || truncated) {
+                state.value.messages.firstOrNull { it.key == placeholder.key && it.text.isNotBlank() }
+                    ?: placeholder.takeIf { resolvedSessionId != null && repository.currentSessionId() != resolvedSessionId && received.isNotEmpty() }
+                        ?.copy(text = received.toString(), pending = false, turnId = confirmedTurnId)
+            } else null
+            val savedPartial = partial == null || persistStopped(partial.copy(interrupted = true), resolvedSessionId)
+            if (syncAfter && (failed || serverId == null) && savedPartial) reconcile()
             if (startsNewSession) syncSessions()
 
             // 一轮结束，先接服务端排空开的新回合（若有待接记录）。
@@ -319,7 +347,7 @@ internal class ReplyStreamer(
                 val placeholder = newPlaceholder()
                 state.update { it.copy(messages = it.messages + placeholder, sending = true, streaming = true) }
                 val events = repository.takeCaughtTurn(sid, caught.skipTurnId, caught.userServerId, caught.expectedTurnId)
-                runTurn(events, placeholder, null, user?.id ?: caught.bubbleId, false, syncAfter = true)
+                runTurn(events, placeholder, null, user?.id ?: caught.bubbleId, false, syncAfter = true, turnSessionId = sid)
                 return
             }
 
@@ -386,8 +414,17 @@ internal class ReplyStreamer(
     }
 
     /** 定格的内容交给服务端（服务端会保存已生成的部分；这里拿不到正式 id，靠兜底拉历史对齐）。 */
-    private suspend fun persistStopped(kept: ChatMessage) {
-        repository.saveMessage(repository.currentSessionId(), kept)
+    private suspend fun persistStopped(kept: ChatMessage, sessionId: Long?): Boolean {
+        if (sessionId == null) return false
+        return try {
+            repository.saveMessage(sessionId, kept)
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("ChatViewModel", "failed to persist partial reply", e)
+            false
+        }
     }
 
     /**

@@ -137,6 +137,232 @@ class ReplyStreamerStreamTest {
     }
 
     @Test
+    fun stoppedDraftIsSavedToOriginalSessionAfterSwitch() {
+        val repo = FakeChatRepository().apply {
+            streamFlow = flow {
+                emit(ChatStreamEvent.SessionResolved(99L))
+                emit(ChatStreamEvent.Delta("a", "partial"))
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val savedSessions = mutableListOf<Long>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) { savedSessions += sessionId }
+        }
+        val state = MutableStateFlow(ChatUiState(messages = listOf(user()), sessionId = 1L))
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, state, scope, SendMessageUseCase(recording),
+            attachmentActive = { false }, reconcile = {}, syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        streamer.cancel()
+        repo.current = 2L
+        scope.advanceUntilIdle()
+        assertEquals(listOf(1L), savedSessions)
+    }
+
+    @Test
+    fun newSessionStoppedDraftUsesResolvedSessionId() {
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow {
+                emit(ChatStreamEvent.SessionResolved(73L))
+                emit(ChatStreamEvent.Delta("a", "partial"))
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val saved = mutableListOf<Long>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) { saved += sessionId }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = {}, syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        streamer.cancel()
+        scope.advanceUntilIdle()
+        assertEquals(listOf(73L), saved)
+    }
+
+    @Test
+    fun newSessionCreatedAfterSelectionChangesStillOwnsStoppedDraft() {
+        val created = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow {
+                created.await()
+                emit(ChatStreamEvent.SessionResolved(73L))
+                emit(ChatStreamEvent.Delta("a", "partial"))
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val saved = mutableListOf<Long>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) { saved += sessionId }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val state = MutableStateFlow(ChatUiState(messages = listOf(user())))
+        val streamer = ReplyStreamer(recording, state, scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = {}, syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        repo.current = 99L
+        state.value = ChatUiState(sessionId = 99L, messages = emptyList())
+        created.complete(Unit)
+        scope.runCurrent()
+        streamer.cancel()
+        scope.advanceUntilIdle()
+        assertEquals(listOf(73L), saved)
+    }
+
+    @Test
+    fun stoppedDraftWithUnknownInitialSessionIsNotStoredInAnotherSession() {
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow { emit(ChatStreamEvent.Delta("a", "partial")); kotlinx.coroutines.awaitCancellation() }
+        }
+        val savedSessions = mutableListOf<Long>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) { savedSessions += sessionId }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = {}, syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        streamer.cancel()
+        repo.current = 2L
+        scope.advanceUntilIdle()
+        assertTrue(savedSessions.isEmpty())
+    }
+
+    @Test
+    fun failedPartialReplyIsSavedBeforeReconcileUsingResolvedSession() {
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow {
+                emit(ChatStreamEvent.SessionResolved(73L))
+                emit(ChatStreamEvent.Delta("a", "partial", "turn-1"))
+                emit(ChatStreamEvent.Error("offline"))
+            }
+        }
+        val actions = mutableListOf<String>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) {
+                actions += "save:$sessionId:${message.text}:${message.turnId}"
+            }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = { actions += "reconcile" },
+            syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.advanceUntilIdle()
+        assertEquals(listOf("save:73:partial:turn-1", "reconcile"), actions)
+    }
+
+    @Test
+    fun failedPartialReplyCanBeRecoveredFromLocalHistory() {
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow {
+                emit(ChatStreamEvent.SessionResolved(73L))
+                emit(ChatStreamEvent.Delta("a", "partial", "turn-1"))
+                emit(ChatStreamEvent.Error("offline"))
+            }
+        }
+        val cache = mutableMapOf<Long, MutableList<ChatMessage>>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) {
+                cache.getOrPut(sessionId) { mutableListOf() }.add(message)
+            }
+            override suspend fun localDraftReplies(sessionId: Long): List<ChatMessage> = cache[sessionId].orEmpty()
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val state = MutableStateFlow(ChatUiState(messages = listOf(user())))
+        val streamer = ReplyStreamer(recording, state, scope, SendMessageUseCase(recording),
+            attachmentActive = { false }, reconcile = {}, syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.advanceUntilIdle()
+        val history = HistoryActions(recording, state, scope, isInFlight = { false }, strings = FakeChatStrings())
+        val restored = kotlinx.coroutines.runBlocking { history.mergePending(emptyList(), 73L) }
+        assertEquals("partial", restored.single().text)
+        assertEquals("turn-1", restored.single().turnId)
+    }
+
+    @Test
+    fun stopPersistsBeforeReconcile() {
+        val repo = FakeChatRepository().apply {
+            streamFlow = flow { emit(ChatStreamEvent.Delta("a", "partial")); kotlinx.coroutines.awaitCancellation() }
+        }
+        val actions = mutableListOf<String>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) {
+                kotlinx.coroutines.delay(10)
+                actions += "save:$sessionId"
+            }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = { actions += "reconcile" },
+            syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        streamer.cancel()
+        scope.advanceUntilIdle()
+        assertEquals(listOf("save:1", "reconcile"), actions)
+    }
+
+    @Test
+    fun truncatedPartialIsSavedBeforeReconcile() {
+        val repo = FakeChatRepository().apply {
+            current = 0L
+            streamFlow = flow {
+                emit(ChatStreamEvent.SessionResolved(73L))
+                emit(ChatStreamEvent.Delta("a", "partial"))
+            }
+        }
+        val actions = mutableListOf<String>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) { actions += "save:$sessionId:${message.text}" }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = { actions += "reconcile" },
+            syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.advanceUntilIdle()
+        assertEquals(listOf("save:73:partial", "reconcile"), actions)
+    }
+
+    @Test
+    fun stopAfterDoneWhileRevealingSavesBeforeReconcile() {
+        val repo = FakeChatRepository().apply {
+            streamFlow = flow {
+                emit(ChatStreamEvent.Delta("a", "partial"))
+                emit(ChatStreamEvent.Done(null, null, "partial"))
+            }
+        }
+        val actions = mutableListOf<String>()
+        val recording = object : com.openapi.feature.chat.domain.repository.ChatRepository by repo {
+            override suspend fun saveMessage(sessionId: Long, message: ChatMessage) {
+                kotlinx.coroutines.delay(10)
+                actions += "save:$sessionId"
+            }
+        }
+        val scope = TestScope(StandardTestDispatcher())
+        val streamer = ReplyStreamer(recording, MutableStateFlow(ChatUiState(messages = listOf(user()))), scope,
+            SendMessageUseCase(recording), attachmentActive = { false }, reconcile = { actions += "reconcile" },
+            syncSessions = {}, strings = FakeChatStrings())
+        streamer.stream("问", userMessageId = "user-1", persistUser = true)
+        scope.runCurrent()
+        streamer.cancel()
+        scope.advanceUntilIdle()
+        assertEquals(listOf("save:1", "reconcile"), actions)
+    }
+
+    @Test
     fun stopAfterSomeDeltasKeepsAssistantTextAndUserSent() {        val flow = flow {
             emit(ChatStreamEvent.Delta("mid", "ABCXYZ"))
             kotlinx.coroutines.awaitCancellation()

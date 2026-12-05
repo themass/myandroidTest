@@ -2,6 +2,8 @@ package com.openapi.feature.video.screening
 
 import android.annotation.SuppressLint
 import android.util.Log
+import android.widget.Toast
+import com.google.gson.JsonParser
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -137,7 +141,7 @@ internal data class TextArticleRef(
     val id: Long,
     val title: String,
     val fileUrl: String,
-)
+) : java.io.Serializable
 
 @Composable
 private fun TextHubPicker(
@@ -259,6 +263,10 @@ private fun TextArticleReader(
     onChatAboutArticle: ((title: String, excerpt: String) -> Unit)? = null,
 ) {
     val retryScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var bodyView by remember(ref.id) { mutableStateOf<WebView?>(null) }
+    var selectedExcerpt by rememberSaveable(ref.id) { mutableStateOf<String?>(null) }
+    var scrollY by rememberSaveable(ref.id) { mutableIntStateOf(0) }
     var html by remember(ref.id) { mutableStateOf<String?>(null) }
     var err by remember(ref.id) { mutableStateOf<String?>(null) }
     var loading by remember(ref.id) { mutableStateOf(true) }
@@ -289,9 +297,24 @@ private fun TextArticleReader(
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回目录") }
             Text(ref.title, Modifier.weight(1f), color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // 读完一段想接着聊时，一步进入和角色的对话；正文还在本页背后，返回即原位置。
             if (onChatAboutArticle != null && html != null) {
-                TextButton(onClick = { onChatAboutArticle(ref.title, htmlExcerpt(html!!)) }) {
+                TextButton(onClick = {
+                    val view = bodyView
+                    if (view == null) {
+                        Toast.makeText(context, "请先选中要讨论的文字", Toast.LENGTH_SHORT).show()
+                    } else {
+                        view.evaluateJavascript("window.getSelection().toString()") { value ->
+                            if (bodyView === view && view.isAttachedToWindow) {
+                                val selection = decodeArticleSelection(value)
+                                if (selection == null) {
+                                    Toast.makeText(context, "请先选中要讨论的文字", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    selectedExcerpt = selection
+                                }
+                            }
+                        }
+                    }
+                }) {
                     Text("和角色聊这篇", color = White, fontSize = 13.sp)
                 }
             }
@@ -299,10 +322,43 @@ private fun TextArticleReader(
         when {
             loading -> ListSkeleton(rows = 4, rowHeight = 120.dp)
             err != null -> FeedError(err, { retryScope.launch { fetch() } })
-            html != null -> TextHtmlBody(html!!, onSwipeBack = onBack)
+            html != null -> TextHtmlBody(
+                html!!, onSwipeBack = onBack, onViewChanged = { bodyView = it },
+                initialScrollY = scrollY, onScrollYChanged = { scrollY = it },
+            )
         }
     }
+    selectedExcerpt?.let { excerpt ->
+        AlertDialog(
+            onDismissRequest = { selectedExcerpt = null },
+            title = { Text("聊聊《${ref.title}》") },
+            text = {
+                OutlinedTextField(
+                    value = excerpt,
+                    onValueChange = { selectedExcerpt = it },
+                    label = { Text("选中的文字") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = excerpt.isNotBlank(),
+                    onClick = {
+                        selectedExcerpt = null
+                        onChatAboutArticle?.invoke(ref.title, excerpt)
+                    },
+                ) { Text("继续") }
+            },
+            dismissButton = { TextButton(onClick = { selectedExcerpt = null }) { Text("取消") } },
+        )
+    }
 }
+
+internal fun decodeArticleSelection(value: String?): String? = runCatching {
+    val json = JsonParser.parseString(value ?: return null)
+    if (!json.isJsonPrimitive || !json.asJsonPrimitive.isString) null
+    else json.asString.takeUnless { it.isBlank() }
+}.getOrNull()
 
 private const val TAG_BODY = "ScreeningTextBody"
 
@@ -418,13 +474,31 @@ internal fun lazyLoadImages(body: String): String =
         } ?: tag
     }
 
+internal class ArticleScrollRestore(private val savedY: Int) {
+    private var ready = false
+
+    fun onPageReady(): Int? {
+        if (ready) return null
+        ready = true
+        return savedY.coerceAtLeast(0)
+    }
+
+    fun onScroll(y: Int): Int? = if (ready) y.coerceAtLeast(0) else null
+}
+
 @Composable
-private fun TextHtmlBody(html: String, onSwipeBack: () -> Unit) {
+private fun TextHtmlBody(
+    html: String,
+    onSwipeBack: () -> Unit,
+    onViewChanged: (WebView?) -> Unit,
+    initialScrollY: Int,
+    onScrollYChanged: (Int) -> Unit,
+) {
     val context = LocalContext.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     // 右滑关闭的阈值从 dp 换算成 px，判定本身是纯函数（articleSwipeCloses）。
     val minDistancePx = with(density) { ARTICLE_SWIPE_MIN_DP.dp.toPx() }
-    AndroidView(
+    key(html) { AndroidView(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(PAPER_RGB))
@@ -432,7 +506,13 @@ private fun TextHtmlBody(html: String, onSwipeBack: () -> Unit) {
                 detectSwipeBack(minDistancePx, minVelocityPx = MIN_FLING_PX_PER_S, onSwipe = onSwipeBack)
             },
         factory = {
-            WebView(context).apply {
+            val scrollRestore = ArticleScrollRestore(initialScrollY)
+            object : WebView(context) {
+                override fun onScrollChanged(left: Int, top: Int, oldLeft: Int, oldTop: Int) {
+                    super.onScrollChanged(left, top, oldLeft, oldTop)
+                    scrollRestore.onScroll(top)?.let(onScrollYChanged)
+                }
+            }.apply {
                 // 纸面白而不是透明：深色屏幕上透明=黑底，而帖子正文没声明颜色（天生黑字）。
                 setBackgroundColor(PAPER_RGB.toInt())
                 // JS 开回来（A40「文章页图片经常没有」，修 1312b454 的一刀切）：
@@ -453,22 +533,40 @@ private fun TextHtmlBody(html: String, onSwipeBack: () -> Unit) {
                 // 又可能带上本机标识；锚点跳转同样不影响（页面内容是自包含的）。
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        super.onPageFinished(view, url)
+                        val restore = {
+                            view.post {
+                                if (view.isAttachedToWindow) {
+                                    scrollRestore.onPageReady()?.let { view.scrollTo(0, it) }
+                                }
+                            }
+                            Unit
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= 23) {
+                            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) = restore()
+                            })
+                        } else {
+                            restore()
+                        }
+                    }
                 }
+                // 只在创建时加载，确认框等状态变化不能重置选区和滚动位置。
+                loadDataWithBaseURL(TEXT_BODY_BASE_URL, articleBodyHtml(html), "text/html", "utf-8", null)
+                onViewChanged(this)
             }
-        },
-        update = { view ->
-            // base 传站点根（A40）：null base 下帖子相对地址（/data/attachment/…、static/…）
-            // 解析不出来，图片请求直接被 Chromium 丢；论坛根就是这些路径的家。
-            view.loadDataWithBaseURL(TEXT_BODY_BASE_URL, articleBodyHtml(html), "text/html", "utf-8", null)
         },
         // 离页时把 WebView 从窗口解绑再销毁：只靠 GC 收 WebView 会在「大量文字+图片」
         // 的页面上留驻渲染内存（反复进出文章页后崩溃的正路之一）。
         onRelease = { view ->
+            onViewChanged(null)
             view.stopLoading()
             (view.parent as? android.view.ViewGroup)?.removeView(view)
             view.destroy()
         },
-    )
+    ) }
 }
 
 /** 右滑关闭文章页的滑动阈值：横向位移至少这么多 dp。 */

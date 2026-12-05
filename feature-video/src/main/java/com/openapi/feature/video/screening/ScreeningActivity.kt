@@ -107,11 +107,11 @@ internal fun ScreeningTheme(content: @Composable () -> Unit) {
  * 这里不该有个把用户扔出首页的箭头。
  */
 @Composable
-fun ScreeningRoute(onBack: (() -> Unit)? = null) {
+fun ScreeningRoute(onBack: (() -> Unit)? = null, onChatAboutArticle: ((String, String) -> Unit)? = null) {
     val host = checkNotNull(LocalActivity.current as? ComponentActivity) {
         "ScreeningRoute 要挂在 ComponentActivity 里（独立入口或首页标签都是）"
     }
-    ScreeningTheme { ScreeningHome(host, onBack) }
+    ScreeningTheme { ScreeningHome(host, onBack, onChatAboutArticle) }
 }
 
 /**
@@ -129,7 +129,7 @@ internal fun Activity.setScreeningImmersive(on: Boolean) {
 }
 
 @Composable
-private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
+private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?, onChatAboutArticle: ((String, String) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val store = remember { ScreeningFeedStore(activity) }
     val channelStack = remember { mutableStateListOf<LibraryScreen>() }
@@ -139,8 +139,8 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
     }
     var selection by remember { mutableStateOf<ScreeningSource?>(null) }
     var gallery by remember { mutableStateOf(false) }
-    var textHub by remember { mutableStateOf(false) }
-    var textChannel by remember { mutableStateOf<String?>(null) }
+    var textHub by rememberSaveable { mutableStateOf(false) }
+    var textChannel by rememberSaveable { mutableStateOf<String?>(null) }
     var soundHub by remember { mutableStateOf(false) }
     var soundChannel by remember { mutableStateOf<String?>(null) }
     /** 从首页图片卡进图集时带的 `channel=`；null 时图集页直接给空态，不演样例。 */
@@ -370,9 +370,8 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?) {
                     ScreeningText(store, target.channelParam,
                         onExit = back,
                         onOpenWeb = { url, title -> openUrl(url, title) },
-                        // 陪伴对话在首页 Activity：用显式组件串过去，feature 之间不建依赖边。
-                        // 本页留在返回栈上，返回时正文和阅读位置原样还在。
-                        onChatAboutArticle = { title, excerpt ->
+                        // 内嵌首页走页内回调；独立 Activity 沿用跳转，不保证保留阅读位置。
+                        onChatAboutArticle = onChatAboutArticle ?: { title, excerpt ->
                             activity.startActivity(
                                 Intent().apply {
                                     setClassName(activity.packageName, "com.openapi.app.home.HomeActivity")

@@ -71,7 +71,7 @@ internal class HistoryActions(
     suspend fun mergePending(page: List<ChatMessage>, sessionId: Long): List<ChatMessage> {
         val server = pendingDeletions.filter(page)
         val serverIds = server.map { it.id }.toSet()
-        val recovered = repository.localPendingMessages(sessionId)
+        val recovered = pendingDeletions.filter(repository.localPendingMessages(sessionId))
             .filter { it.id !in serverIds }
             .map { m ->
                 if (m.delivery == DeliveryStatus.SENDING && !isInFlight(m.id)) {
@@ -82,9 +82,8 @@ internal class HistoryActions(
                     m
                 }
             }
-        // 服务端历史可能还没收录停止/报错时定格的那条回复：本地草稿要留在屏上，
-        // 同一轮的服务端回复出现后按时间窗对齐，取较长正文并接过正式 id。
-        val drafts = repository.localDraftReplies(sessionId).filter { it.id !in serverIds }
+        // 服务端历史可能尚未收录草稿。缺少可信回合标识时保留，不能凭时间猜测身份。
+        val drafts = pendingDeletions.filter(repository.localDraftReplies(sessionId)).filter { it.id !in serverIds }
         val replyKeep = HistoryMerge.keepReplyDrafts(server, drafts)
         return (replyKeep.servers + recovered + replyKeep.drafts).sortedBy { it.createdAtMillis }
     }

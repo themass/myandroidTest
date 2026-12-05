@@ -65,6 +65,24 @@ class HistoryMergeTest {
     }
 
     @Test
+    fun uniqueTurnAndPrefixIdentifyDraftCandidate() {
+        val draft = assistant("local-a", "hello", 1).copy(turnId = "turn-1")
+        val server = assistant("42", "hello world", 2).copy(turnId = "turn-1")
+        assertEquals(setOf("local-a"), HistoryMerge.replyDraftCandidates(listOf(server), listOf(draft)))
+    }
+
+    @Test
+    fun ambiguousUnknownOrDivergentTurnsNeverIdentifyDraftCandidate() {
+        val draft = assistant("local-a", "hello", 1).copy(turnId = "turn-1")
+        val server = assistant("42", "hello world", 2).copy(turnId = "turn-1")
+        assertTrue(HistoryMerge.replyDraftCandidates(listOf(server, server.copy(id = "43")), listOf(draft)).isEmpty())
+        assertTrue(HistoryMerge.replyDraftCandidates(listOf(server), listOf(draft, draft.copy(id = "local-b"))).isEmpty())
+        assertTrue(HistoryMerge.replyDraftCandidates(listOf(server), listOf(draft.copy(turnId = null))).isEmpty())
+        assertTrue(HistoryMerge.replyDraftCandidates(listOf(server.copy(text = "different")), listOf(draft)).isEmpty())
+        assertTrue(HistoryMerge.replyDraftCandidates(listOf(server.copy(role = ChatRole.USER)), listOf(draft)).isEmpty())
+    }
+
+    @Test
     fun stoppedReplySurvivesStaleHistoryPage() {
         val current = listOf(
             user("srv-u", "讲个故事", 1_000L),
@@ -76,19 +94,18 @@ class HistoryMergeTest {
     }
 
     @Test
-    fun stoppedReplyAlignsWithServerReplyWithoutDuplicating() {
-        val current = listOf(assistant("local-pending-1", "从前有一座山，山里有座庙", 1_500L))
-        val server = listOf(assistant("srv-a", "从前有一座山", 2_000L))
+    fun nearbyServerReplyDoesNotOverwriteUnidentifiedDraft() {
+        val current = listOf(assistant("local-pending-1", "第一轮半截", 1_500L))
+        val server = listOf(assistant("srv-a", "第二轮回复", 2_000L))
         val merged = HistoryMerge.merge(current, server)
-        assertEquals(listOf("srv-a"), merged.map { it.id })
-        assertEquals("从前有一座山，山里有座庙", merged.single().text)
+        assertEquals(listOf("第一轮半截", "第二轮回复"), merged.map { it.text })
     }
 
     @Test
-    fun draftDroppedWhenLaterAssistantTurnProvesItWasSuperseded() {
+    fun laterAssistantTurnDoesNotDeleteUnidentifiedDraft() {
         val current = listOf(assistant("local-pending-1", "半截", 1_000L))
         val server = listOf(assistant("srv-a", "下一轮回复", 1_000L + 200_000L))
         val merged = HistoryMerge.merge(current, server)
-        assertEquals(listOf("srv-a"), merged.map { it.id })
+        assertEquals(listOf("local-pending-1", "srv-a"), merged.map { it.id })
     }
 }

@@ -61,7 +61,10 @@ fun ParticleFxLayer(
 ) {
     var active by remember { mutableStateOf<Pair<StageEffect.Play, Long>?>(null) }
     LaunchedEffect(gestureSeq) {
-        if (gestureSeq == 0L) return@LaunchedEffect
+        if (gestureSeq == 0L) {
+            active = null
+            return@LaunchedEffect
+        }
         val effect = StageEffectMapper.fromGesture(gestureId) as? StageEffect.Play
             ?: return@LaunchedEffect
         // 词表分流：非通道条目归 LottieFxLayer 播，这里直接忽略（同一触发流两看各取所需）。

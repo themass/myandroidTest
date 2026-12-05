@@ -10,6 +10,14 @@ import androidx.compose.runtime.SideEffect
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
@@ -108,6 +116,36 @@ internal enum class HomeTab(@StringRes val label: Int, val icon: ImageVector) {
 }
 
 
+internal class ChannelBackLifecycleOwner(private val parent: Lifecycle) : LifecycleOwner {
+    override val lifecycle = LifecycleRegistry(this)
+    private var visible = false
+    private val observer = LifecycleEventObserver { _, _ -> sync() }
+
+    init {
+        parent.addObserver(observer)
+        sync()
+    }
+
+    fun setVisible(value: Boolean) {
+        visible = value
+        sync()
+    }
+
+    private fun sync() {
+        val parentState = parent.currentState
+        lifecycle.currentState = if (visible || parentState == Lifecycle.State.DESTROYED) parentState
+            else minOf(parentState, Lifecycle.State.CREATED)
+    }
+
+    fun dispose() {
+        parent.removeObserver(observer)
+        lifecycle.currentState = Lifecycle.State.DESTROYED
+    }
+}
+
+internal fun articleReturnTarget(pending: Boolean, tab: HomeTab, drawerOpen: Boolean, profileOpen: Boolean): HomeTab? =
+    if (pending && tab == HomeTab.Companion && !drawerOpen && !profileOpen) HomeTab.Channels else null
+
 @Composable
 fun HomeScreen() {
     var selected by rememberSaveable { mutableIntStateOf(HomeTab.Chat.ordinal) }
@@ -119,6 +157,8 @@ fun HomeScreen() {
     var callLaunchPending by remember { mutableStateOf(false) }
     // 「我的」：从侧边栏进入，从右边滑入的独立页面，可以右滑关闭
     var profilePageOpen by rememberSaveable { mutableStateOf(false) }
+    // 仅在文章交接期间保留频道组合，持有原 WebView 及其滚动位置。
+    var articleReturnPending by rememberSaveable { mutableStateOf(false) }
     val current = HomeTab.entries[selected]
     // 每个标签各自保存 rememberSaveable 状态，切走再切回来输入框里的草稿等不会丢
     val stateHolder = rememberSaveableStateHolder()
@@ -127,6 +167,8 @@ fun HomeScreen() {
 
     val context = LocalContext.current
     val activity = context as ComponentActivity
+    val channelLifecycleOwner = remember(activity) { ChannelBackLifecycleOwner(activity.lifecycle) }
+    DisposableEffect(channelLifecycleOwner) { onDispose { channelLifecycleOwner.dispose() } }
     // singleTask 热启动只换 Intent：监听 onNewIntent，否则 Compose 读不到新的 script_case。
     var launchIntent by remember { mutableStateOf(activity.intent) }
     DisposableEffect(activity) {
@@ -138,22 +180,18 @@ fun HomeScreen() {
     val scriptCharacterId = launchIntent.getStringExtra(HomeActivity.EXTRA_CHARACTER_ID)?.takeIf { it.isNotBlank() }
     // 频道正文「和角色聊这篇」：一次性草稿。进程内 remember（同 callLaunchPending 的理由），
     // 消费即清，回首页不会反复把旧草稿塞回输入框。
-    var channelChatDraft by remember {
-        mutableStateOf(
-            launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)?.let { title ->
-                val excerpt = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT).orEmpty()
-                if (excerpt.isBlank()) "聊聊这篇《$title》" else "聊聊这篇《$title》\n\n$excerpt"
-            },
-        )
-    }
+    var channelChatDraft by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(launchIntent) {
         if (launchIntent.hasExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)) {
-            channelChatDraft = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)?.let { title ->
-                val excerpt = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT).orEmpty()
-                if (excerpt.isBlank()) "聊聊这篇《$title》" else "聊聊这篇《$title》\n\n$excerpt"
+            val title = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)
+            val excerpt = launchIntent.getStringExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT).orEmpty()
+            launchIntent.removeExtra(HomeActivity.EXTRA_CHANNEL_CHAT_TITLE)
+            launchIntent.removeExtra(HomeActivity.EXTRA_CHANNEL_CHAT_EXCERPT)
+            if (title != null) {
+                channelChatDraft = if (excerpt.isBlank()) "聊聊这篇《$title》" else "聊聊这篇《$title》\n\n$excerpt"
+                selected = HomeTab.Companion.ordinal
+                profilePageOpen = false
             }
-            selected = HomeTab.Companion.ordinal
-            profilePageOpen = false
         }
     }
     LaunchedEffect(scriptCaseId) {
@@ -170,6 +208,7 @@ fun HomeScreen() {
     }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    SideEffect { channelLifecycleOwner.setVisible(current == HomeTab.Channels && !profilePageOpen && !drawerState.isOpen) }
     val scope = rememberCoroutineScope()
     val openDrawer: () -> Unit = {
         profile = entries.profile(context)
@@ -184,8 +223,12 @@ fun HomeScreen() {
         profilePageOpen = profilePageOpen,
         currentTab = current,
     )
-    BackHandler(enabled = backStep != HomeBackStep.NONE) {
-        when (backStep) {
+    val articleBackTarget = articleReturnTarget(articleReturnPending, current, drawerState.isOpen, profilePageOpen)
+    BackHandler(enabled = backStep != HomeBackStep.NONE || articleBackTarget != null) {
+        if (articleBackTarget != null) {
+            selected = articleBackTarget.ordinal
+            articleReturnPending = false
+        } else when (backStep) {
             HomeBackStep.DRAWER -> scope.launch { drawerState.close() }
             HomeBackStep.PROFILE_PAGE -> profilePageOpen = false
             HomeBackStep.TAB_TO_CHAT -> selected = HomeTab.Chat.ordinal
@@ -240,7 +283,12 @@ fun HomeScreen() {
                             selected = tab == current && !(tab == HomeTab.Profile && profilePageOpen),
                             onClick = {
                                 scope.launch { drawerState.close() }
-                                if (tab == HomeTab.Profile) profilePageOpen = true else selected = tab.ordinal
+                                if (tab == HomeTab.Profile) {
+                                    profilePageOpen = true
+                                } else {
+                                    if (tab != HomeTab.Companion) articleReturnPending = false
+                                    selected = tab.ordinal
+                                }
                             },
                             colors = DrawerItemColors,
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -261,6 +309,7 @@ fun HomeScreen() {
                                     selected = current == HomeTab.Channels,
                                     onClick = {
                                         selected = HomeTab.Channels.ordinal
+                                        articleReturnPending = false
                                         scope.launch { drawerState.close() }
                                     },
                                     colors = DrawerItemColors,
@@ -364,7 +413,22 @@ fun HomeScreen() {
                     // 导航栏等边距已由 Scaffold 处理，子页面的 safeDrawingPadding 只需要再处理键盘
                     .consumeWindowInsets(applied),
             ) {
-                stateHolder.SaveableStateProvider(current.name) {
+                if (current == HomeTab.Channels || articleReturnPending) {
+                    val channelModifier = if (current == HomeTab.Channels) Modifier else Modifier.alpha(0f).clearAndSetSemantics { }
+                    Box(channelModifier.fillMaxSize()) {
+                        stateHolder.SaveableStateProvider(HomeTab.Channels.name) {
+                            CompositionLocalProvider(LocalLifecycleOwner provides channelLifecycleOwner) {
+                                ChannelsHub { title, excerpt ->
+                                    channelChatDraft = "聊聊这篇《$title》\n\n$excerpt"
+                                    articleReturnPending = true
+                                    profilePageOpen = false
+                                    selected = HomeTab.Companion.ordinal
+                                }
+                            }
+                        }
+                    }
+                }
+                if (current != HomeTab.Channels) stateHolder.SaveableStateProvider(current.name) {
                     when (current) {
                         HomeTab.Chat -> ChatRoute(
                             onMenuClick = openDrawer,
@@ -401,7 +465,7 @@ fun HomeScreen() {
                                 )
                             },
                         )
-                        HomeTab.Channels -> ChannelsHub()
+                        HomeTab.Channels -> Unit
                         HomeTab.AgentChat -> AgentChatEntry()
                         HomeTab.Profile -> Unit // 「我的」由右侧覆盖页显示
                     }

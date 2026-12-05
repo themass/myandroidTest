@@ -64,6 +64,7 @@ object ChatLogMapper {
 
     /** 发送状态：只有非「已发送」才写入（旧数据没有这个字段，读取时视为已发送）。 */
     private const val FIELD_DELIVERY = "delivery"
+    private const val FIELD_TURN_ID = "turn_id"
 
     /**
      * 图片 content 的取值标记：这条图只存在服务端对象存储（无本机文件），
@@ -154,6 +155,7 @@ object ChatLogMapper {
             videos = videos,
             location = location,
             delivery = delivery,
+            turnId = (json?.opt(FIELD_TURN_ID) as? String)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -323,6 +325,7 @@ object ChatLogMapper {
                 }
             }
         }
+        message.turnId?.takeIf { it.isNotBlank() }?.let { json.put(FIELD_TURN_ID, it) }
         if (message.delivery != DeliveryStatus.SENT) json.put(FIELD_DELIVERY, message.delivery.name)
         return json.toString()
     }

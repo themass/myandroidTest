@@ -1,5 +1,7 @@
 package com.openapi.feature.chat.data.mapper
 
+import com.openapi.feature.chat.data.remote.toAgentMessageVo
+import com.openapi.feature.chat.data.remote.toChatMessage
 import com.openapi.feature.chat.domain.model.ChatMessage
 import com.openapi.feature.chat.domain.model.ChatRole
 import com.openapi.feature.chat.domain.model.GeoLocation
@@ -29,6 +31,29 @@ class ChatLogMapperVideoLocationTest {
         rawContent = ChatLogMapper.toRawContent(message),
         createdAtMillis = message.createdAtMillis,
     )
+
+    @Test
+    fun turnIdSurvivesLocalCacheRoundTrip() {
+        val message = ChatMessage(id = "local-1", role = ChatRole.ASSISTANT, text = "draft", createdAtMillis = 1L, turnId = "turn-123")
+        assertEquals("turn-123", roundTrip(message)!!.turnId)
+    }
+
+    @Test
+    fun historyTurnIdSurvivesMappingAndCache() {
+        val json = org.json.JSONObject("""{"id":7,"role":"assistant","content":"reply","turn_id":"turn-9"}""")
+        val message = json.toAgentMessageVo().toChatMessage()
+        assertEquals("turn-9", roundTrip(message)!!.turnId)
+    }
+
+    @Test
+    fun missingNullAndNonStringHistoryTurnIdsRemainUnknown() {
+        for (value in listOf("null", "123", "\"\"", "\"   \"")) {
+            val json = org.json.JSONObject("""{"id":7,"role":"assistant","content":"reply","turn_id":$value}""")
+            assertNull(json.toAgentMessageVo().toChatMessage().turnId)
+        }
+        val json = org.json.JSONObject("""{"id":7,"role":"assistant","content":"reply"}""")
+        assertNull(json.toAgentMessageVo().toChatMessage().turnId)
+    }
 
     @Test
     fun videoMessageRoundTripsNameDurationUploadId() {

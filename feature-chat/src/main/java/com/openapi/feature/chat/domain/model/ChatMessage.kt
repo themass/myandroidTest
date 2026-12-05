@@ -155,6 +155,8 @@ data class ChatMessage(
      * （服务端每次拉历史带回，缓存里再存一份反而会漂）。
      */
     val feedback: String? = null,
+    /** 服务端确认的回合标识；未知时为 null。 */
+    val turnId: String? = null,
 )
 
 /**

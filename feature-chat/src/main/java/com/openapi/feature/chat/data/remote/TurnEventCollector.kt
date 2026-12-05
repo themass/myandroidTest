@@ -19,7 +19,8 @@ internal sealed interface ParsedTurnEvent {
     val turnId: String
 
     /** 已生成的全部文字（订阅/重连时服务端补发，用于对齐断线期间漏掉的尾巴）。 */
-    data class Snapshot(override val turnId: String, val text: String) : ParsedTurnEvent
+    data class Snapshot(override val turnId: String, val text: String, val userIds: Set<String> = emptySet()) : ParsedTurnEvent
+    data class Started(override val turnId: String, val userIds: Set<String>) : ParsedTurnEvent
     data class Delta(override val turnId: String, val delta: String) : ParsedTurnEvent
     data class Done(override val turnId: String, val assistantMessageId: Long) : ParsedTurnEvent
     data class Cancelled(override val turnId: String, val assistantMessageId: Long) : ParsedTurnEvent
@@ -41,9 +42,13 @@ internal sealed interface ParsedTurnEvent {
 /** 把一个 SSE 帧翻译成 [ParsedTurnEvent]；data 不是 JSON 或事件与本轮无关时返回 null。 */
 internal fun parseAgentEvent(frame: AgentSseFrame): ParsedTurnEvent? {
     val obj = runCatching { JSONObject(frame.data) }.getOrNull() ?: return null
-    val turnId = obj.optString("turn_id", "")
+    val turnId = (obj.opt("turn_id") as? String)?.takeIf { it.isNotBlank() }.orEmpty()
+    val ids = obj.optJSONArray("user_message_ids")?.let { a ->
+        (0 until a.length()).mapNotNull { i -> (a.opt(i) as? Number)?.toLong()?.takeIf { it > 0 }?.toString() }.toSet()
+    }.orEmpty()
     return when (frame.event) {
-        "turn.snapshot" -> ParsedTurnEvent.Snapshot(turnId, obj.optString("text", ""))
+        "turn.started" -> ParsedTurnEvent.Started(turnId, ids)
+        "turn.snapshot" -> ParsedTurnEvent.Snapshot(turnId, obj.optString("text", ""), ids)
         "message.delta" -> ParsedTurnEvent.Delta(turnId, obj.optString("delta", ""))
         "message.done" -> ParsedTurnEvent.Done(turnId, obj.optLong("assistant_message_id", 0L))
         "turn.cancelled" -> ParsedTurnEvent.Cancelled(turnId, obj.optLong("assistant_message_id", 0L))
@@ -160,13 +165,15 @@ internal class TurnEventCollector(
         /**
          * A40「接住下一回合」：订阅时这一会话里还有一条**不属于本次收集**的回合在跑
          * （排队插话被服务端收下时返回的正是那条回合的 id）。它的帧全部忽略，
-         * 出现第一个**不同** turn_id 的事件才固定 [matchedTurn]——否则会在别人的回合上
-         * 固定锁扣，真正要接的排空回合反而被当成串台丢掉。
+         * 排空回合必须通过 started/snapshot 的 user_message_ids 确认归属，不能只凭不同 turn_id。
          */
         skipTurnId: String? = null,
+        requireUserProof: Boolean = skipTurnId != null,
+        persistConfirmed: (suspend (String, String?, String?) -> Unit)? = null,
     ) {
         val acc = StringBuilder()
-        var matchedTurn: String? = expectedTurnId
+        var matchedTurn: String? = expectedTurnId?.takeIf { it.isNotBlank() }
+        var confirmedTurn: String? = matchedTurn
         var finished = false
         var errorEmitted = false
         // 新开流时从哪续传：每条帧自带的 id，断点重连时原样带回
@@ -264,7 +271,22 @@ internal class TurnEventCollector(
                                 armWatchdog()
                                 continue
                             }
-                            // 第一次拿到 turn_id 时固定下来，后续只认这一轮，避免并发回合串台。
+                            val userIds = when (ev) {
+                                is ParsedTurnEvent.Started -> ev.userIds
+                                is ParsedTurnEvent.Snapshot -> ev.userIds
+                                else -> emptySet()
+                            }
+                            val provesUser = userMessageId != null && userMessageId in userIds
+                            // 没有 turn_id 的错误属于流级失败，不能因等待排空回合而吞掉。
+                            // 带 turn_id 的错误仍必须匹配已确认的回合，不能拿另一轮的失败串台。
+                            if (ev is ParsedTurnEvent.Errored && ev.turnId.isEmpty()) {
+                                emit(ChatStreamEvent.Error(describe(ev.code), null))
+                                errorEmitted = true
+                                finished = true
+                                continue
+                            }
+                            // 排队回执的 turn_id 属于旧轮；仅用户 id 出现在新轮的启动或快照中才锁定。
+                            if (requireUserProof && matchedTurn == null && !provesUser) continue
                             if (ev.turnId.isNotEmpty() && matchedTurn == null) {
                                 // skipTurnId 的帧先咽掉：那是订阅时才在跑、不属于本次收集的回合。
                                 if (skipTurnId != null && ev.turnId == skipTurnId) {
@@ -274,6 +296,7 @@ internal class TurnEventCollector(
                                 matchedTurn = ev.turnId
                             }
                             val ours = ev.turnId.isNotEmpty() && ev.turnId == matchedTurn
+                            if (ours && provesUser) confirmedTurn = ev.turnId
                             if (!ours) {
                                 // 帧来了但不是本轮（turn_id 对不上）：界面不会动，但这不是没收到。
                                 android.util.Log.d(TRACE_TAG, "frame #$framesSeen ${frame.event} turn=${ev.turnId} IGNORED (matched=$matchedTurn)")
@@ -291,18 +314,20 @@ internal class TurnEventCollector(
                                     if (ev.text.length > acc.length && ev.text.startsWith(acc.toString())) {
                                         val tail = ev.text.substring(acc.length)
                                         acc.append(tail)
-                                        emit(ChatStreamEvent.Delta(assistantLocalId, tail))
+                                        emit(ChatStreamEvent.Delta(assistantLocalId, tail, confirmedTurn))
                                     }
                                 }
                                 is ParsedTurnEvent.Delta -> if (ours && ev.delta.isNotEmpty()) {
                                     acc.append(ev.delta)
-                                    emit(ChatStreamEvent.Delta(assistantLocalId, ev.delta))
+                                    emit(ChatStreamEvent.Delta(assistantLocalId, ev.delta, confirmedTurn))
                                 }
                                 is ParsedTurnEvent.Done -> if (ours) {
                                     val fullText = acc.toString()
                                     val assistantMessageId = ev.assistantMessageId.takeIf { it > 0 }?.toString()
                                     val persistWithId = persistWithAssistantId
-                                    if (persistWithId != null) {
+                                    if (persistConfirmed != null) {
+                                        persistConfirmed(fullText, assistantMessageId, confirmedTurn)
+                                    } else if (persistWithId != null) {
                                         persistWithId(fullText, assistantMessageId)
                                     } else {
                                         persist(fullText)
@@ -312,6 +337,7 @@ internal class TurnEventCollector(
                                             assistantId = ev.assistantMessageId.takeIf { it > 0 }?.toString(),
                                             userId = userMessageId,
                                             fullText = acc.toString(),
+                                            turnId = confirmedTurn,
                                         ),
                                     )
                                     finished = true
@@ -333,7 +359,7 @@ internal class TurnEventCollector(
                                     )
                                     finished = true
                                 }
-                                is ParsedTurnEvent.Progress -> Unit // 只喂看门狗（上面已 arm），无界面事件
+                                is ParsedTurnEvent.Progress, is ParsedTurnEvent.Started -> Unit // 只喂看门狗
                                 is ParsedTurnEvent.Errored -> if (ours || matchedTurn == null) {
                                     emit(ChatStreamEvent.Error(describe(ev.code), null))
                                     errorEmitted = true

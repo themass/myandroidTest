@@ -422,6 +422,7 @@ internal fun JSONObject.toAgentMessageVo(): AgentMessageVo = AgentMessageVo(
     createdAt = optString("created_at", ""),
     interrupted = optBoolean("interrupted", false),
     clientMessageId = optString("client_message_id", "").takeIf { it.isNotEmpty() },
+    turnId = (opt("turn_id") as? String)?.takeIf { it.isNotBlank() },
     attachments = optJSONArray("attachments").orEmptyObjects().mapNotNull { a ->
         a.optString("upload_id").takeIf { it.isNotEmpty() }?.let {
             AgentAttachmentVo(
@@ -520,6 +521,7 @@ data class AgentMessageVo(
      * 协议外的脏值在 JSON 边界归一成 null（见 toAgentMessageVo）。
      */
     val feedback: String? = null,
+    val turnId: String? = null,
 )
 
 data class AgentHistoryPage(val items: List<AgentMessageVo>, val hasMore: Boolean)

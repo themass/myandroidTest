@@ -142,7 +142,7 @@ class A36SendKeyAndStopRenderTest {
         check(withdrawn == listOf(0)) { "撤回必须按 index 回调（实到 $withdrawn）" }
     }
 
-    /** A40：展开后每条排队文字都有「立刻发出 / 打断重发」，按 index 回调。 */
+    /** A40：排队文字可提前发出，「打断重发」针对最新一条。 */
     @Test
     fun queueBadgeOffersPromoteAndInterrupt() {
         render(ChatUiState(
@@ -153,8 +153,9 @@ class A36SendKeyAndStopRenderTest {
         // 排队文字本身要可见（用户要确认发的是哪条）
         compose.onNodeWithText("排队乙").assertIsDisplayed()
         compose.onNodeWithTag("queued-promote-1").performClick()
-        compose.onNodeWithTag("queued-interrupt-0").performClick()
+        compose.onNodeWithTag("queued-interrupt-0").assertDoesNotExist()
+        compose.onNodeWithTag("queued-interrupt-1").performClick()
         check(promoted == listOf(1)) { "立刻发出必须按 index 回调（实到 $promoted）" }
-        check(interrupted == listOf(0)) { "打断重发必须按 index 回调（实到 $interrupted）" }
+        check(interrupted == listOf(1)) { "打断重发必须针对最新消息（实到 $interrupted）" }
     }
 }
