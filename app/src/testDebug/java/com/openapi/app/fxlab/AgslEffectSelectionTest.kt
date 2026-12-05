@@ -53,6 +53,9 @@ class AgslEffectSelectionTest {
         compose.onNodeWithTag("fx_agsl_effect_AURORA").assertDoesNotExist()
         compose.onNodeWithTag("fx_engine_AGSL_SHADER").performClick()
         compose.waitUntil(5_000) { observed?.engine == FxEngineId.AGSL_SHADER }
+        // 只检查控件存在，不需要推进形象的持续帧动画。
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("fx_agsl_effect_AURORA").assertExists()
     }
 
