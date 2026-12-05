@@ -3,8 +3,10 @@ package com.openapi.feature.chat.roles.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.openapi.feature.chat.roles.data.RolesDependencies
+import com.openapi.feature.chat.roles.domain.CardImport
 import com.openapi.feature.chat.roles.domain.RoleDivision
 import com.openapi.feature.chat.roles.domain.RoleSummary
+import com.openapi.feature.chat.roles.domain.SillyTavernCardImporter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,14 @@ data class RolePickerState(
     val failed: Boolean = false,
     /** 已收藏的角色 id，列表里用来画星标。 */
     val favoriteIds: Set<String> = emptySet(),
+    /** 已解析、等待用户确认的导入预览（null = 没有预览）。 */
+    val importPreview: CardImport.Success? = null,
+    /** 正在建角色：按钮转圈并禁用重复提交。 */
+    val importing: Boolean = false,
+    /** 导入的失败原因（解析失败 / 建角色失败），界面显示一句人话。 */
+    val importError: String? = null,
+    /** 刚导入成功的角色名；非空时显示一条提示，用户关掉或继续操作后清空。 */
+    val importedName: String? = null,
 ) {
     val hasMore: Boolean get() = items.size < total
     val isLocalFilter: Boolean get() = filter == RoleFilter.Favorites || filter == RoleFilter.Recent
@@ -76,6 +86,57 @@ class RolePickerViewModel : ViewModel() {
     }
 
     fun retry() = reload()
+
+    /**
+     * 用户挑了一个角色卡文件，这里只做解析，不建角色——先给用户看一眼「我读到了什么、
+     * 我改了什么」（[RolePickerState.importPreview]），确认后才写服务端。
+     */
+    fun onCardText(text: String) {
+        when (val result = SillyTavernCardImporter.import(text)) {
+            is CardImport.Failure ->
+                _state.update { it.copy(importPreview = null, importError = result.reason) }
+            is CardImport.Success ->
+                _state.update { it.copy(importPreview = result, importError = null, importedName = null) }
+        }
+    }
+
+    /** 读文件失败（编码、权限、文件被删）也要有出口，不能静默。 */
+    fun onCardReadFailed() {
+        _state.update { it.copy(importPreview = null, importError = "读不到这个文件，换一份试试") }
+    }
+
+    fun dismissImport() {
+        _state.update { it.copy(importPreview = null, importError = null) }
+    }
+
+    /** 确认导入：建角色，成功后切到「全部」并刷新——自建角色没有分类，精选里看不到它。 */
+    fun confirmImport() {
+        val preview = _state.value.importPreview ?: return
+        if (_state.value.importing) return
+        viewModelScope.launch {
+            _state.update { it.copy(importing = true) }
+            val created = repository.createRole(preview.name, preview.description, preview.prompt)
+            if (created == null) {
+                _state.update { it.copy(importing = false, importError = "导入失败：检查网络或登录状态") }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    importing = false,
+                    importPreview = null,
+                    importError = null,
+                    importedName = created.name,
+                    filter = RoleFilter.All,
+                )
+            }
+            reload()
+        }
+    }
+
+    /** 关掉「已导入」提示。 */
+    fun dismissImportedNotice() {
+        _state.update { it.copy(importedName = null) }
+    }
 
     /** 切换收藏。在"收藏"列表里取消收藏会直接让该行消失。 */
     fun onToggleFavorite(role: RoleSummary) {

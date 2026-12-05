@@ -2,6 +2,7 @@ package com.openapi.feature.chat.roles.data
 
 import android.content.Context
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import com.openapi.common.util.android.PreferenceUtils
 import com.openapi.common.util.log.LogUtil
@@ -15,8 +16,10 @@ import com.openapi.feature.chat.roles.domain.SelectedRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -122,6 +125,36 @@ class RolesRepositoryImpl(private val context: Context) : RolesRepository {
         }.getOrNull()
     }
 
+    override suspend fun createRole(name: String, description: String, prompt: String): RoleSummary? =
+        withContext(Dispatchers.IO) {
+            val token = token() ?: return@withContext null
+            runCatching {
+                val payload = JsonObject().apply {
+                    addProperty("name", name)
+                    addProperty("description", description)
+                    addProperty("prompt", prompt)
+                }.toString()
+                val url = (BASE_URL + "/v1/roles").toHttpUrl()
+                client.newCall(
+                    Request.Builder()
+                        .url(url)
+                        .header("Authorization", "Bearer $token")
+                        .header("Accept-Language", lang())
+                        .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                        .build(),
+                ).execute().use { resp ->
+                    val body = resp.body?.string()
+                    if (!resp.isSuccessful) {
+                        // 422 是字段超限（服务端 code=validation）；401 是登录态问题。
+                        LogUtil.i(TAG, "POST /v1/roles -> HTTP ${resp.code}")
+                        null
+                    } else {
+                        body?.let(RolesParser::parseCreatedRole)
+                    }
+                }
+            }.getOrNull()
+        }
+
     override fun selected(): SelectedRole? =
         readSelected(PreferenceUtils.getPrefString(context, PREF_SELECTED_ROLE, ""))
 
@@ -189,5 +222,8 @@ class RolesRepositoryImpl(private val context: Context) : RolesRepository {
          * 与 `CompanionConfig.baseUrl` 是同一个地址，避免两处各写一份。
          */
         val BASE_URL: String get() = "https://" + com.openapi.core.config.Constants.BASE_IP
+
+        /** `/v1/roles` 只收 JSON 请求体。 */
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

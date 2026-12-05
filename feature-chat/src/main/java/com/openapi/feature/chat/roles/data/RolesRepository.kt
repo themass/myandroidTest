@@ -28,9 +28,17 @@ interface RolesRepository {
         offset: Int = 0,
     ): RolePage?
 
+    /**
+     * 用一张导入进来的角色卡建一个只属于自己的角色（服务端 `POST /v1/roles`）。
+     *
+     * 三个字段的长度上限由服务端校验（40 / 280 / 4000），入口层已经按同一组上限裁过；
+     * 这里再做一次是防调用方绕过导入器直接传超长字符串。失败返回 null，界面让用户重试——
+     * 不能假装成功，那样用户会以为角色丢了。
+     */
+    suspend fun createRole(name: String, description: String, prompt: String): RoleSummary?
+
     /** 上一次选中的目录角色（新会话默认用它），没选返回 null。 */
     fun selected(): SelectedRole?
-
     fun setSelected(role: SelectedRole?)
 
     /** 某个会话自己记住的角色；没有则返回 null，调用方回退到 [selected]。 */

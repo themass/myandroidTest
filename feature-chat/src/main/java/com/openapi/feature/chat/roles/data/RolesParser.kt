@@ -57,6 +57,15 @@ object RolesParser {
         )
     }
 
+    /**
+     * `POST /v1/roles` 的响应：**单个角色对象**，没有 `{items}` 外壳。
+     *
+     * 自建角色返回 `kind="user"`、`division=null`、`emoji`/`color` 为空——`parseRole`
+     * 把它们读成空串与默认色，列表里照样能显示，不需要另开一套模型。
+     */
+    fun parseCreatedRole(body: String): RoleSummary? =
+        runCatching { JsonParser.parseString(body) }.getOrNull()?.let(::parseRole)
+
     fun parseDivisions(body: String): List<RoleDivision>? {
         val data = data(body) ?: return null
         if (!data.isJsonArray) return null

@@ -56,6 +56,12 @@
     <string name="roles_default_subtitle">小爱，通用的聊天助手</string>
     <string name="roles_default_title">默认助手</string>
     <string name="roles_switch_desc">切换角色</string>
+    <string name="roles_import_card">导入角色卡</string>
+    <string name="roles_import_confirm">导入</string>
+    <string name="roles_import_prompt_chars">设定 %1$d 字</string>
+    <string name="roles_import_title">导入角色卡</string>
+    <string name="roles_imported">已导入「%1$s」</string>
+    <string name="roles_importing">正在导入…</string>
     <string name="roles_tab_classic">经典角色</string>
     <string name="roles_tab_pro">专业角色</string>
     <string name="session_clear_body">会删除当前会话里的所有消息，会话名称保留，无法恢复。</string>

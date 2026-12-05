@@ -67,4 +67,17 @@ class RolesParserTest {
         assertEquals(RoleColors.FALLBACK, RoleColors.parse("#12"))
         assertEquals(0xFF3B82F6, RoleColors.parse(" Blue "))
     }
+
+    @Test
+    fun parseCreatedRoleReadsUserRoleShape() {
+        // POST /v1/roles 的响应：单个对象、division 为 null、emoji/color 为空。
+        val body = """{"id":"u_01ABC","kind":"user","division":null,"name":"林澈",
+            "description":"冷静","vibe":"","emoji":"","color":"","featured":false}"""
+        val role = RolesParser.parseCreatedRole(body)!!
+        assertEquals("u_01ABC", role.id)
+        assertEquals("林澈", role.name)
+        assertEquals("", role.divisionId)
+        assertFalse(role.featured)
+        assertEquals(RoleColors.FALLBACK, role.colorArgb)
+    }
 }

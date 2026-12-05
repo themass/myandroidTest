@@ -57,6 +57,12 @@
     <string name="roles_default_subtitle">Xiao Ai, a general-purpose chat assistant</string>
     <string name="roles_default_title">Default assistant</string>
     <string name="roles_switch_desc">Switch role</string>
+    <string name="roles_import_card">Import character card</string>
+    <string name="roles_import_confirm">Import</string>
+    <string name="roles_import_prompt_chars">Prompt: %1$d characters</string>
+    <string name="roles_import_title">Import character card</string>
+    <string name="roles_imported">Imported “%1$s”</string>
+    <string name="roles_importing">Importing…</string>
     <string name="roles_tab_classic">Classic roles</string>
     <string name="roles_tab_pro">Professional roles</string>
     <string name="session_clear_body">Deletes every message in this conversation. The conversation name is kept. Cannot be undone.</string>

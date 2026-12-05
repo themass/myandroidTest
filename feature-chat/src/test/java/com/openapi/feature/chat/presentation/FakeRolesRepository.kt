@@ -11,9 +11,24 @@ import com.openapi.feature.chat.roles.domain.SelectedRole
 internal class FakeRolesRepository : RolesRepository {
     var selectedRole: SelectedRole? = null
     val selectedForSession = mutableMapOf<Long, SelectedRole?>()
+    /** 建角色收到的字段，供导入测试断言「原样发给了服务端」。 */
+    val createdRoles = mutableListOf<Triple<String, String, String>>()
 
     override suspend fun divisions(): List<RoleDivision>? = null
     override suspend fun roles(division: String?, query: String, featuredOnly: Boolean, limit: Int, offset: Int): RolePage? = null
+    override suspend fun createRole(name: String, description: String, prompt: String): RoleSummary? {
+        createdRoles += Triple(name, description, prompt)
+        return RoleSummary(
+            id = "u_test_${createdRoles.size}",
+            divisionId = "",
+            name = name,
+            description = description,
+            emoji = "",
+            colorArgb = 0xFF64748B,
+            vibe = "",
+            featured = false,
+        )
+    }
     override fun selected(): SelectedRole? = selectedRole
     override fun setSelected(role: SelectedRole?) {
         selectedRole = role
