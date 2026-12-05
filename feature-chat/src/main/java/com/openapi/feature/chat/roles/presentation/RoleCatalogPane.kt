@@ -72,17 +72,18 @@ fun RoleCatalogPane(
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 角色卡是用户从别处导出的文件（SillyTavern V1/V2/V3 的 .json）。系统文件选择器
-    // 给的是 content:// URI，读文本必须在 IO 上做——几十 KB 的卡在主线程读也能卡一帧。
+    // 角色卡是用户从别处导出的文件（SillyTavern V1/V2/V3 的 .json，或内嵌 chara 的
+    // .png）。系统文件选择器给的是 content:// URI，读字节必须在 IO 上做——几十 KB 的卡
+    // 在主线程读也能卡一帧。
     val cardPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = withContext(Dispatchers.IO) {
+                val bytes = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     }.getOrNull()
                 }
-                if (text == null) viewModel.onCardReadFailed() else viewModel.onCardText(text)
+                if (bytes == null) viewModel.onCardReadFailed() else viewModel.onCardBytes(bytes)
             }
         }
     }
@@ -119,7 +120,7 @@ fun RoleCatalogPane(
                 // 不同导出工具给的 MIME 不一样，有的干脆是 octet-stream；宁可宽一点，
                 // 由解析器来判断「这不是角色卡」，也不要把可用的文件挡在选择器外。
                 cardPicker.launch(
-                    arrayOf("application/json", "text/plain", "application/octet-stream"),
+                    arrayOf("application/json", "text/plain", "application/octet-stream", "image/png"),
                 )
             }) {
                 Text(stringResource(R.string.roles_import_card))

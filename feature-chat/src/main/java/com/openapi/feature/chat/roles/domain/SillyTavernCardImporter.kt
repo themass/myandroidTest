@@ -42,6 +42,21 @@ object SillyTavernCardImporter {
     const val MAX_DESCRIPTION = 280
     const val MAX_PROMPT = 4000
 
+    /**
+     * 按文件内容分派：PNG 卡先取出内嵌 JSON，其余按 UTF-8 文本读。
+     *
+     * 文件选择器给回来的是一串字节，编码和容器都不由我们决定；把「是什么格式」的判断
+     * 放在这里，UI 只负责读字节。
+     */
+    fun importFile(bytes: ByteArray): CardImport {
+        if (PngCharaCard.isPng(bytes)) {
+            val json = PngCharaCard.extract(bytes)
+                ?: return CardImport.Failure("这张 PNG 里没有角色卡数据（chara/ccv3）")
+            return import(json)
+        }
+        return import(String(bytes, Charsets.UTF_8))
+    }
+
     fun import(json: String): CardImport {
         val root = runCatching { JsonParser.parseString(json) }.getOrNull()?.asObjectOrNull()
             ?: return CardImport.Failure("这不是一份角色卡：需要 JSON 对象")

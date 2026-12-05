@@ -91,8 +91,17 @@ class RolePickerViewModel : ViewModel() {
      * 用户挑了一个角色卡文件，这里只做解析，不建角色——先给用户看一眼「我读到了什么、
      * 我改了什么」（[RolePickerState.importPreview]），确认后才写服务端。
      */
+    fun onCardBytes(bytes: ByteArray) {
+        handle(SillyTavernCardImporter.importFile(bytes))
+    }
+
+    /** 纯文本入口（测试与粘贴场景）。 */
     fun onCardText(text: String) {
-        when (val result = SillyTavernCardImporter.import(text)) {
+        handle(SillyTavernCardImporter.import(text))
+    }
+
+    private fun handle(result: CardImport) {
+        when (result) {
             is CardImport.Failure ->
                 _state.update { it.copy(importPreview = null, importError = result.reason) }
             is CardImport.Success ->
