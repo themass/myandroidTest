@@ -65,6 +65,12 @@ class BargeInGate(
     private var holdConsumed: Boolean = false
 
     /**
+     * 本地扰动静默期的截止时刻（[suppressFor] 写入）。窗口内电平再高也不判打断：
+     * 这段声音是端侧自己弄出来的（例：开关人脸相机预览重建了采集会话），不是用户开口。
+     */
+    private var suppressUntil: Long = 0L
+
+    /**
      * @param selfLevel 本地采集归一化电平（与 [LiveKitCompanionTransport] 的 selfLevel 同量纲）
      * @param noiseGate 噪声门；低于此视为没开口
      * @param activeSpeechId 当前 PLAYING 的 speech（t0 已标定）；没有就不打断
@@ -80,6 +86,24 @@ class BargeInGate(
         val speaking = selfLevel > noiseGate
         val rising = speaking && !wasSpeaking
         wasSpeaking = speaking
+
+        // 端侧自己刚扰动过采集（相机预览开/关重建会话）：这段电平不是用户开口。
+        // 窗口内不进 hold——既不能让扰动峰值把计时凑满，也不能把它留到窗口结束后结算；
+        // 每帧把 hold 起点推到当帧，窗口一结束就要重新连续越阈满 holdMs 才可能触发。
+        if (now < suppressUntil) {
+            holdStartedAt = now
+            peakRms = 0f
+            holdConsumed = false
+            return null
+        }
+        // 静默期刚结束的第一帧：窗口末尾的残留电平不能顺延成「用户已经说了一阵」，
+        // hold 从这一帧重新起算。
+        if (suppressUntil != 0L) {
+            suppressUntil = 0L
+            holdStartedAt = now
+            peakRms = if (speaking) selfLevel else 0f
+            holdConsumed = false
+        }
 
         // 落回门限以下：这段越阈作废——回声瞬态就是靠这条被丢弃的。
         if (!speaking) {
@@ -115,6 +139,27 @@ class BargeInGate(
         return BargeInTrigger(speechId = id, peakRms = peakRms, sustainedMs = sustainedMs)
     }
 
+    /**
+     * 端侧自己做了一件会扰动麦克风采集的事，从 [now] 起 [durationMs] 内不判打断。
+     *
+     * 为什么需要这条：相机预启动会重建音频采集会话，真实设备上出现过「开关相机后
+     * 状态变已打断、用户没说话」的现象（`docs/design/2026-12-01-call-page-device-acceptance.md`
+     * §待查 P2）。这类瞬态在电平与时长上都可能刚好越过 holdMs 门槛，靠调门限
+     * 区分不开；闸需要知道「这段声音是本机自己造成的」。
+     */
+    fun suppressFor(now: Long, durationMs: Long) {
+        if (durationMs <= 0L) return
+        val until = now + durationMs
+        if (until > suppressUntil) suppressUntil = until
+        // 扰动前的越阈段落作废：不能拿它当「用户已经说了多久」。
+        holdStartedAt = now
+        peakRms = 0f
+        holdConsumed = false
+    }
+
+    /** 此刻扰动静默期还剩多少毫秒（0 = 不在静默期）。取证日志用。 */
+    fun suppressRemainingMs(now: Long): Long = (suppressUntil - now).coerceAtLeast(0L)
+
     /** 此刻冷却还剩多少毫秒（0 = 不在冷却）。取证日志打这个数。 */
     fun cooldownRemainingMs(now: Long): Long =
         if (cooldownMs <= 0L || lastAt == 0L) 0L
@@ -127,5 +172,6 @@ class BargeInGate(
         holdStartedAt = 0L
         peakRms = 0f
         holdConsumed = false
+        suppressUntil = 0L
     }
 }

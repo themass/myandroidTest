@@ -122,4 +122,53 @@ class BargeInGateTest {
         assertEquals(150L, g.cooldownRemainingMs(1_400))
         assertEquals(0L, g.cooldownRemainingMs(1_550))
     }
+
+    @Test
+    fun `suppression window ignores a camera transient however long it lasts`() {
+        val g = BargeInGate(cooldownMs = 400)
+        // 开关相机预览前的安静
+        assertNull(g.onSelfLevel(0.0f, 0.003f, "sp_1", now = 1_000))
+        g.suppressFor(now = 1_000, durationMs = 800)
+        // 相机重建采集会话的瞬态：电平高、持续 300ms——没有静默期就会触发
+        assertNull(g.onSelfLevel(0.06f, 0.003f, "sp_1", now = 1_050))
+        assertNull(g.onSelfLevel(0.06f, 0.003f, "sp_1", now = 1_200))
+        assertNull(g.onSelfLevel(0.06f, 0.003f, "sp_1", now = 1_350))
+        assertEquals(0L, g.suppressRemainingMs(1_900))
+        // 真的高电平一直是本机噪声：整段静默期都不发
+        assertNull(g.onSelfLevel(0.06f, 0.003f, "sp_1", now = 1_750))
+    }
+
+    @Test
+    fun `after the suppression window a real sustained interruption fires`() {
+        val g = BargeInGate(cooldownMs = 400)
+        g.suppressFor(now = 1_000, durationMs = 800)
+        // 静默期内的噪声不留下计时常量
+        assertNull(g.onSelfLevel(0.06f, 0.003f, "sp_1", now = 1_700))
+        // 窗口结束后用户真的持续开口：从这一帧重新数满 150ms
+        assertNull(g.onSelfLevel(0.05f, 0.003f, "sp_1", now = 1_810))
+        assertNull(g.onSelfLevel(0.05f, 0.003f, "sp_1", now = 1_900))
+        assertEquals("sp_1", g.onSelfLevel(0.05f, 0.003f, "sp_1", now = 1_970)?.speechId)
+    }
+
+    @Test
+    fun `suppression cancels a hold that started before the toggle`() {
+        val g = BargeInGate(cooldownMs = 400)
+        // 静默期开始前已经越阈 100ms（还不够 150ms）
+        assertNull(g.onSelfLevel(0.02f, 0.003f, "sp_1", now = 1_000))
+        assertNull(g.onSelfLevel(0.02f, 0.003f, "sp_1", now = 1_100))
+        g.suppressFor(now = 1_100, durationMs = 800)
+        // 窗口结束立刻还在高电平：那 100ms 不能算，必须再满 150ms
+        assertNull(g.onSelfLevel(0.02f, 0.003f, "sp_1", now = 1_905))
+        assertNull(g.onSelfLevel(0.02f, 0.003f, "sp_1", now = 2_000))
+        assertEquals("sp_1", g.onSelfLevel(0.02f, 0.003f, "sp_1", now = 2_060)?.speechId)
+    }
+
+    @Test
+    fun `reset also clears the suppression window`() {
+        val g = BargeInGate(cooldownMs = 400)
+        g.suppressFor(now = 1_000, durationMs = 800)
+        assertEquals(800L, g.suppressRemainingMs(1_000))
+        g.reset()
+        assertEquals(0L, g.suppressRemainingMs(1_000))
+    }
 }

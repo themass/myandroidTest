@@ -143,6 +143,17 @@ interface CompanionTransport {
     fun raiseHand() = Unit
 
     /**
+     * 端侧开关了人脸相机预览（只影响本地采集，不上传画面）。
+     *
+     * 相机预启动会重建麦克风采集会话，产生的瞬态可能被本地打断闸误判成「用户开口」。
+     * 接口把这件事告诉传输层，让它给打断闸一段静默期（实现见
+     * `LiveKitCompanionTransport.onCameraPreviewChanged`），而不是在 UI 层调阈值。
+     *
+     * 默认空实现：没有麦克风采集的替身没有这段扰动。
+     */
+    fun onCameraPreviewChanged(enabled: Boolean) = Unit
+
+    /**
      * 用户点了她一下。[region] 是命中的部位（[com.openapi.ks.myapp.avatar.AvatarRegion]）。
      *
      * 默认空实现：没有形象能力的替身不该假装能上报触摸。真实实现把它作为一条数据

@@ -572,6 +572,25 @@ class LiveKitCompanionTransport(
         sendNudge(id)
     }
 
+    /**
+     * 相机预览开/关：给本机打断闸一段静默期。
+     *
+     * 真机验收记录过「开关相机后状态变已打断、用户没说话」
+     * （`docs/design/2026-12-01-call-page-device-acceptance.md` §待查 P2）。
+     * 相机预启动会重建采集会话，产生的瞬态在电平与时长上都可能刚好越过
+     * [BargeInGate] 的 holdMs 门槛，闸自己分不清这段声音是本机造成的——只能由
+     * 知道「刚点了相机」的端侧提醒它。日志留 `event=camera_toggle`，与随后可能
+     * 出现的 `barge_forensics` 用同一个 attempt 对齐，供真机复现取证。
+     */
+    override fun onCameraPreviewChanged(enabled: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        bargeGate.suppressFor(now, CAMERA_TOGGLE_SETTLE_MS)
+        logInfo(
+            "attempt=$activeAttemptId event=camera_toggle on=$enabled " +
+                "settleMs=$CAMERA_TOGGLE_SETTLE_MS activeSpeech=${speech.activeSpeechId() ?: "none"}",
+        )
+    }
+
     private fun sendNudge(nudgeId: String) {
         val current = room ?: return
         val protocolLink = link ?: return
@@ -1543,6 +1562,15 @@ class LiveKitCompanionTransport(
 
         const val TAG = "MouthLevel"
         const val CONNECT_TIMEOUT_MS = 20_000L
+
+        /**
+         * 开关人脸相机预览后，本机打断闸的静默期。
+         *
+         * 取值依据：真机验收里相机瞬态出现在点击后数百毫秒内、持续远短于 1s；
+         * 800ms 覆盖相机初始化与采集会话重建的抖动，又短到用户下一次真正开口
+         * （通常以秒计）仍能正常打断。不是门限，不改变合法插话的判定。
+         */
+        const val CAMERA_TOGGLE_SETTLE_MS = 800L
         const val PCM_LOG_INTERVAL_MS = 10_000L
         /** 没收到 hello_ack 的补发节拍与预算（§6 A 类），见 scheduleHelloRetry。 */
         const val HELLO_RETRY_INTERVAL_MS = 3_000L

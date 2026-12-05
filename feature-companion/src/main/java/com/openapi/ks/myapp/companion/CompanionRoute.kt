@@ -540,11 +540,20 @@ fun CompanionRoute(
         val labEnabled = remember(context) { DhLabGate.isEnabled(context) }
         val faceCamPrefs = remember(context) { CompanionFaceCameraPrefs(context) }
         var faceCameraOn by remember { mutableStateOf(faceCamPrefs.enabled) }
+        // 相机预览开/关会重建麦克风采集会话，端侧会出现瞬态。状态变更统一走这里：
+        // 顺手告诉传输层给本机打断闸一段静默期（真机「开关相机后自己变已打断」，
+        // 见 CompanionTransport.onCameraPreviewChanged）。只在真的变了时通知——
+        // 权限被拒（false → false）没有开过相机，不该白白静默。
+        fun setFaceCamera(on: Boolean) {
+            if (on == faceCameraOn) return
+            faceCameraOn = on
+            faceCamPrefs.enabled = on
+            chatViewModel.onCameraPreviewChanged(on)
+        }
         // 面板「我」区选中的贴纸资产 id；null = 相机模块默认（摸头爱心）。
         var userSticker by rememberSaveable { mutableStateOf<String?>(null) }
         val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            faceCameraOn = granted
-            faceCamPrefs.enabled = granted
+            setFaceCamera(granted)
             if (!granted) toast(context, "没有相机权限，无法打开预览")
         }
         val dhPrefs = remember(context) { DhLabPreferences(context) }
@@ -824,8 +833,7 @@ fun CompanionRoute(
                     if (on && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         cameraLauncher.launch(Manifest.permission.CAMERA)
                     } else {
-                        faceCameraOn = on
-                        faceCamPrefs.enabled = on
+                        setFaceCamera(on)
                     }
                 }
             } else {
@@ -1163,8 +1171,7 @@ fun CompanionRoute(
                     if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         cameraLauncher.launch(Manifest.permission.CAMERA)
                     } else {
-                        faceCameraOn = true
-                        faceCamPrefs.enabled = true
+                        setFaceCamera(true)
                     }
                 },
                 onDismiss = { fxPanelOpen = false },

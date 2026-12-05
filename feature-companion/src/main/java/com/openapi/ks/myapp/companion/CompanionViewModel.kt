@@ -591,6 +591,16 @@ class CompanionViewModel(
     }
 
     /**
+     * 相机预览开/关的端侧事实，转给传输层。
+     *
+     * ViewModel 只转发（与 [raiseHand] 同一纪律）：知道「采集会话刚被本机扰动」的是
+     * 传输层，界面只表达用户点了相机。静默期与取证日志都在实现侧。
+     */
+    fun onCameraPreviewChanged(enabled: Boolean) {
+        transport.onCameraPreviewChanged(enabled)
+    }
+
+    /**
      * 把传输层的连接状态映射进界面。
      *
      * 以前界面只看「有没有建过连」：重连中、已断开全都显示成「已连接」（或者永远
