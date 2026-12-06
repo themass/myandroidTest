@@ -23,6 +23,7 @@ import com.openapi.ks.myapp.companion.protocol.ProtocolCodec
 import com.openapi.ks.myapp.companion.protocol.ProtocolHandshake
 import com.openapi.ks.myapp.companion.protocol.ScheduledCue
 import com.openapi.ks.myapp.companion.protocol.SpeechRegistry
+import com.openapi.ks.myapp.companion.protocol.TurnLatencyProbe
 import io.livekit.android.LiveKit
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
@@ -186,6 +187,12 @@ class LiveKitCompanionTransport(
 
     /** §10.1：本地开口打断闸。只在本房间生命周期内有意义。 */
     private val bargeGate = BargeInGate()
+
+    /**
+     * 质量线 Q2：端上「用户说完 → 她的第一帧音频」的全链路打点。与 [bargeGate]
+     * 吃同一条本地 RMS、同一个噪声门；它只管测量，不参与任何决策。
+     */
+    private val turnLatency = TurnLatencyProbe()
 
     /**
      * 字幕流的端侧镜像（C2）：`lk.transcription` 的 delta 在这里攒着，打断时按播放器
@@ -363,6 +370,8 @@ class LiveKitCompanionTransport(
                         // 按下去什么都不会发生的「+」等。
                         _imageSupported.value = false
                         bargeGate.reset()
+                        // 新连接上的「你说完了」与旧连接无关，链接不能跨连接。
+                        turnLatency.reset()
                         // 时间线属于旧连接上的那几段音频：全部作废，墓碑保留
                         // （`speech_id` 不复用，留着无害，还能挡住迟到的 begin）。
                         speech.onReconnected()
@@ -862,6 +871,7 @@ class LiveKitCompanionTransport(
         detachSelfSink()
         _mouthLevel.value = 0f
         bargeGate.reset()
+        turnLatency.reset()
         nudgeGate.reset()
         heardText.onTurnDone()
         speech.onReconnected()      // 断开了：时间线与队列都没有意义了
@@ -983,6 +993,11 @@ class LiveKitCompanionTransport(
                 val declared = timedId?.let { speech.timeline(it)?.declaredAt }
                 if (timedId != null && declared != null) {
                     logInfo("attempt=$activeAttemptId event=turn_first_audio id=$timedId waitMs=${nowMono - declared}")
+                }
+                // 质量线 Q2 的另一端：把「你说的最后一帧」接到她的第一帧，得到端上
+                // 全链路（说完 → 出声）。与 turn_first_audio 同一次判据、同一条路径。
+                turnLatency.onHerFirstAudio(nowMono)?.let { e2eMs ->
+                    logInfo("attempt=$activeAttemptId event=turn_e2e userSpeechEndToFirstAudioMs=$e2eMs")
                 }
                 speechWake.trySend(Unit)
             }
@@ -1131,12 +1146,26 @@ class LiveKitCompanionTransport(
                 // ~10 倍，比映射后的 level 更稳，也避免轻声误触。
                 val nowMono = SystemClock.elapsedRealtime()
                 val cooldownAtTriggerMs = bargeGate.cooldownRemainingMs(nowMono)
+                val activeSpeechId = speech.activeSpeechId()
                 val barge = bargeGate.onSelfLevel(
                     selfLevel = rms.toFloat(),
                     noiseGate = SELF_NOISE_GATE.toFloat(),
-                    activeSpeechId = speech.activeSpeechId(),
+                    activeSpeechId = activeSpeechId,
                     now = nowMono,
                 )
+                // 质量线 Q2：记录「你说完了」的时刻（与她下一句第一帧音频对接）。
+                // 她正在说话时开始的这段不产出基准——那是打断或扬声器回采，不算普通回合。
+                turnLatency.onSelfRms(
+                    rms = rms,
+                    noiseGate = SELF_NOISE_GATE,
+                    nowMs = nowMono,
+                    herSpeaking = activeSpeechId != null,
+                )?.let { end ->
+                    logInfo(
+                        "attempt=$activeAttemptId event=user_speech_end " +
+                            "speechMs=${end.speechMs} silenceMs=${end.silenceHeldMs}",
+                    )
+                }
                 if (barge != null) {
                     // 取证日志（D6 处置，interruption-forensics-20261130 §3/§7-5）：
                     // 服务端看不到端侧触发时刻的电平与时长，C2/C4/C6 那三次「她 TTS 起播

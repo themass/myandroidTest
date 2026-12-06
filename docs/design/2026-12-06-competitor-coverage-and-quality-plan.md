@@ -37,9 +37,12 @@
 ### Q2 不卡、能打断
 
 - 现状：端侧 BargeInGate（150ms 持续门槛 + 400ms 冷却）、`turn_first_audio` 只覆盖"声明→首帧"，不含"用户说完→服务端决策"。
-- 差距：端到端 P95 无基线；相机开关误报"已打断"未定性。
+- 差距：端到端 P95 无基线；相机开关误报"已打断"未定性。**端上打点已补**
+  （`TurnLatencyProbe`：`event=user_speech_end` + `event=turn_e2e userSpeechEndToFirstAudioMs=…`，
+  与 `turn_first_audio` 同一判据）；基线仍需真机 + 服务端 VAD 结束时刻对齐后取数。
 - 验收：先测出基线再定目标；误打断 ≤1/20 次通话。
-- 取数：端侧 `barge_forensics`（rmsPeak/sustainedMs/sinceHerAudioMs）；服务端 VAD 结束与 `speech.seg` 发送时间；两者时间戳对齐算全链路。
+- 取数：端侧 `barge_forensics`（rmsPeak/sustainedMs/sinceHerAudioMs）、`user_speech_end`、
+  `turn_e2e userSpeechEndToFirstAudioMs`；服务端 VAD 结束与 `speech.seg` 发送时间；两者时间戳对齐算全链路。
 
 ### Q3 不丢内容
 
@@ -59,7 +62,7 @@
 
 | # | 工作流 | 对应质量线 | 首要交付 |
 |---|---|---|---|
-| 1 | 语音延迟基线 + 误打断定性 | Q2 | 端到端打点（含用户说完时刻）与相机复现台账 |
+| 1 | 语音延迟基线 + 误打断定性 | Q2 | **端上打点已交付**（user_speech_end / turn_e2e）；服务端对齐取数与相机复现台账待真机 |
 | 2 | 记忆召回与引用质量 | Q1 | 对话中引用事实的验收脚本与修正闭环 |
 | 3 | 形象首屏可感知 | Q4 | **演示已实现**（策略+接线，单测通过）；遮挡/重播/录屏真机验收未做 |
 | 4 | 角色卡互通 | 覆盖 | **已交付** V1/V2/V3 JSON/PNG 导入 → `POST /v1/roles` 自建角色；下一刀 CharX 与世界书 |
