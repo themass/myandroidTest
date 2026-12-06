@@ -115,6 +115,13 @@ internal fun screeningShareUrl(source: ScreeningSource): String =
     screeningShareUrl(source.shareUrl, source.uri?.toString())
 
 /**
+ * 可下载的播放地址（items 10）：只有 http(s) 源能下——本机文件本来就在本地，
+ * 不给下载入口；m3u8 也走同一入口（下载器按播放列表逐段拼接，见 [ScreeningDownloads]）。
+ */
+internal fun screeningDownloadUrl(source: ScreeningSource): String? =
+    source.uri?.toString()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+
+/**
  * 倍速单击循环的档位表（A40 用户 2026-11-26：「倍速要一下一下点，不用每次钻进面板」）：
  * 1→1.25→1.5→2→3→0.75→1。只这一份，胶囊与测试共用；面板里的 .5×/2.5× 不在循环里
  * （那两档是用户点名的面板专用位，单击落在它们上时回落到 1×——语义最可预测）。
@@ -945,6 +952,16 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         com.openapi.common.ui.share.ShareKit.shareText(context, screeningShareUrl(source), subject = source.title)
                     })
                 }
+                // 下载（items 10/13）：电影源实测是 m3u8，下载器逐段拼接；旁边显示实时速度。
+                screeningDownloadUrl(source)?.let { downloadUrl ->
+                    DownloadAction(
+                        id = downloadUrl,
+                        url = downloadUrl,
+                        title = source.title,
+                        referer = source.baseurl,
+                        kind = ScreeningDownloadKind.VIDEO,
+                    )
+                }
                 // 投屏（用户 2026-12-02：在线电影没有投屏入口）。已投在电视上时这一键收回。
                 // lambda 放第三个位置参数：ScreenIcon 尾参是 primary，尾随 lambda 会错绑到它。
                 if (castUrl.isNotEmpty()) {
@@ -1111,6 +1128,16 @@ internal fun ScreeningPlayback(activity: ComponentActivity, source: ScreeningSou
                         ScreenIcon(Icons.AutoMirrored.Filled.Send, "分享", {
                             com.openapi.common.ui.share.ShareKit.shareText(context, screeningShareUrl(source), subject = source.title)
                         })
+                    }
+                    // 下载（items 10/13，同竖屏那条）。
+                    screeningDownloadUrl(source)?.let { downloadUrl ->
+                        DownloadAction(
+                            id = downloadUrl,
+                            url = downloadUrl,
+                            title = source.title,
+                            referer = source.baseurl,
+                            kind = ScreeningDownloadKind.VIDEO,
+                        )
                     }
                     // 投屏：影院态同样给入口（同竖屏那条；已投时这一键收回）。
                     if (castUrl.isNotEmpty()) {

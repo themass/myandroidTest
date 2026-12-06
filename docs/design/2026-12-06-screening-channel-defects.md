@@ -102,7 +102,10 @@ per-entry Referer，源站防盗链时就是 403；
 
 **设计**：图集（单张原图）、声音（mp3）、视频（mp4 直链 / m3u8 分段）三类下载，
 统一入口在各自的操作行；进度与速度显示在同一个胶囊里；HLS 走分段下载 + 本地合并说明。
-**本期不做**：与 11、13、14 一起列为第二期。
+**已实现（第二期）**：`ScreeningDownloadService` 前台服务 + `ScreeningDownloads` 状态源，
+图集全屏 / 声音播放条 / 电影播放页三处入口；直链流式落盘，m3u8 解析主列表→码率变体→
+分段并发下载（AES-128 支持）→按序拼接；落盘 Android 10+ 到公共 `Download/Screening`，
+Android 9 到 App 专属目录。
 
 ### 11) 图集展示样式：收纳盒 / 表格 / 当前瀑布流
 
@@ -114,7 +117,8 @@ per-entry Referer，源站防盗链时就是 403；
 开源参考：StfalconImageViewer、PhotoView + ViewPager2、usuiat/Zoomable、
 Subsampling Scale Image View、Coil/Fresco 的懒加载；本项目的全屏已是 Compose
 Pager + 双指缩放，**不引第三方**，只补「模式切换 + 叠卡动效」。
-**本期不做**（第二期）。
+**已实现（第二期）**：`ScreeningGalleryModes.kt`（模式枚举 + 偏好解析）、页头三键切换条、
+收纳盒横向 Pager（邻张缩小压暗 + 索引徽标）、表格三列序号网格；模式按设备持久化。
 
 ### 12) 图片详情页后退退出频道 — 同 7
 
@@ -123,14 +127,17 @@ Pager + 双指缩放，**不引第三方**，只补「模式切换 + 叠卡动�
 ### 13) 电影/音乐下载速度
 
 **设计**：与 10 同一套下载中心；音乐单文件直下（可断点续传），电影 m3u8 按分片并发下载 +
-本地拼接；展示瞬时速度与剩余时间。**本期不做**（第二期）。
+本地拼接；展示瞬时速度与剩余时间。
+**已实现（第二期）**：真实字节速度（250ms 窗口 + 指数平滑，B/s·KB/s·MB/s 文案），
+直链按 Content-Length 算百分比、HLS 按已完成分段算百分比；断点续传本期未做。
 
 ### 14) 音乐播放的音频波形 UI
 
 参考项目未能定位（本机只有 Cleveroad WaveInApp 这个「实时可视化」库，不是播放波形）。
 **设计**：用 `MediaExtractor + MediaCodec` 离线解码出 RMS 峰值包络，画**真实波形**，
 已播部分高亮、未播部分压暗，点击波形即 seek；峰值按 URL 缓存。
-**本期不做**（第二期）。
+**已实现（第二期）**：`ScreeningWaveform`（50ms RMS 包络 → 96 根柱、内存+磁盘缓存、
+失败退回滑条）+ `SoundWaveform`（Canvas 画柱、点/拖 seek、与滑条同一套 scrub 语义）。
 
 ## 2. 本期（第一期）改动清单
 
@@ -146,6 +153,22 @@ Pager + 双指缩放，**不引第三方**，只补「模式切换 + 叠卡动�
 | `ScreeningMediaUrl.kt`（新） | 媒体 URL 百分号编码（纯函数） | 3 |
 | `common/…/GlideHttpClient.java` | 已有 Referer 时不覆盖 | 2 |
 
+## 2.1 第二期（10/11/13/14）改动清单
+
+| 文件 | 改动 | 对应项 |
+|---|---|---|
+| `ScreeningGalleryModes.kt`（新） | 模式枚举/偏好解析（纯函数） | 11 |
+| `ScreeningGallery.kt` | 页头切换条、收纳盒 Pager、表格三列、模式持久化 | 11 |
+| `ScreeningHls.kt`（新） | m3u8 主/媒体列表解析、相对地址、AES IV（纯函数） | 10,13 |
+| `ScreeningDownload.kt`（新） | 下载状态源 + 前台服务（直链流式 / HLS 分段拼接 / MediaStore 落盘 / 速度） | 10,13 |
+| `ScreeningDownloadUi.kt`（新） | 下载控件（进度环 + 速度胶囊 + 完成打开 + 失败重试） | 10,13 |
+| `ScreeningWaveform.kt`（新） | PCM→RMS 包络→固定柱数（纯函数）+ 解码缓存 | 14 |
+| `ScreeningWaveformUi.kt`（新） | Canvas 波形、点/拖 seek | 14 |
+| `ScreeningSound.kt` | 波形替换滑条（就绪时）、曲目 Referer 透传 | 13,14 |
+| `ScreeningPlayback.kt` | 电影页两处下载入口 + `screeningDownloadUrl` | 10,13 |
+| `ScreeningGallery.kt` | 全屏下载入口 | 10 |
+| `feature-video/AndroidManifest.xml` | 下载服务 + FOREGROUND_SERVICE_DATA_SYNC | 10,13 |
+
 ## 3. 验收
 
 单测（JVM）：
@@ -153,10 +176,17 @@ Pager + 双指缩放，**不引第三方**，只补「模式切换 + 叠卡动�
 - `formatSoundTime` / `soundProgressFraction` / 时长未知；
 - `encodeMediaUrl`（中文、空格、已转义、query）；
 - 图集行号索引与默认选中；
-- 封面 Referer 与占位结构钉子。
+- 封面 Referer 与占位结构钉子；
+- 图集三种展示模式的解析与接线；
+- HLS 主/媒体列表解析、相对地址、序号、AES IV、fMP4 init；
+- 下载百分比/速度文案/落盘文件名；
+- 波形 RMS 包络/归一化/已播根数。
 
 真机（待设备）：
 1. 华为真机：频道内页 → 图集 → 全屏，逐层后退各退一层；
 2. 声音馆：冷启动立刻点第一首（控制器未就绪）→ 连上后自动播；中文路径曲目可播；
 3. 图集：占位为小图标；每张图下有 URL；进册第一张有选中描边；
-4. 文字正文：标题不再与目录标题重叠。
+4. 文字正文：标题不再与目录标题重叠；
+5. 图集三种展示样式切换并持久化，点击都进全屏、全屏左右滑仍是前后一张；
+6. 音乐/电影下载：进度与速度可见，完成后可在文件管理器打开（电影为拼接后的 ts/mp4）；
+7. 声音馆：波形在解码完成后出现，点/拖波形跳转，失败时回退滑条。

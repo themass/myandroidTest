@@ -106,6 +106,7 @@ internal fun ScreeningGallery(
                     book, shots, gridScroll,
                     selectedIndex = selectedShot,
                     onBack = back,
+                    onSelect = { index -> selectedShot = index },
                     onOpen = { index -> selectedShot = index; viewing = index },
                 )
             }
@@ -222,11 +223,26 @@ private fun AlbumContents(
     state: LazyListState,
     selectedIndex: Int,
     onBack: () -> Unit,
+    onSelect: (Int) -> Unit,
     onOpen: (Int) -> Unit,
 ) {
     val seen = remember { mutableSetOf<String>() }
     feedShouldLoadMore(state, pager)
     val shots = pager.items
+    // items 11：展示样式按设备记住（收纳盒 / 表格 / 瀑布流），进册沿用上次的选择。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val modePrefs = remember(context) {
+        context.getSharedPreferences(GALLERY_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    }
+    var mode by remember {
+        mutableStateOf(galleryDisplayMode(modePrefs.getString(GALLERY_MODE_PREF_KEY, null)))
+    }
+    val changeMode: (GalleryDisplayMode) -> Unit = { next ->
+        if (next != mode) {
+            mode = next
+            modePrefs.edit().putString(GALLERY_MODE_PREF_KEY, next.name).apply()
+        }
+    }
     FeedListShell(
         pager = pager,
         state = state,
@@ -252,53 +268,205 @@ private fun AlbumContents(
             if (pager.loading && shots.isEmpty()) {
                 ListSkeleton(rows = 2, rowHeight = 120.dp)
             }
+            GalleryModeBar(mode, changeMode)
         }
         // 空态按搜索态分支（用户 2026-11-26：搜 0 结果仍印列表口径，看不出是「没搜到」）。
         if (!pager.loading && shots.isEmpty()) item { Text(feedEmptyCopy(pager.keyword, "这一册还没有图片，返回换一册。"), Modifier.padding(14.dp), color = Muted) }
-        itemsIndexed(shots.chunked(3)) { rowIndex, row ->
-            val rowStart = rowIndex * 3
-            Column {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEachIndexed { column, shot ->
-                    val index = rowStart + column
-                    val selected = index == selectedIndex
-                    Column(Modifier.weight(1f).enterFeedItem(seen, shot.key, column)) {
-                        Box(
-                            Modifier.fillMaxWidth().aspectRatio(1f)
-                                // items 8：选中描边（默认第一张）。clip 在 border 之前，
-                                // 描边跟着缩略图的圆角走，不会露出直角。
-                                .clip(RoundedCornerShape(7.dp))
-                                .then(
-                                    if (selected) Modifier.border(2.dp, Mint, RoundedCornerShape(7.dp))
-                                    else Modifier,
-                                )
-                                .pressable(RoundedCornerShape(7.dp)) { onOpen(index) },
-                        ) {
-                            EntryCover(shot, Modifier.matchParentSize())
-                            if (shot.title.isNotBlank()) {
-                                Text(
-                                    shot.title,
-                                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
-                                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                                    color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+        when (mode) {
+            GalleryDisplayMode.BOXED -> if (shots.isNotEmpty()) item {
+                BoxedShotStrip(shots, pager, selectedIndex, onSelect, onOpen)
+            }
+            // 表格：等宽等高三列、只留序号（无标题、无 URL），适合扫构图。
+            GalleryDisplayMode.TABLE -> itemsIndexed(shots.chunked(3)) { rowIndex, row ->
+                ShotTableRow(row, rowIndex * 3, selectedIndex, seen, onOpen)
+                // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
+                if (row.isNotEmpty()) FeedGridAdSlot(rowIndex * 3 + row.size - 1)
+            }
+            // 瀑布流：迁来时的现状——三列、标题压图、图下带 URL。
+            GalleryDisplayMode.WATERFALL -> itemsIndexed(shots.chunked(3)) { rowIndex, row ->
+                val rowStart = rowIndex * 3
+                Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        row.forEachIndexed { column, shot ->
+                            val index = rowStart + column
+                            val selected = index == selectedIndex
+                            Column(Modifier.weight(1f).enterFeedItem(seen, shot.key, column)) {
+                                Box(
+                                    Modifier.fillMaxWidth().aspectRatio(1f)
+                                        // items 8：选中描边（默认第一张）。clip 在 border 之前，
+                                        // 描边跟着缩略图的圆角走，不会露出直角。
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .then(
+                                            if (selected) Modifier.border(2.dp, Mint, RoundedCornerShape(7.dp))
+                                            else Modifier,
+                                        )
+                                        .pressable(RoundedCornerShape(7.dp)) { onOpen(index) },
+                                ) {
+                                    EntryCover(shot, Modifier.matchParentSize())
+                                    if (shot.title.isNotBlank()) {
+                                        Text(
+                                            shot.title,
+                                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
+                                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                                            color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
+                                // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
+                                ShotUrlCaption(lightboxImageUrl(shot))
                             }
                         }
-                        // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
-                        // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
-                        ShotUrlCaption(lightboxImageUrl(shot))
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
+                    // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
+                    if (row.isNotEmpty()) FeedGridAdSlot(rowStart + row.size - 1)
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                Spacer(Modifier.height(10.dp))
             }
-                // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
-                if (row.isNotEmpty()) FeedGridAdSlot(rowStart + row.size - 1)
-            }
-            Spacer(Modifier.height(10.dp))
         }
         item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = shots.isEmpty()) }
     }
+}
+
+/**
+ * 展示样式切换条（items 11）。三个等高的胶囊，选中的用薄荷底 + 深色字——
+ * 不引入新的视觉语言，和播放条的模式/倍速键同一套。
+ */
+@Composable
+private fun GalleryModeBar(mode: GalleryDisplayMode, onChange: (GalleryDisplayMode) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GalleryDisplayMode.entries.forEach { option ->
+            val selected = option == mode
+            TextButton(
+                onClick = { onChange(option) },
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = if (selected) Mint else Lift,
+                    contentColor = if (selected) Ink else Muted,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) {
+                Text(
+                    option.label,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 收纳盒（items 11 默认样式）：横向 Pager，当前一张完整显示、左右露出邻张边缘，
+ * 邻张缩小压暗——「盒子里还有下一张」一眼可见。吸附对齐（系统默认）。
+ *
+ * 跟手翻到第几张就记第几张（[onSelect]），切回其它样式时选中态不丢；
+ * 临近末尾按 [shots] 剩余量预取分页。
+ */
+@Composable
+private fun BoxedShotStrip(
+    shots: List<RemoteEntry>,
+    pager: FeedPager,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onOpen: (Int) -> Unit,
+) {
+    val state = rememberPagerState(
+        initialPage = selectedIndex.coerceIn(0, shots.lastIndex.coerceAtLeast(0)),
+    ) { shots.size }
+    LaunchedEffect(state.settledPage) {
+        onSelect(state.settledPage)
+        if (state.settledPage >= shots.size - 3) pager.loadMore()
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // 卡片高 = 可视宽 × 4/3（竖幅构图的主角），左右各露 36dp 的邻张边缘。
+        val cardHeight = (maxWidth - 72.dp) * 4f / 3f
+        HorizontalPager(
+            state = state,
+            contentPadding = PaddingValues(horizontal = 36.dp),
+            pageSpacing = 10.dp,
+            modifier = Modifier.fillMaxWidth().height(cardHeight + 24.dp),
+        ) { page ->
+            val shot = shots[page]
+            val rawOffset = (state.currentPage - page) + state.currentPageOffsetFraction
+            val shrink = (if (rawOffset < 0f) -rawOffset else rawOffset).coerceIn(0f, 1f)
+            Column(
+                Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = 1f - 0.08f * shrink
+                    scaleY = 1f - 0.08f * shrink
+                    alpha = 1f - 0.3f * shrink
+                },
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .clip(RoundedCornerShape(18.dp)).background(Lift)
+                        .pressable(RoundedCornerShape(18.dp)) { onSelect(page); onOpen(page) },
+                ) {
+                    EntryCover(shot, Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33141729), Ink))))
+                    Text(
+                        "${page + 1} / ${shots.size}",
+                        Modifier.align(Alignment.TopEnd).padding(10.dp)
+                            .background(Ink.copy(alpha = .66f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = White, fontSize = 11.sp,
+                    )
+                    if (shot.title.isNotBlank()) {
+                        Text(
+                            shot.title,
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
+                            color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                ShotUrlCaption(lightboxImageUrl(shot))
+            }
+        }
+    }
+}
+
+/** 表格样式（items 11）：等宽等高三列，间距压到 2dp，序号角标代替标题。 */
+@Composable
+private fun ShotTableRow(
+    row: List<RemoteEntry>,
+    rowStart: Int,
+    selectedIndex: Int,
+    seen: MutableSet<String>,
+    onOpen: (Int) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        row.forEachIndexed { column, shot ->
+            val index = rowStart + column
+            Box(
+                Modifier.weight(1f).aspectRatio(1f)
+                    .enterFeedItem(seen, shot.key, column)
+                    .clip(RoundedCornerShape(3.dp))
+                    .then(
+                        if (index == selectedIndex) Modifier.border(2.dp, Mint, RoundedCornerShape(3.dp))
+                        else Modifier,
+                    )
+                    .pressable(RoundedCornerShape(3.dp)) { onOpen(index) },
+            ) {
+                EntryCover(shot, Modifier.matchParentSize())
+                Text(
+                    "${index + 1}",
+                    Modifier.align(Alignment.TopStart).padding(3.dp)
+                        .background(Ink.copy(alpha = .66f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    color = White, fontSize = 9.sp,
+                )
+            }
+        }
+        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+    }
+    Spacer(Modifier.height(2.dp))
 }
 
 /** 缩略图下方的一行原始图片地址（items 9）。可选中复制，方便用户/客服核对源站。 */
@@ -422,8 +590,19 @@ internal fun Lightbox(
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 「收藏 / 下载」两个键以前是空实现（点了没反应），随死代码一并撤掉；
-                // 做真功能时再加回来。
+                // 下载（items 10）：当前这张的原图直链，带来源站 Referer；
+                // 进度/速度就地显示，完成点开系统图库。
+                val downloadShot = shots.getOrNull(pager.currentPage)
+                val downloadUrl = downloadShot?.let { lightboxImageUrl(it) }
+                if (!downloadUrl.isNullOrBlank()) {
+                    DownloadAction(
+                        id = downloadUrl,
+                        url = downloadUrl,
+                        title = downloadShot.title,
+                        referer = downloadShot.baseurl,
+                        kind = ScreeningDownloadKind.IMAGE,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 // 分享（A40 用户 2026-11-26）：发当前这一张的身份地址；没有地址不出现按钮。
                 val shareShot = shots.getOrNull(pager.currentPage)

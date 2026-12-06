@@ -212,6 +212,8 @@ internal data class SoundTrackRef(
     val subtitle: String,
     /** 服务端条目 id：歌词按它挂轨；老服务端没透出 id 的条目为 null。 */
     val serverId: Long? = null,
+    /** 来源站：下载/播放请求的 Referer（items 2 的同一口径）。 */
+    val baseurl: String? = null,
 )
 
 /**
@@ -351,7 +353,7 @@ internal fun nextSoundTrackIndex(
 
 internal fun RemoteEntry.soundTrackRef(listIndex: Int): SoundTrackRef? {
     if (actionUrl.isBlank()) return null
-    return SoundTrackRef(listIndex, title, actionUrl, description, serverId)
+    return SoundTrackRef(listIndex, title, actionUrl, description, serverId, baseurl)
 }
 
 @Composable
@@ -688,6 +690,13 @@ private fun SoundTrackHub(
     var durationMs by remember { mutableLongStateOf(0L) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableLongStateOf(0L) }
+    // 真实波形（items 14）：解码完成前保留滑条；失败/老设备解不了也保留滑条，不拦播放。
+    var waveform by remember(current?.fileUrl) { mutableStateOf<List<Float>?>(null) }
+    LaunchedEffect(current?.fileUrl) {
+        waveform = null
+        val track = current ?: return@LaunchedEffect
+        waveform = ScreeningWaveform.load(context, track.fileUrl, track.baseurl)
+    }
     val playing = player?.isPlaying == true
     LaunchedEffect(player) {
         while (isActive) {
@@ -823,21 +832,35 @@ private fun SoundTrackHub(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(formatSoundTime(shownPositionMs), color = Muted, fontSize = 11.sp,
                         textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
-                    Slider(
-                        value = progressFraction,
-                        onValueChange = { fraction ->
-                            // 拖动只改本地值；时长为 0（未知）时滑条本身是禁用的，这里不会进来。
-                            scrubbing = true
-                            scrubMs = (durationMs * fraction).toLong()
-                        },
-                        onValueChangeFinished = {
-                            val target = scrubMs
-                            scrubbing = false
-                            withPlayer { it.seekTo(target) }
-                        },
-                        enabled = knownDuration && player != null,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    )
+                    val scrubTo = { fraction: Float ->
+                        // 拖动只改本地值；时长为 0（未知）时不给拖，这里不会被调用。
+                        scrubbing = true
+                        scrubMs = (durationMs * fraction).toLong()
+                    }
+                    val commitScrub = {
+                        val target = scrubMs
+                        scrubbing = false
+                        withPlayer { it.seekTo(target) }
+                    }
+                    val wave = waveform
+                    if (wave != null && knownDuration) {
+                        // items 14：真实波形取代滑条（同一套 seek 语义，同一个 scrub 状态）。
+                        SoundWaveform(
+                            peaks = wave,
+                            progress = progressFraction,
+                            onScrub = scrubTo,
+                            onScrubEnd = commitScrub,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        )
+                    } else {
+                        Slider(
+                            value = progressFraction,
+                            onValueChange = scrubTo,
+                            onValueChangeFinished = commitScrub,
+                            enabled = knownDuration && player != null,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        )
+                    }
                     Text(if (knownDuration) formatSoundTime(durationMs) else "--:--", color = Muted,
                         fontSize = 11.sp, modifier = Modifier.width(42.dp))
                 }
@@ -867,8 +890,20 @@ private fun SoundTrackHub(
                             Icon(Icons.Default.SkipNext, "下一首", tint = White)
                         }
                     }
-                    TextButton(onClick = { speedDialogOpen = true }) {
-                        Text("${playbackSpeed}×", color = Mint, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 下载当前曲目（items 10）：mp3 直链 + 来源站 Referer；进度/速度就地显示。
+                        // 放操作行而不是身份行：身份行已有收藏/分享/字幕三个 48dp 靶，
+                        // 再塞一个会把曲名挤到 8 个字以内（item 5 刚修完的拥挤不再回来）。
+                        DownloadAction(
+                            id = current.fileUrl,
+                            url = current.fileUrl,
+                            title = current.title,
+                            referer = current.baseurl,
+                            kind = ScreeningDownloadKind.AUDIO,
+                        )
+                        TextButton(onClick = { speedDialogOpen = true }) {
+                            Text("${playbackSpeed}×", color = Mint, fontSize = 12.sp)
+                        }
                     }
                 }
             }

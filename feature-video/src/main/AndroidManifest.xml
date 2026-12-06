@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 下载中心（items 10/13）：前台服务保活，退到后台不断 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application>
         <activity
             android:name="com.openapi.feature.video.page.VideoShowActivity"
@@ -39,6 +41,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <!-- 下载中心：承载图片/音频/视频（HLS）下载与进度通知，进程内状态见 ScreeningDownloads -->
+        <service
+            android:name="com.openapi.feature.video.screening.ScreeningDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity
             android:name="com.openapi.feature.video.local.LocalVideoActivity"
             android:exported="false"
