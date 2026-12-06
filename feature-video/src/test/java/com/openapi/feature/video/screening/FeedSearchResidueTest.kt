@@ -7,22 +7,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 搜索残余问题（用户 2026-11-26 点名；入口/翻页带词已在 f74e9003 修好，这里钉剩下四条）：
- * a) 图集走到尾续（tailItemUrl 置位）后新搜索被静默丢词——带词必须走回 albumImages；
+ * 搜索残余问题（用户 2026-11-26 点名；入口/翻页带词已在 f74e9003 修好，这里钉剩下几条）：
+ * a) 图集册内列表只走 albumImages（带词），原图页只属于详情层；
  * b) 提交搜索后列表不回顶（只有清空词才回顶）；
  * c) 0 结果空态文案是列表口径——搜索中要说「没有找到「X」，换个词试试」；
  * d) keyword 拼 URL 前必须过 HttpUtils.encoderParam（中文/&/= 原样进 URL 会打坏请求）。
  */
 class FeedSearchResidueTest {
 
-    // ---- a) 尾续 vs 搜索的路由 ----
+    // ---- a) 册内取数 vs 详情页原图页 ----
 
     @Test
-    fun `图集取数路由：无词且已尾续走 item-page，任何非空词都走回 albumImages`() {
-        assertTrue(albumImagesUseTail(tailItemUrl = "video://shot", keyword = ""))
-        assertFalse(albumImagesUseTail(tailItemUrl = "video://shot", keyword = "词"))
-        assertFalse(albumImagesUseTail(tailItemUrl = null, keyword = ""))
-        assertFalse(albumImagesUseTail(tailItemUrl = null, keyword = "词"))
+    fun `图集册内列表只走 albumImages 带词，原图页在详情层`() {
+        val gallery = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
+        // 列表 fetch 闭包必须把 keyword 交给 albumImages（不再有 tailItemUrl 抢路由）。
+        val listFetch = Regex("""val shots = remember\(selected\)[\s\S]{0,400}?albumImages\([\s\S]{0,120}?keyword""")
+        assertTrue("列表取数要带 keyword", listFetch.containsMatchIn(gallery))
+        // 原图页只按被点开的那一条取（openedPost），与列表搜索词无关。
+        val postFetch = Regex("""val postImages = remember\(openedPost\)[\s\S]{0,500}?imageItemPage\(""")
+        assertTrue("原图页挂在 openedPost 上", postFetch.containsMatchIn(gallery))
     }
 
     // ---- c) 空态文案按搜索态分支 ----

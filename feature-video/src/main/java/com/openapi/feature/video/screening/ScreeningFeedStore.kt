@@ -125,11 +125,13 @@ internal class ScreeningFeedStore(context: Context) {
     suspend fun albums(channelParam: String, start: Int = 0): Page<RemoteEntry> =
         page(Constants.getUrlWithParam(Constants.API_IMG_CHANNLE_URL, start, channelParam))
 
-    /** 图集内的图片（img/items/img.json 带 keyword，对齐 ImgChannelImgListFragment）。 */
+    /** 图集内的条目（img/items/img.json 带 keyword，对齐 ImgChannelImgListFragment）；
+     *  行是 `vpn.imgitems` 的一「篇」：img=封面，actionUrl=文章页，原图另取 [imageItemPage]。 */
     suspend fun albumImages(channelParam: String, start: Int = 0, keyword: String = ""): Page<RemoteEntry> =
         page(Constants.getUrlWithParam(Constants.API_IMG_ITEMS_IMG_URL, start, channelParam, screeningKeywordParam(keyword)))
 
-    /** Lightbox 翻到尾部续取：旧 ImgItemFragment 以当前图片行的 actionUrl 作为 itemUrl。 */
+    /** 一条条目的原图页（img/item/page.json）：itemUrl 取条目的 actionUrl（旧 ImgItemFragment 同款）。
+     *  服务端把这些行的 img 与 actionUrl 都写成 `vpn.imgitems_item.picUrl`。 */
     suspend fun imageItemPage(itemUrl: String, start: Int = 0): Page<RemoteEntry> =
         page(Constants.getUrlWithParam(Constants.API_IMG_ITEM_PAGE_URL, start, itemUrl))
 

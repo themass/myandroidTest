@@ -287,14 +287,6 @@ internal fun feedEmptyCopy(keyword: String, fallback: String): String =
     if (keyword.isBlank()) fallback else "没有找到「${keyword.trim()}」，换个词试试。"
 
 /**
- * 图集册内取数的路由判定（用户 2026-11-26：走到尾续后新搜索被静默丢词——
- * fetch 闭包只看 tailItemUrl，置位后 keyword 再也进不了请求）。规则：只有
- * 「没有搜索词」时才走 item/page.json 尾续；一旦有词，走回 albumImages 带词取。
- */
-internal fun albumImagesUseTail(tailItemUrl: String?, keyword: String): Boolean =
-    tailItemUrl != null && keyword.isBlank()
-
-/**
  * 一页可分页的服务端列表状态：首屏、翻页、失败重试。
  *
  * 频道列表、频道里的片单、图集列表、图集内的图片都用这一个形状，页面只认它。

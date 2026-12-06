@@ -35,23 +35,27 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * 图集原生页，三层：封面瀑布流 → 图集网格 → 全屏阅览。
+ * 图集原生页，三层：频道封面 → 册内条目网格 → 原图阅览。
  *
- * 数据来自真接口：列表用 `API_IMG_CHANNLE_URL`，册内图片用 `API_IMG_ITEMS_IMG_URL`，
- * 分页参数跟旧页面一致（内页的 `channel=` 取服务端的 `param` 字段，见 `ScreeningFeed.param`）。
+ * 数据来自真接口，跟旧 View 链逐层对齐：
+ * - 频道：`API_IMG_CHANLE_URL`（`vpn.imgchannel`，旧 `ImgChannleBodyFragment`）；
+ * - 册内条目：`API_IMG_ITEMS_IMG_URL`（`vpn.imgitems`，旧 `ImgChannelImgListFragment`，
+ *   `channel=` 取服务端的 `param` 字段）；
+ * - 原图：`API_IMG_ITEM_PAGE_URL?itemUrl=<条目的 actionUrl>`（`vpn.imgitems_item`，旧 `ImgItemFragment`）。
  * 没通就报错误 + 重试，通了没数据就是空——这里没有任何随包样例数据。
  *
  * 与设计稿一致的点：
  * - 封面用三列受控瀑布流（按各自的宽高比），不是等高卡片；
- * - 图集内是规则缩略图网格，点第 N 张就从第 N 张全屏，返回还在原来的滚动位置（列表状态由
+ * - 册内是规则三列网格，点某一条即选中并进它的原图页，返回还在原来的滚动位置（列表状态由
  *   `rememberLazyListState` 持有，没有被重建）；
- * - 全屏支持左右滑动、双指缩放、位置计数；缩放后拖动查看细节。
+ * - 原图支持左右滑动、双指缩放、位置计数；缩放后拖动查看细节。
  */
 @Composable
 internal fun ScreeningGallery(
@@ -61,7 +65,6 @@ internal fun ScreeningGallery(
     onExit: () -> Unit,
 ) {
     var album by remember { mutableStateOf<RemoteEntry?>(null) }
-    var viewing by remember { mutableStateOf(-1) }
     val coverState = rememberLazyListState()
 
 
@@ -75,21 +78,29 @@ internal fun ScreeningGallery(
     // items 8（2026-12-06「图集详情页，默认选中第一张」）：进册默认第 1 张带选中描边，
     // 点任意一张即选中并全屏；从全屏回来保留选中态。索引按行号算术，不再 indexOf（重复条目会永远命中第一处）。
     var selectedShot by remember(selected?.key) { mutableIntStateOf(0) }
-    var tailItemUrl by remember(selected) { mutableStateOf<String?>(null) }
+    // 被点开的那一条（图集库里的「一篇」）。旧 ImgItemFragment 拿它的 actionUrl 当
+    // itemUrl 再去取原图页——列表行自己的 actionUrl 是文章页（/htm/[*].html），不是图片。
+    var openedPost by remember(selected) { mutableStateOf<RemoteEntry?>(null) }
     val shots = remember(selected) {
         FeedPager(pagerScope, fetch = { start, keyword ->
-            // 尾续只对「没有搜索词」生效（用户 2026-11-26：走到尾续后新搜索被静默丢词——
-            // 旧写法只看 tailItemUrl，置位后 keyword 再也进不了请求）。带词一律走回
-            // img/items/img.json；回到无词态才继续 item/page.json 的尾续。
-            if (albumImagesUseTail(tailItemUrl, keyword)) store.imageItemPage(tailItemUrl!!, start)
-            else store.albumImages(selected?.imageListKey() ?: "", start, keyword)
+            // 册内列表只走 img/items/img.json（带词搜索也在这条链上）。
+            store.albumImages(selected?.imageListKey() ?: "", start, keyword)
+        })
+    }
+    // 详情页的原图：img/item/page.json?itemUrl=<被点开那条的 actionUrl>。
+    // 服务端（DataImgServiceImpl.getImgItem）把这些行写成 actionUrl=img=picUrl。
+    val postImages = remember(openedPost) {
+        val itemUrl = openedPost?.actionUrl?.takeIf { it.isNotBlank() }
+        FeedPager(pagerScope, fetch = { start, _ ->
+            if (itemUrl == null) ScreeningFeedStore.Page(emptyList(), nextStart = null, hasMore = false)
+            else store.imageItemPage(itemUrl, start)
         })
     }
     // 没有频道参数或没有册子参数就没有可请求的 key：不发无意义的请求，直接给空态
     LaunchedEffect(covers, channelParam) { if (channelParam != null) covers.load() }
     LaunchedEffect(shots, selected) { if (selected?.imageListKey() != null) shots.load() }
+    LaunchedEffect(postImages, openedPost) { if (openedPost != null) postImages.load() }
 
-    val images = shots.items
     val gridScroll = remember(selected) { LazyListState() }
     // 详情页的浏览样式（收纳盒 / 瀑布流 / 大图滑动）：用户返工明确「改的是图片详情页」，
     // 列表页保持迁移时的三列网格。偏好按设备记住。
@@ -118,13 +129,13 @@ internal fun ScreeningGallery(
     }
     val level = when {
         selected == null -> 0
-        viewing in images.indices -> 2
+        openedPost != null -> 2
         else -> 1
     }
     ScreeningBackTransition(
         current = level,
         previous = (level - 1).takeIf { it >= 0 },
-        onBack = { if (level == 2) viewing = -1 else album = null },
+        onBack = { if (level == 2) openedPost = null else album = null },
     ) { page, back ->
         when (page) {
             0 -> AlbumCovers(covers, coverState, onOpen = { album = it }, onExit = onExit)
@@ -134,26 +145,24 @@ internal fun ScreeningGallery(
                     selectedIndex = selectedShot,
                     onBack = back,
                     onSelect = { index -> selectedShot = index },
-                    onOpen = { index -> selectedShot = index; viewing = index },
+                    onOpen = { index ->
+                        selectedShot = index
+                        openedPost = shots.items.getOrNull(index)
+                    },
                 )
             }
-            2 -> if (images.isNotEmpty()) Lightbox(
-                shots = images,
-                start = viewing,
-                mode = detailMode,
-                onModeChange = changeDetailMode,
-                onClose = { index ->
-                    selectedShot = index.coerceIn(0, images.lastIndex)
-                    scrollToShot = selectedShot
-                    viewing = -1
-                },
-                onTail = { current ->
-                    galleryTailItemUrl(current)?.let { itemUrl ->
-                        tailItemUrl = itemUrl
-                        shots.loadMore()
-                    }
-                },
-            )
+            2 -> openedPost?.let { post ->
+                PostImageViewer(
+                    post = post,
+                    pager = postImages,
+                    mode = detailMode,
+                    onModeChange = changeDetailMode,
+                    onClose = {
+                        scrollToShot = selectedShot
+                        openedPost = null
+                    },
+                )
+            }
         }
     }
 }
@@ -171,13 +180,16 @@ internal fun RemoteEntry.galleryChannelParam(): String? = channelParam
  */
 internal fun RemoteEntry.imageListKey(): String? = param ?: channelParam
 
-/** 全屏原图优先沿用旧页语义；imageUrl 只是网格缩略图。 */
+/**
+ * 详情页的图片地址键：服务端把 `imgitems_item.picUrl`（真正的图片）同时写进
+ * `RecommendVo.img` 与 `RecommendVo.actionUrl`（见 testserverV
+ * `DataImgServiceImpl.getImgItem(url, param)`）；而**列表行**（`img/items/img.json`）
+ * 只有 `img` 是图片，`actionUrl` 是文章页路径（`/htm/[*].html`），只能当 itemUrl 用。
+ * 所以图片一律先取 [RemoteEntry.imageUrl]，actionUrl 仅在 img 缺失时兜底。
+ */
 internal fun lightboxImageUrl(shot: RemoteEntry): String? =
-    shot.actionUrl.takeIf { it.isNotBlank() } ?: shot.imageUrl?.takeIf { it.isNotBlank() }
+    shot.imageUrl?.takeIf { it.isNotBlank() } ?: shot.actionUrl?.takeIf { it.isNotBlank() }
 
-/** item/page.json 的 key 是尾部图片行自己的 actionUrl。 */
-internal fun galleryTailItemUrl(shot: RemoteEntry?): String? =
-    shot?.actionUrl?.takeIf { it.isNotBlank() }
 /**
  * 封面瀑布流的列数。旧 View 版图集（`ImgChannleBodyFragment` 那条链）网格 span 本来就是 3，
  * Compose 迁移时手写瀑布流写成 2 列，和旧版、和同 App 其它图集页都对不上（台账 A27）。
@@ -329,7 +341,8 @@ private fun AlbumContents(
                             }
                             // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
                             // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
-                            ShotUrlCaption(lightboxImageUrl(shot))
+                            // 只展示真正的图片键（img）；服务端图集条目目前多为空 pic，就如实写「无图片地址」。
+                            ShotUrlCaption(shot.imageUrl)
                         }
                     }
                     repeat(ALBUM_COVER_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
@@ -360,6 +373,62 @@ private fun ShotUrlCaption(url: String?) {
 }
 
 /**
+ * 图片详情页的数据入口（用户 2026-12-07「详情页加载图片的 url 用错了 key」）。
+ *
+ * 目录层（`img/items/img.json`）的每一行是图库里的一「篇」（`vpn.imgitems`）：
+ * `img` = 封面，`actionUrl` = 文章页 `/htm/[*].html`。真正的大图在
+ * `vpn.imgitems_item.picUrl`，由 `img/item/page.json?itemUrl=<actionUrl>` 下发，
+ * 服务端把它同时写进 `img` 与 `actionUrl` ——旧 ImgItemFragment 也是先取这一页再全屏。
+ * 上一版直接拿列表行的 actionUrl 当图片地址，等于让 Glide 去解一个 HTML 页。
+ */
+@Composable
+private fun PostImageViewer(
+    post: RemoteEntry,
+    pager: FeedPager,
+    mode: GalleryDisplayMode,
+    onModeChange: (GalleryDisplayMode) -> Unit,
+    onClose: () -> Unit,
+) {
+    val images = pager.items
+    if (images.isNotEmpty()) {
+        Lightbox(
+            shots = images,
+            start = 0,
+            mode = mode,
+            onModeChange = onModeChange,
+            title = post.title,
+            onClose = { onClose() },
+            onTail = { pager.loadMore() },
+        )
+        return
+    }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        BackHandler { onClose() }
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (pager.loading) {
+                CircularProgressIndicator(color = Mint)
+                Spacer(Modifier.height(12.dp))
+                Text("正在取这一册的原图…", color = Muted, fontSize = 13.sp)
+            } else {
+                Text(
+                    pager.error ?: "这一册没有可看的原图。",
+                    color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (pager.error != null) TextButton({ pager.reload() }) { Text("重试", color = Mint) }
+                    TextButton({ onClose() }) { Text("返回", color = White) }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 图片详情页（用户 2026-12-06 返工）：**样式选择在这里**，列表页保持三列网格。
  * 三种样式同一份数据：
  * - 收纳盒：横向 Pager，当前一张完整、左右露邻张；
@@ -375,6 +444,8 @@ internal fun Lightbox(
     onModeChange: (GalleryDisplayMode) -> Unit,
     onClose: (Int) -> Unit,
     onTail: (RemoteEntry) -> Unit,
+    /** 原图页的标题（列表行的条目名）；原图行自己的 title 是空的。 */
+    title: String = "",
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val pager = rememberPagerState(initialPage = start.coerceIn(shots.indices)) { shots.size }
@@ -442,7 +513,7 @@ internal fun Lightbox(
                     }
                     Column(Modifier.weight(1f)) {
                         val shot = shots[current]
-                        Text(shot.title, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title.ifBlank { shot.title }, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${current + 1} / ${shots.size}", color = Muted, fontSize = 12.sp)
                     }
                     if (zoom > 1.01f) TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("还原", color = Mint) }

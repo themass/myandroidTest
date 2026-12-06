@@ -24,17 +24,51 @@ class ScreeningGalleryPagingTest {
         )
 
     @Test
-    fun `全屏大图优先 actionUrl 原图，没有才退回缩略 imageUrl`() {
-        assertEquals("https://img.test/full.jpg", lightboxImageUrl(shot("https://img.test/full.jpg")))
-        assertEquals("https://img.test/thumb.jpg", lightboxImageUrl(shot("", "https://img.test/thumb.jpg")))
+    fun `详情页大图取图片键 img，列表行的文章页 actionUrl 不能当图片`() {
+        // 用户 2026-12-07：详情页加载图片的 url 用错了 key。
+        // 服务端：img/items/img.json 行 actionUrl=/htm/**.html（文章页），img=封面；
+        // img/item/page.json 行把 picUrl 同时写进 img 与 actionUrl，所以图片键取 img 优先。
+        assertEquals(
+            "https://img.test/thumb.jpg",
+            lightboxImageUrl(shot("https://site.test/htm/2026/11/6/x/1.html", "https://img.test/thumb.jpg")),
+        )
+        assertEquals("https://img.test/full.jpg", lightboxImageUrl(shot("https://img.test/full.jpg", null)))
         assertNull(lightboxImageUrl(shot("", null)))
     }
 
     @Test
-    fun `续取 key 是当前张的 actionUrl，空地址不发无意义的请求`() {
-        assertEquals("https://img.test/full.jpg", galleryTailItemUrl(shot("https://img.test/full.jpg")))
-        assertNull(galleryTailItemUrl(shot("")))
-        assertNull(galleryTailItemUrl(null))
+    fun `详情页取条目的原图页，列表只走 albumImages`() {
+        val text = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
+        val gallery = bodyOf(text, "internal fun ScreeningGallery(")
+        assertTrue("列表取数仍走 albumImages（带 keyword）", gallery.contains("store.albumImages("))
+        assertTrue("按被点开的那一条取原图页", gallery.contains("remember(openedPost)"))
+        assertTrue("原图页走 item/page.json", gallery.contains("store.imageItemPage("))
+        // 原图把 actionUrl 当 itemUrl —— 与旧 ImgItemFragment.getUrl 同一条链
+        assertTrue(gallery.contains("openedPost?.actionUrl"))
+
+        val viewer = bodyOf(text, "private fun PostImageViewer(")
+        assertTrue("原图页渲染仍由 Lightbox 承担", viewer.contains("Lightbox("))
+        assertTrue("翻到尾部续取原图页", viewer.contains("pager.loadMore()"))
+        assertTrue("取数中/无图要有明确状态", viewer.contains("正在取这一册的原图"))
+        assertTrue("失败可重试", viewer.contains("pager.reload()"))
+    }
+
+    @Test
+    fun `Lightbox 尾部触发续取且册内网格保留缩略图接口`() {
+        val text = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
+        val lightbox = bodyOf(text, "internal fun Lightbox(")
+        assertTrue(lightbox.contains("let(onTail)"))
+        assertFalse(lightbox.contains("EntryCover("))
+        // 原图行的 title 是空的：详情页标题要用条目的名字。
+        assertTrue(lightbox.contains("title.ifBlank { shot.title }"))
+        // 三种详情样式各自渲染，原图地址都过 lightboxImageUrl（2026-12-06 样式搬到详情页）。
+        val swipe = bodyOf(text, "private fun SwipeDetail(")
+        assertTrue(swipe.contains("lightboxImageUrl(shot)"))
+        assertTrue(bodyOf(text, "private fun BoxedDetail(").contains("lightboxImageUrl(shot)"))
+        assertTrue(bodyOf(text, "private fun WaterfallDetail(").contains("lightboxImageUrl(shot)"))
+        val grid = bodyOf(text, "private fun AlbumContents(")
+        assertTrue(grid.contains("EntryCover(shot,"))
+        assertFalse(grid.contains("imageItemPage"))
     }
 
     @Test
@@ -44,26 +78,6 @@ class ScreeningGalleryPagingTest {
         assertTrue("imageItemPage 必须走 API_IMG_ITEM_PAGE_URL", body.contains("Constants.API_IMG_ITEM_PAGE_URL"))
         assertTrue("参数顺序为 start、itemUrl",
             Regex("""API_IMG_ITEM_PAGE_URL,\s*start,\s*itemUrl""").containsMatchIn(body))
-    }
-
-    @Test
-    fun `Lightbox 尾部触发续取且册内网格保留缩略图接口`() {
-        val text = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
-        val gallery = bodyOf(text, "internal fun ScreeningGallery(")
-        assertTrue(gallery.contains("store.albumImages("))
-        assertTrue(gallery.contains("store.imageItemPage("))
-        assertTrue(gallery.contains("galleryTailItemUrl("))
-        val lightbox = bodyOf(text, "internal fun Lightbox(")
-        assertTrue(lightbox.contains("let(onTail)"))
-        assertFalse(lightbox.contains("EntryCover("))
-        // 三种详情样式各自渲染，原图地址都过 lightboxImageUrl（2026-12-06 样式搬到详情页）。
-        val swipe = bodyOf(text, "private fun SwipeDetail(")
-        assertTrue(swipe.contains("lightboxImageUrl(shot)"))
-        assertTrue(bodyOf(text, "private fun BoxedDetail(").contains("lightboxImageUrl(shot)"))
-        assertTrue(bodyOf(text, "private fun WaterfallDetail(").contains("lightboxImageUrl(shot)"))
-        val grid = bodyOf(text, "private fun AlbumContents(")
-        assertTrue(grid.contains("EntryCover(shot,"))
-        assertFalse(grid.contains("imageItemPage"))
     }
 
     @Test
