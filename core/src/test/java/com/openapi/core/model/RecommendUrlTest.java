@@ -43,6 +43,16 @@ public class RecommendUrlTest {
     }
 
     @Test
+    public void resolve_treatsPythonNonePlaceholderAsMissingBase() {
+        // 真机验收 2026-12-06：图集条目 baseurl 字面值是 "None"，拼出 None/htm/... 无 scheme，Glide 全白。
+        assertEquals("/htm/a.jpg", RecommendUrl.resolve("None", "/htm/a.jpg"));
+        assertEquals("/htm/a.jpg", RecommendUrl.resolve("none", "/htm/a.jpg"));
+        assertEquals("/htm/a.jpg", RecommendUrl.resolve("null", "/htm/a.jpg"));
+        assertEquals("https://file.ok123find.top/a.jpg",
+                RecommendUrl.resolve("None", "https://file.ok123find.top/a.jpg"));
+    }
+
+    @Test
     public void resolve_nullOrBlankPath() {
         assertNull(RecommendUrl.resolve("https://xiaoyakankan.com", null));
         assertEquals("", RecommendUrl.resolve("https://xiaoyakankan.com", ""));

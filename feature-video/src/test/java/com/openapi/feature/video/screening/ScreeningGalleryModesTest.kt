@@ -2,29 +2,29 @@ package com.openapi.feature.video.screening
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * items 11「图集展示样式：收纳盒 / 表格 / 瀑布流」的钉子。
- *
- * 模式解析收成纯函数（未知值必须能回退，不能让删掉一个模式把整页打挂）；
- * 三种样式的接线用结构钉子钉住——漏了任何一个分支，用户切过去就是一片空白。
+ * 用户 2026-12-06 返工后的钉子：样式选择只属于**图片详情页**（收纳盒 / 瀑布流 / 大图滑动），
+ * 列表页保持迁移时的三列网格；退出详情时列表要跟着选中/滚动。
  */
 class ScreeningGalleryModesTest {
 
     @Test
     fun `三种样式的名字都能解析回来`() {
         assertEquals(GalleryDisplayMode.BOXED, galleryDisplayMode("BOXED"))
-        assertEquals(GalleryDisplayMode.TABLE, galleryDisplayMode("TABLE"))
         assertEquals(GalleryDisplayMode.WATERFALL, galleryDisplayMode("WATERFALL"))
+        assertEquals(GalleryDisplayMode.SWIPE, galleryDisplayMode("SWIPE"))
     }
 
     @Test
-    fun `空值与未知值回退到收纳盒`() {
-        assertEquals(GalleryDisplayMode.BOXED, galleryDisplayMode(null))
-        assertEquals(GalleryDisplayMode.BOXED, galleryDisplayMode(""))
-        assertEquals(GalleryDisplayMode.BOXED, galleryDisplayMode("removed_mode"))
+    fun `空值与未知值回退到大图滑动`() {
+        assertEquals(GalleryDisplayMode.SWIPE, galleryDisplayMode(null))
+        assertEquals(GalleryDisplayMode.SWIPE, galleryDisplayMode(""))
+        // 旧版本存过的 TABLE 已删除（用户把样式搬到详情页）。
+        assertEquals(GalleryDisplayMode.SWIPE, galleryDisplayMode("TABLE"))
     }
 
     @Test
@@ -36,25 +36,36 @@ class ScreeningGalleryModesTest {
     }
 
     @Test
-    fun `图集页三种样式都接上了且模式会持久化`() {
+    fun `样式条在详情页 不在列表页`() {
         val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
-        assertTrue("切样式条必须在页头", src.contains("GalleryModeBar(mode, changeMode)"))
-        assertTrue("收纳盒分支", src.contains("GalleryDisplayMode.BOXED ->"))
-        assertTrue("表格分支", src.contains("GalleryDisplayMode.TABLE ->"))
-        assertTrue("瀑布流分支", src.contains("GalleryDisplayMode.WATERFALL ->"))
+        val list = bodyOf(src, "private fun AlbumContents")
+        assertFalse("列表页不再有样式条", list.contains("GalleryDisplayMode.entries"))
+        assertFalse("列表页不再有样式偏好", list.contains("GALLERY_MODE_PREF_KEY"))
+
+        val detail = bodyOf(src, "internal fun Lightbox")
+        assertTrue("详情页有样式条", detail.contains("GalleryDisplayMode.entries"))
+        assertTrue("详情页三种样式都渲染", detail.contains("GalleryDisplayMode.BOXED ->") &&
+            detail.contains("GalleryDisplayMode.WATERFALL ->") && detail.contains("GalleryDisplayMode.SWIPE ->"))
         assertTrue("选择要写回偏好", src.contains("putString(GALLERY_MODE_PREF_KEY"))
-        assertTrue("收纳盒用横向 Pager", src.contains("BoxedShotStrip"))
+    }
+
+    @Test
+    fun `退出详情把当前页号交回列表并滚动`() {
+        val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
+        assertTrue("详情关闭回调带页号", src.contains("onClose: (Int) -> Unit"))
+        assertTrue("返回后按页号滚到对应行", src.contains("animateScrollToItem(1 + target / ALBUM_COVER_COLUMNS)"))
+        assertTrue("系统返回也走同一出口", src.contains("BackHandler { onClose(current) }"))
     }
 
     @Test
     fun `三种样式的点击都走同一个全屏入口`() {
         val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
-        val boxed = bodyOf(src, "private fun BoxedShotStrip")
-        assertTrue("收纳盒点卡全屏", boxed.contains("onOpen(page)"))
-        val table = bodyOf(src, "private fun ShotTableRow")
-        assertTrue("表格点格全屏", table.contains("onOpen(index)"))
-        val waterfall = bodyOf(src, "private fun AlbumContents")
-        assertTrue("瀑布流点缩略图全屏", waterfall.contains("onOpen(index)"))
+        val boxed = bodyOf(src, "private fun BoxedDetail")
+        assertTrue("收纳盒点卡放大", boxed.contains("onOpen(page)"))
+        val waterfall = bodyOf(src, "private fun WaterfallDetail")
+        assertTrue("瀑布流点图放大", waterfall.contains("onTap(index)"))
+        val list = bodyOf(src, "private fun AlbumContents")
+        assertTrue("列表页点缩略图进详情", list.contains("onOpen(index)"))
     }
 
     private fun bodyOf(text: String, fn: String): String {

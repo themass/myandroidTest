@@ -1,20 +1,21 @@
 package com.openapi.feature.video.screening
 
 /**
- * 图集展示样式（用户 2026-12-06 item 11：「展示样式增加图集展示效果像收纳盒那种左右滑看
- * 下一个，表格展示效果，点击都支持放大，左右滑仍然是前后一张，退出到前一种展示样式下」）。
+ * 图片详情页的浏览样式（用户 2026-12-06 返工：「图片列表页不改，改的是图片详情页，增加
+ * 收纳盒和瀑布流和大图滑动的样式选择」）。
  *
- * 三种都是同一份 [RemoteEntry] 列表的视图，不改数据、不改全屏缩略/翻页语义：
- * - [BOXED] 收纳盒：横向 Pager，当前一张完整显示、左右露出邻张边缘，像从盒子里抽出卡；
- * - [TABLE] 表格：等宽等高三列，紧凑、无标题，适合扫一眼整册构图；
- * - [WATERFALL] 瀑布流：迁来时的现状（三列、标题压图、图下带 URL）。
+ * 三种都是同一份 [RemoteEntry] 列表在**详情层**的视图，不改数据：
+ * - [BOXED] 收纳盒：横向 Pager，当前一张完整显示、左右露出邻张边缘；
+ * - [WATERFALL] 瀑布流：竖向滚动，一列满宽，滑到哪张就选中哪张；
+ * - [SWIPE] 大图滑动：全屏横向 Pager（默认，原有的全屏阅览）。
  *
- * 选择持久化：同一台设备下次进册沿用上次的样式（[GALLERY_MODE_PREF_KEY]）。
+ * 选择持久化：同一台设备下次进详情沿用上次的样式（[GALLERY_MODE_PREF_KEY]）。
+ * 旧版本存过的 `TABLE` 已删除，未知值一律回退默认。
  */
 internal enum class GalleryDisplayMode(val label: String) {
     BOXED("收纳盒"),
-    TABLE("表格"),
     WATERFALL("瀑布流"),
+    SWIPE("大图滑动"),
 }
 
 internal const val GALLERY_PREFS_NAME = "screening_gallery"
@@ -26,6 +27,6 @@ internal const val GALLERY_MODE_PREF_KEY = "display_mode"
  */
 internal fun galleryDisplayMode(
     saved: String?,
-    default: GalleryDisplayMode = GalleryDisplayMode.BOXED,
+    default: GalleryDisplayMode = GalleryDisplayMode.SWIPE,
 ): GalleryDisplayMode =
     GalleryDisplayMode.entries.firstOrNull { it.name == saved } ?: default

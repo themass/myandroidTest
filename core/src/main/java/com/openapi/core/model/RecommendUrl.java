@@ -27,7 +27,7 @@ public final class RecommendUrl {
         if (hasScheme(path)) {
             return path;
         }
-        if (baseurl == null || baseurl.trim().isEmpty()) {
+        if (isMissingBase(baseurl)) {
             return path;
         }
         String base = baseurl.trim();
@@ -38,6 +38,19 @@ public final class RecommendUrl {
             return base + path;
         }
         return base + "/" + path;
+    }
+
+    /**
+     * 服务端缺省值时有时真发字符串 {@code "None"}（Python 的 None 落进 JSON 就成这样），
+     * 当成空 baseurl 处理：否则拼出来的 {@code None/htm/...} 没有 scheme，
+     * Glide 直接抛 {@code IllegalArgumentException}、图全白。
+     */
+    private static boolean isMissingBase(String baseurl) {
+        if (baseurl == null) {
+            return true;
+        }
+        String base = baseurl.trim();
+        return base.isEmpty() || base.equalsIgnoreCase("none") || base.equalsIgnoreCase("null");
     }
 
     private static boolean hasScheme(String path) {

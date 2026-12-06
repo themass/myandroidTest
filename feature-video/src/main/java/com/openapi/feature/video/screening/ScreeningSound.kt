@@ -10,6 +10,30 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
@@ -38,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +183,26 @@ internal fun ScreeningSound(
     val motion = LocalScreeningMotion.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val slidePx = with(density) { motion.slideDistanceDp().dp.toPx() }
+
+    // 通知栏换歌要的队列镜像（用户 2026-12-06「缺少了后一首」）：服务端的媒体键只认这一份。
+    // 曲目表/选中项/模式一变就同步，界面退出后通知栏仍然能上一首/下一首。
+    LaunchedEffect(tracks, currentIndex, playbackMode) {
+        ScreeningSoundQueue.update(tracks, playbackMode, currentIndex)
+    }
+    // 通知栏换了歌：列表选中项跟过去（mediaId 就是服务端 fileUrl）。
+    val latestTracks by rememberUpdatedState(tracks)
+    DisposableEffect(player) {
+        val active = player ?: return@DisposableEffect onDispose { }
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                val id = mediaItem?.mediaId ?: return
+                val index = latestTracks.indexOfFirst { it.fileUrl == id }
+                if (index >= 0) currentIndex = index
+            }
+        }
+        active.addListener(listener)
+        onDispose { active.removeListener(listener) }
+    }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         ScreeningBackTransition(
@@ -716,6 +762,20 @@ private fun SoundTrackHub(
     // 拖动中滑条跟手指走（scrubMs），松手才 seek——200ms 轮询在拖动期间不参与。
     val shownPositionMs = if (scrubbing) scrubMs else positionMs
     val progressFraction = soundProgressFraction(shownPositionMs, durationMs)
+    // 进度交互提到这里：底部播放条和全屏播放页共用同一套 scrub 语义。
+    val scrubTo: (Float) -> Unit = { fraction ->
+        scrubbing = true
+        scrubMs = (durationMs * fraction).toLong()
+    }
+    val commitScrub: () -> Unit = {
+        val target = scrubMs
+        scrubbing = false
+        withPlayer { it.seekTo(target) }
+    }
+    // 播放页（用户 2026-12-06）：点右下角的旋转唱片打开；返回后唱片还在原位。
+    var playerPageOpen by rememberSaveable { mutableStateOf(false) }
+    // 播放条实测高度：唱片浮在条的正上方，不挤占标题行，也不盖住倍速/下载。
+    var barHeightPx by remember { mutableIntStateOf(0) }
     var isFavorite by remember(current?.fileUrl) { mutableStateOf(false) }
     LaunchedEffect(current?.fileUrl) {
         val fileUrl = current?.fileUrl ?: return@LaunchedEffect
@@ -783,6 +843,10 @@ private fun SoundTrackHub(
                             Text(track.subtitle, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    // 正在播放这一行尾部的音符跳动（用户 2026-12-06「效果没有了」）。
+                    if (selected) {
+                        NowPlayingEqualizer(playing = playing, modifier = Modifier.padding(end = 16.dp))
+                    }
                 }
             }
             item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = tracks.isEmpty()) }
@@ -794,7 +858,11 @@ private fun SoundTrackHub(
             // ③ 模式 / 上一首 / 播放（56dp 主键）/ 下一首 / 倍速。
             // 旧写法 8 个控件挤一行 SpaceEvenly，最右的「下一首」直接被裁掉，IconButton 与
             // TextButton 混排大小不一。播放条在列表壳之外，自己垫导航条（同旧写法）。
-            Column(Modifier.fillMaxWidth().safeDrawingPadding().background(Lift).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Column(
+                Modifier.fillMaxWidth().safeDrawingPadding().background(Lift)
+                    .onSizeChanged { barHeightPx = it.height }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(current.title, color = White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
@@ -832,16 +900,6 @@ private fun SoundTrackHub(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(formatSoundTime(shownPositionMs), color = Muted, fontSize = 11.sp,
                         textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
-                    val scrubTo = { fraction: Float ->
-                        // 拖动只改本地值；时长为 0（未知）时不给拖，这里不会被调用。
-                        scrubbing = true
-                        scrubMs = (durationMs * fraction).toLong()
-                    }
-                    val commitScrub = {
-                        val target = scrubMs
-                        scrubbing = false
-                        withPlayer { it.seekTo(target) }
-                    }
                     val wave = waveform
                     if (wave != null && knownDuration) {
                         // items 14：真实波形取代滑条（同一套 seek 语义，同一个 scrub 状态）。
@@ -926,6 +984,50 @@ private fun SoundTrackHub(
         if (subtitlesVisible && subtitleStatus.isNotEmpty() && subtitleText.isEmpty()) {
             Text(subtitleStatus, Modifier.align(Alignment.BottomCenter).padding(16.dp), color = White, fontSize = 12.sp)
         }
+        // 右下角旋转唱片（用户 2026-12-06）：播放时匀速转、暂停停住，外圈是进度环。
+        // hover/长按弹出上一首/播放/下一首，单击打开全屏播放页。
+        if (current != null && !playerPageOpen) {
+            Box(
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 14.dp)
+                    .padding(bottom = with(androidx.compose.ui.platform.LocalDensity.current) { barHeightPx.toDp() } + 8.dp),
+            ) {
+                SoundDiscButton(
+                    playing = playing,
+                    progress = progressFraction,
+                    title = current.title,
+                    onOpen = { playerPageOpen = true },
+                    onPrevious = { playPreviousManually() },
+                    onTogglePlay = { togglePlayback() },
+                    onNext = { playNextManually() },
+                )
+            }
+        }
+        // 全屏播放页（用户 2026-12-06）：直接读当前曲目和当前进度，天然定位到正在播的那首。
+        if (playerPageOpen && current != null) {
+            SoundPlayerPage(
+                track = current,
+                playing = playing,
+                progress = progressFraction,
+                positionMs = shownPositionMs,
+                durationMs = durationMs,
+                waveform = waveform,
+                playbackMode = playbackMode,
+                playbackSpeed = playbackSpeed,
+                isFavorite = isFavorite,
+                subtitlesVisible = subtitlesVisible,
+                onBack = { playerPageOpen = false },
+                onTogglePlay = { togglePlayback() },
+                onPrevious = { playPreviousManually() },
+                onNext = { playNextManually() },
+                onScrub = scrubTo,
+                onScrubEnd = commitScrub,
+                onPlaybackModeChange = onPlaybackModeChange,
+                onSpeedClick = { speedDialogOpen = true },
+                onFavorite = { toggleFavorite() },
+                onSubtitles = { subtitlesVisible = !subtitlesVisible },
+            )
+        }
     }
     if (speedDialogOpen) {
         AlertDialog(
@@ -975,5 +1077,309 @@ private fun SoundTrackHub(
                 }) { Text("继续播放") }
             },
         )
+    }
+}
+
+/**
+ * 正在播放曲目行尾的「音符跳动」（用户 2026-12-06：这个效果没有了）。
+ * 三根 3dp 的薄荷柱，播放中按不同周期上下跳；暂停时收成静态低柱，不装忙。
+ */
+@Composable
+private fun NowPlayingEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "nowPlaying")
+    val bars = (0 until 3).map { index ->
+        transition.animateFloat(
+            initialValue = 0.2f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 340 + index * 130, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bar$index",
+        )
+    }
+    Row(
+        modifier.height(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        bars.forEachIndexed { index, bar ->
+            val height = if (playing) bar.value else 0.18f + index * 0.08f
+            Box(Modifier.width(3.dp).fillMaxHeight(height).background(Mint, RoundedCornerShape(2.dp)))
+        }
+    }
+}
+
+/**
+ * 播放条右端的旋转唱片（用户 2026-12-06 第 5 点）：播放时匀速转、暂停停住，外圈是进度环。
+ * 触屏没有 hover：hover（鼠标/触控笔）或长按弹出上一首/播放暂停/下一首，单击打开播放页。
+ */
+@Composable
+private fun SoundDiscButton(
+    playing: Boolean,
+    progress: Float,
+    title: String,
+    onOpen: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    LaunchedEffect(hovered) { if (hovered) expanded = true }
+    // 弹出后一段时间没人碰就收回，不一直挡着列表右侧。
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            delay(4000)
+            expanded = false
+        }
+    }
+    Column(horizontalAlignment = Alignment.End) {
+        if (expanded) {
+            Row(
+                Modifier.clip(RoundedCornerShape(22.dp)).background(Ink.copy(alpha = .94f))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DiscAction(Icons.Default.SkipPrevious, "上一首") { expanded = false; onPrevious() }
+                DiscAction(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放暂停") { expanded = false; onTogglePlay() }
+                DiscAction(Icons.Default.SkipNext, "下一首") { expanded = false; onNext() }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Box(
+            Modifier.size(48.dp)
+                .hoverable(interaction)
+                .combinedClickable(onClick = onOpen, onLongClick = { expanded = !expanded })
+                .semantics { contentDescription = "打开播放页，正在播放 $title" },
+            contentAlignment = Alignment.Center,
+        ) {
+            RotatingDisc(playing = playing, progress = progress, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun DiscAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(icon, label, tint = White, modifier = Modifier.size(20.dp))
+    }
+}
+
+/**
+ * 唱片：黑胶盘面 + 沟槽 + 中心标签，播放中每 8 秒一圈；外圈薄荷进度环。
+ * 用 `withFrameNanos` 自己积分角度——暂停时角度停在原地，恢复播放从原角度继续。
+ */
+@Composable
+private fun RotatingDisc(
+    playing: Boolean,
+    progress: Float,
+    modifier: Modifier = Modifier,
+    label: String = "",
+) {
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        var last = withFrameNanos { it }
+        while (isActive) {
+            withFrameNanos { now ->
+                val dt = (now - last) / 1_000_000_000f
+                if (playing) angle = (angle + dt * 45f) % 360f
+                last = now
+            }
+        }
+    }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val radius = size.minDimension / 2f
+            drawCircle(Color(0xFF0B0C14), radius = radius)
+            for (groove in 1..4) {
+                drawCircle(
+                    color = Color.White.copy(alpha = .05f),
+                    radius = radius * (0.38f + groove * 0.13f),
+                    style = Stroke(width = radius * 0.02f),
+                )
+            }
+        }
+        Canvas(Modifier.matchParentSize().graphicsLayer { rotationZ = angle }) {
+            val radius = size.minDimension / 2f
+            // 一道固定高光：盘面转起来像真的在转。
+            drawArc(
+                color = Color.White.copy(alpha = .16f),
+                startAngle = -40f,
+                sweepAngle = 46f,
+                useCenter = false,
+                topLeft = Offset(size.width * 0.06f, size.height * 0.06f),
+                size = Size(size.width * 0.88f, size.height * 0.88f),
+                style = Stroke(width = radius * 0.10f),
+            )
+            drawCircle(Brush.radialGradient(listOf(Peach, Mint), center = center, radius = radius * 0.32f), radius = radius * 0.32f)
+        }
+        if (label.isNotBlank()) {
+            Text(
+                label.take(1),
+                color = Ink,
+                fontSize = (maxWidth.value / 5f).sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val radius = size.minDimension / 2f
+            val ring = 2.5.dp.toPx()
+            drawCircle(Color.White.copy(alpha = .10f), radius = radius - ring, style = Stroke(ring))
+            if (progress > 0f) {
+                drawArc(
+                    color = Mint,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress.coerceIn(0f, 1f),
+                    useCenter = false,
+                    style = Stroke(ring, cap = StrokeCap.Round),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 全屏播放页（用户 2026-12-06 第 5 点）：大唱片 + 真实波形 + 全套播控。
+ * 直接读当前曲目与当前进度，所以从任何地方打开都定位在正在播放的那一首、那个位置。
+ */
+@Composable
+private fun SoundPlayerPage(
+    track: SoundTrackRef,
+    playing: Boolean,
+    progress: Float,
+    positionMs: Long,
+    durationMs: Long,
+    waveform: List<Float>?,
+    playbackMode: SoundPlaybackMode,
+    playbackSpeed: Float,
+    isFavorite: Boolean,
+    subtitlesVisible: Boolean,
+    onBack: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onScrub: (Float) -> Unit,
+    onScrubEnd: () -> Unit,
+    onPlaybackModeChange: (SoundPlaybackMode) -> Unit,
+    onSpeedClick: () -> Unit,
+    onFavorite: () -> Unit,
+    onSubtitles: () -> Unit,
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    Box(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Ink, Color(0xFF1A1E31), Lift))),
+    ) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.KeyboardArrowDown, "收起播放页", tint = White)
+                }
+                Text("正在播放", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                IconButton(onClick = onFavorite) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (isFavorite) "取消收藏" else "收藏",
+                        tint = if (isFavorite) Peach else White,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(0.6f))
+            RotatingDisc(
+                playing = playing,
+                progress = progress,
+                modifier = Modifier.align(Alignment.CenterHorizontally).size(232.dp),
+                label = track.title,
+            )
+            Spacer(Modifier.weight(0.45f))
+            Text(
+                track.title, color = White, fontSize = 22.sp, fontWeight = FontWeight.Black,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (track.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(track.subtitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(formatSoundTime(positionMs), color = Muted, fontSize = 11.sp, modifier = Modifier.width(42.dp))
+                if (waveform != null && durationMs > 0L) {
+                    SoundWaveform(
+                        peaks = waveform,
+                        progress = progress,
+                        onScrub = onScrub,
+                        onScrubEnd = onScrubEnd,
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    )
+                } else {
+                    Slider(
+                        value = progress,
+                        onValueChange = onScrub,
+                        onValueChangeFinished = onScrubEnd,
+                        enabled = durationMs > 0L,
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    )
+                }
+                Text(
+                    if (durationMs > 0L) formatSoundTime(durationMs) else "--:--",
+                    color = Muted, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.width(42.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Default.SkipPrevious, "上一首", tint = White, modifier = Modifier.size(32.dp))
+                }
+                FilledIconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier.padding(horizontal = 20.dp).size(68.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Mint, contentColor = Ink),
+                ) {
+                    Icon(
+                        if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (playing) "暂停" else "播放", modifier = Modifier.size(34.dp),
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Default.SkipNext, "下一首", tint = White, modifier = Modifier.size(32.dp))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { onPlaybackModeChange(playbackMode.nextMode()) }) {
+                    Text(playbackMode.label, color = Mint, fontSize = 12.sp)
+                }
+                TextButton(onClick = onSpeedClick) { Text("${playbackSpeed}×", color = Mint, fontSize = 12.sp) }
+                TextButton(onClick = onSubtitles) {
+                    Text(if (subtitlesVisible) "字幕中" else "字幕", color = if (subtitlesVisible) Mint else White, fontSize = 12.sp)
+                }
+                if (track.fileUrl.isNotBlank()) {
+                    IconButton(onClick = {
+                        com.openapi.common.ui.share.ShareKit.shareText(context, track.fileUrl, subject = track.title)
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "分享", tint = White)
+                    }
+                }
+                DownloadAction(
+                    id = track.fileUrl,
+                    url = track.fileUrl,
+                    title = track.title,
+                    referer = track.baseurl,
+                    kind = ScreeningDownloadKind.AUDIO,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }

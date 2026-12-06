@@ -1,5 +1,6 @@
 package com.openapi.feature.video.screening
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +91,31 @@ internal fun ScreeningGallery(
 
     val images = shots.items
     val gridScroll = remember(selected) { LazyListState() }
+    // 详情页的浏览样式（收纳盒 / 瀑布流 / 大图滑动）：用户返工明确「改的是图片详情页」，
+    // 列表页保持迁移时的三列网格。偏好按设备记住。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val modePrefs = remember(context) {
+        context.getSharedPreferences(GALLERY_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    }
+    var detailMode by remember {
+        mutableStateOf(galleryDisplayMode(modePrefs.getString(GALLERY_MODE_PREF_KEY, null)))
+    }
+    val changeDetailMode: (GalleryDisplayMode) -> Unit = { next ->
+        if (next != detailMode) {
+            detailMode = next
+            modePrefs.edit().putString(GALLERY_MODE_PREF_KEY, next.name).apply()
+        }
+    }
+    // 从详情退回列表时，列表要滚到刚才看的那张所在行（用户 2026-12-06「选中的图片坐标应该跟着动」）。
+    var scrollToShot by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(scrollToShot, gridScroll) {
+        val target = scrollToShot
+        if (target >= 0) {
+            scrollToShot = -1
+            // 列表第 0 项是册头（封面/骨架），之后一行三张。
+            gridScroll.animateScrollToItem(1 + target / ALBUM_COVER_COLUMNS)
+        }
+    }
     val level = when {
         selected == null -> 0
         viewing in images.indices -> 2
@@ -110,12 +137,23 @@ internal fun ScreeningGallery(
                     onOpen = { index -> selectedShot = index; viewing = index },
                 )
             }
-            2 -> if (images.isNotEmpty()) Lightbox(images, viewing, onClose = back) { current ->
-                galleryTailItemUrl(current)?.let { itemUrl ->
-                    tailItemUrl = itemUrl
-                    shots.loadMore()
-                }
-            }
+            2 -> if (images.isNotEmpty()) Lightbox(
+                shots = images,
+                start = viewing,
+                mode = detailMode,
+                onModeChange = changeDetailMode,
+                onClose = { index ->
+                    selectedShot = index.coerceIn(0, images.lastIndex)
+                    scrollToShot = selectedShot
+                    viewing = -1
+                },
+                onTail = { current ->
+                    galleryTailItemUrl(current)?.let { itemUrl ->
+                        tailItemUrl = itemUrl
+                        shots.loadMore()
+                    }
+                },
+            )
         }
     }
 }
@@ -229,20 +267,6 @@ private fun AlbumContents(
     val seen = remember { mutableSetOf<String>() }
     feedShouldLoadMore(state, pager)
     val shots = pager.items
-    // items 11：展示样式按设备记住（收纳盒 / 表格 / 瀑布流），进册沿用上次的选择。
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val modePrefs = remember(context) {
-        context.getSharedPreferences(GALLERY_PREFS_NAME, android.content.Context.MODE_PRIVATE)
-    }
-    var mode by remember {
-        mutableStateOf(galleryDisplayMode(modePrefs.getString(GALLERY_MODE_PREF_KEY, null)))
-    }
-    val changeMode: (GalleryDisplayMode) -> Unit = { next ->
-        if (next != mode) {
-            mode = next
-            modePrefs.edit().putString(GALLERY_MODE_PREF_KEY, next.name).apply()
-        }
-    }
     FeedListShell(
         pager = pager,
         state = state,
@@ -268,205 +292,55 @@ private fun AlbumContents(
             if (pager.loading && shots.isEmpty()) {
                 ListSkeleton(rows = 2, rowHeight = 120.dp)
             }
-            GalleryModeBar(mode, changeMode)
         }
         // 空态按搜索态分支（用户 2026-11-26：搜 0 结果仍印列表口径，看不出是「没搜到」）。
         if (!pager.loading && shots.isEmpty()) item { Text(feedEmptyCopy(pager.keyword, "这一册还没有图片，返回换一册。"), Modifier.padding(14.dp), color = Muted) }
-        when (mode) {
-            GalleryDisplayMode.BOXED -> if (shots.isNotEmpty()) item {
-                BoxedShotStrip(shots, pager, selectedIndex, onSelect, onOpen)
-            }
-            // 表格：等宽等高三列、只留序号（无标题、无 URL），适合扫构图。
-            GalleryDisplayMode.TABLE -> itemsIndexed(shots.chunked(3)) { rowIndex, row ->
-                ShotTableRow(row, rowIndex * 3, selectedIndex, seen, onOpen)
-                // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
-                if (row.isNotEmpty()) FeedGridAdSlot(rowIndex * 3 + row.size - 1)
-            }
-            // 瀑布流：迁来时的现状——三列、标题压图、图下带 URL。
-            GalleryDisplayMode.WATERFALL -> itemsIndexed(shots.chunked(3)) { rowIndex, row ->
-                val rowStart = rowIndex * 3
-                Column {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        row.forEachIndexed { column, shot ->
-                            val index = rowStart + column
-                            val selected = index == selectedIndex
-                            Column(Modifier.weight(1f).enterFeedItem(seen, shot.key, column)) {
-                                Box(
-                                    Modifier.fillMaxWidth().aspectRatio(1f)
-                                        // items 8：选中描边（默认第一张）。clip 在 border 之前，
-                                        // 描边跟着缩略图的圆角走，不会露出直角。
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .then(
-                                            if (selected) Modifier.border(2.dp, Mint, RoundedCornerShape(7.dp))
-                                            else Modifier,
-                                        )
-                                        .pressable(RoundedCornerShape(7.dp)) { onOpen(index) },
-                                ) {
-                                    EntryCover(shot, Modifier.matchParentSize())
-                                    if (shot.title.isNotBlank()) {
-                                        Text(
-                                            shot.title,
-                                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
-                                                .padding(horizontal = 6.dp, vertical = 5.dp),
-                                            color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+        // 列表页固定为迁移时的三列网格（用户 2026-12-06：「图片列表页不改」）；
+        // 收纳盒 / 瀑布流 / 大图滑动的选择属于详情页，见 [Lightbox]。
+        itemsIndexed(shots.chunked(ALBUM_COVER_COLUMNS)) { rowIndex, row ->
+            val rowStart = rowIndex * ALBUM_COVER_COLUMNS
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    row.forEachIndexed { column, shot ->
+                        val index = rowStart + column
+                        val selected = index == selectedIndex
+                        Column(Modifier.weight(1f).enterFeedItem(seen, shot.key, column)) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(1f)
+                                    // items 8：选中描边（默认第一张）。clip 在 border 之前，
+                                    // 描边跟着缩略图的圆角走，不会露出直角。
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .then(
+                                        if (selected) Modifier.border(2.dp, Mint, RoundedCornerShape(7.dp))
+                                        else Modifier,
+                                    )
+                                    .pressable(RoundedCornerShape(7.dp)) { onSelect(index); onOpen(index) },
+                            ) {
+                                EntryCover(shot, Modifier.matchParentSize())
+                                if (shot.title.isNotBlank()) {
+                                    Text(
+                                        shot.title,
+                                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
+                                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                                        color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
-                                // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
-                                ShotUrlCaption(lightboxImageUrl(shot))
                             }
+                            // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
+                            // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
+                            ShotUrlCaption(lightboxImageUrl(shot))
                         }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
-                    if (row.isNotEmpty()) FeedGridAdSlot(rowStart + row.size - 1)
+                    repeat(ALBUM_COVER_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                Spacer(Modifier.height(10.dp))
+                // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
+                if (row.isNotEmpty()) FeedGridAdSlot(rowStart + row.size - 1)
             }
+            Spacer(Modifier.height(10.dp))
         }
         item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = shots.isEmpty()) }
     }
-}
-
-/**
- * 展示样式切换条（items 11）。三个等高的胶囊，选中的用薄荷底 + 深色字——
- * 不引入新的视觉语言，和播放条的模式/倍速键同一套。
- */
-@Composable
-private fun GalleryModeBar(mode: GalleryDisplayMode, onChange: (GalleryDisplayMode) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        GalleryDisplayMode.entries.forEach { option ->
-            val selected = option == mode
-            TextButton(
-                onClick = { onChange(option) },
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.textButtonColors(
-                    containerColor = if (selected) Mint else Lift,
-                    contentColor = if (selected) Ink else Muted,
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                modifier = Modifier.heightIn(min = 40.dp),
-            ) {
-                Text(
-                    option.label,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 收纳盒（items 11 默认样式）：横向 Pager，当前一张完整显示、左右露出邻张边缘，
- * 邻张缩小压暗——「盒子里还有下一张」一眼可见。吸附对齐（系统默认）。
- *
- * 跟手翻到第几张就记第几张（[onSelect]），切回其它样式时选中态不丢；
- * 临近末尾按 [shots] 剩余量预取分页。
- */
-@Composable
-private fun BoxedShotStrip(
-    shots: List<RemoteEntry>,
-    pager: FeedPager,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    onOpen: (Int) -> Unit,
-) {
-    val state = rememberPagerState(
-        initialPage = selectedIndex.coerceIn(0, shots.lastIndex.coerceAtLeast(0)),
-    ) { shots.size }
-    LaunchedEffect(state.settledPage) {
-        onSelect(state.settledPage)
-        if (state.settledPage >= shots.size - 3) pager.loadMore()
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // 卡片高 = 可视宽 × 4/3（竖幅构图的主角），左右各露 36dp 的邻张边缘。
-        val cardHeight = (maxWidth - 72.dp) * 4f / 3f
-        HorizontalPager(
-            state = state,
-            contentPadding = PaddingValues(horizontal = 36.dp),
-            pageSpacing = 10.dp,
-            modifier = Modifier.fillMaxWidth().height(cardHeight + 24.dp),
-        ) { page ->
-            val shot = shots[page]
-            val rawOffset = (state.currentPage - page) + state.currentPageOffsetFraction
-            val shrink = (if (rawOffset < 0f) -rawOffset else rawOffset).coerceIn(0f, 1f)
-            Column(
-                Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1f - 0.08f * shrink
-                    scaleY = 1f - 0.08f * shrink
-                    alpha = 1f - 0.3f * shrink
-                },
-            ) {
-                Box(
-                    Modifier.fillMaxWidth().weight(1f)
-                        .clip(RoundedCornerShape(18.dp)).background(Lift)
-                        .pressable(RoundedCornerShape(18.dp)) { onSelect(page); onOpen(page) },
-                ) {
-                    EntryCover(shot, Modifier.matchParentSize())
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33141729), Ink))))
-                    Text(
-                        "${page + 1} / ${shots.size}",
-                        Modifier.align(Alignment.TopEnd).padding(10.dp)
-                            .background(Ink.copy(alpha = .66f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        color = White, fontSize = 11.sp,
-                    )
-                    if (shot.title.isNotBlank()) {
-                        Text(
-                            shot.title,
-                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
-                            color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                ShotUrlCaption(lightboxImageUrl(shot))
-            }
-        }
-    }
-}
-
-/** 表格样式（items 11）：等宽等高三列，间距压到 2dp，序号角标代替标题。 */
-@Composable
-private fun ShotTableRow(
-    row: List<RemoteEntry>,
-    rowStart: Int,
-    selectedIndex: Int,
-    seen: MutableSet<String>,
-    onOpen: (Int) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        row.forEachIndexed { column, shot ->
-            val index = rowStart + column
-            Box(
-                Modifier.weight(1f).aspectRatio(1f)
-                    .enterFeedItem(seen, shot.key, column)
-                    .clip(RoundedCornerShape(3.dp))
-                    .then(
-                        if (index == selectedIndex) Modifier.border(2.dp, Mint, RoundedCornerShape(3.dp))
-                        else Modifier,
-                    )
-                    .pressable(RoundedCornerShape(3.dp)) { onOpen(index) },
-            ) {
-                EntryCover(shot, Modifier.matchParentSize())
-                Text(
-                    "${index + 1}",
-                    Modifier.align(Alignment.TopStart).padding(3.dp)
-                        .background(Ink.copy(alpha = .66f), RoundedCornerShape(3.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
-                    color = White, fontSize = 9.sp,
-                )
-            }
-        }
-        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-    }
-    Spacer(Modifier.height(2.dp))
 }
 
 /** 缩略图下方的一行原始图片地址（items 9）。可选中复制，方便用户/客服核对源站。 */
@@ -485,103 +359,119 @@ private fun ShotUrlCaption(url: String?) {
     }
 }
 
-/** 全屏阅览：滑动换张、双指缩放、单击开关信息、返回收起。 */
+/**
+ * 图片详情页（用户 2026-12-06 返工）：**样式选择在这里**，列表页保持三列网格。
+ * 三种样式同一份数据：
+ * - 收纳盒：横向 Pager，当前一张完整、左右露邻张；
+ * - 瀑布流：竖向满宽滚动，滑到哪张就选中哪张；
+ * - 大图滑动：全屏横向 Pager（默认），双指缩放。
+ * 退出时把当前页号交给调用方，列表据此选中并滚到对应行——「选中的图片坐标跟着动」。
+ */
 @Composable
 internal fun Lightbox(
     shots: List<RemoteEntry>,
     start: Int,
-    onClose: () -> Unit,
+    mode: GalleryDisplayMode,
+    onModeChange: (GalleryDisplayMode) -> Unit,
+    onClose: (Int) -> Unit,
     onTail: (RemoteEntry) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val pager = rememberPagerState(initialPage = start.coerceIn(shots.indices)) { shots.size }
+    val waterfallState = rememberLazyListState(initialFirstVisibleItemIndex = start.coerceIn(shots.indices))
+    val waterfallCurrent by remember { derivedStateOf { waterfallState.firstVisibleItemIndex.coerceIn(shots.indices) } }
+    val current = if (mode == GalleryDisplayMode.WATERFALL) waterfallCurrent else pager.currentPage.coerceIn(shots.indices)
     var chrome by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+
+    // 换张归位缩放；滑到末尾通知调用方续取（收纳盒/大图滑动看 pager，瀑布流看首项）。
     LaunchedEffect(pager.currentPage) {
         zoom = 1f
         pan = Offset.Zero
-        if (pager.currentPage == shots.lastIndex) shots.lastOrNull()?.let(onTail)
     }
+    LaunchedEffect(current, mode) {
+        if (current == shots.lastIndex) shots.lastOrNull()?.let(onTail)
+    }
+    BackHandler { onClose(current) }
+    val scope = rememberCoroutineScope()
 
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectTapGestures { chrome = !chrome }
-    }) {
-        HorizontalPager(
-            state = pager,
-            userScrollEnabled = zoom <= 1.01f,
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            val shot = shots[page]
-            Box(Modifier.fillMaxSize().pointerInput(shot.key) {
-                // 用户 2026-12-04「图集页图片不能访问，但应该支持滑动，现在无法滑动」。
-                // 根因：以前这页挂的是**变换手势检测器**——它把任何拖动（含单指）都
-                // 消费掉，外层 HorizontalPager 在 Main pass 收不到事件，翻页整条是死的
-                // （与图片能否访问无关，迁源集起就吞翻页）。改成：单指让给 pager 翻页，
-                // 双指才做缩放；放大后单指平移（那时 pager 的 userScrollEnabled 已关）。
-                awaitEachGesture {
-                    awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = false)
-                    var spread = 0f
-                    var centroid = Offset.Zero
-                    var lastCount = 0
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size >= 2) {
-                            val a = pressed[0].position
-                            val b = pressed[1].position
-                            val nextSpread = (a - b).getDistance()
-                            val nextCentroid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-                            // lastCount>=2：抬手再落不算新一帧的比例（旧 spread 对新距离
-                            // 会算出荒谬倍率，缩放会跳）。
-                            if (lastCount >= 2 && spread > 0f && nextSpread > 0f) {
-                                zoom = (zoom * (nextSpread / spread)).coerceIn(1f, 4f)
-                                if (zoom > 1.01f) pan += nextCentroid - centroid
-                            }
-                            spread = nextSpread
-                            centroid = nextCentroid
-                            event.changes.forEach { change -> if (!change.isConsumed) change.consume() }
-                        } else if (zoom > 1.01f) {
-                            // 放大态的单指：平移看细节。position-previousPosition 不消费，
-                            // 平移要自己显式 consume；未放大时整条不碰事件，留给 pager。
-                            val change = pressed.first()
-                            val delta = change.position - change.previousPosition
-                            if (delta != Offset.Zero) {
-                                pan += delta
-                                change.consume()
-                            }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        when (mode) {
+            GalleryDisplayMode.WATERFALL -> WaterfallDetail(
+                shots = shots,
+                state = waterfallState,
+                onTap = { index ->
+                    // 点图放大：切到大图滑动并定位到这一张（旧页「点击都支持放大」）。
+                    scope.launch { pager.scrollToPage(index) }
+                    onModeChange(GalleryDisplayMode.SWIPE)
+                    chrome = true
+                },
+            )
+            GalleryDisplayMode.BOXED -> BoxedDetail(
+                shots = shots,
+                pager = pager,
+                onOpen = { index ->
+                    scope.launch { pager.scrollToPage(index) }
+                    onModeChange(GalleryDisplayMode.SWIPE)
+                    chrome = true
+                },
+            )
+            GalleryDisplayMode.SWIPE -> SwipeDetail(
+                shots = shots,
+                pager = pager,
+                zoom = zoom,
+                pan = pan,
+                onZoom = { zoom = it },
+                onPan = { pan = it },
+                onToggleChrome = { chrome = !chrome },
+            )
+        }
+
+        if (chrome) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent)))
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { onClose(current) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "收起", tint = White)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        val shot = shots[current]
+                        Text(shot.title, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${current + 1} / ${shots.size}", color = Muted, fontSize = 12.sp)
+                    }
+                    if (zoom > 1.01f) TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("还原", color = Mint) }
+                }
+                // 样式切换条（详情页）：三个等高胶囊，薄荷底表示当前样式。
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GalleryDisplayMode.entries.forEach { option ->
+                        val selected = option == mode
+                        TextButton(
+                            onClick = { onModeChange(option) },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = if (selected) Mint else Color.White.copy(alpha = .14f),
+                                contentColor = if (selected) Ink else White,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
+                        ) {
+                            Text(
+                                option.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
                         }
-                        lastCount = pressed.size
                     }
                 }
-            }) {
-                RemoteCover(
-                    lightboxImageUrl(shot),
-                    Modifier.fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = zoom; scaleY = zoom
-                            translationX = pan.x; translationY = pan.y
-                        },
-                    referer = shot.baseurl,
-                )
-            }
-        }
-        if (chrome) {
-            Row(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent)))
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "收起", tint = White) }
-                Column(Modifier.weight(1f)) {
-                    val shot = shots[pager.currentPage.coerceIn(shots.indices)]
-                    Text(shot.title, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${pager.currentPage + 1} / ${shots.size}", color = Muted, fontSize = 12.sp)
-                }
-                if (zoom > 1.01f) TextButton({ zoom = 1f; pan = Offset.Zero }) { Text("还原") }
             }
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -592,9 +482,9 @@ internal fun Lightbox(
             ) {
                 // 下载（items 10）：当前这张的原图直链，带来源站 Referer；
                 // 进度/速度就地显示，完成点开系统图库。
-                val downloadShot = shots.getOrNull(pager.currentPage)
+                val downloadShot = shots.getOrNull(current)
                 val downloadUrl = downloadShot?.let { lightboxImageUrl(it) }
-                if (!downloadUrl.isNullOrBlank()) {
+                if (!downloadUrl.isNullOrBlank() && downloadShot != null) {
                     DownloadAction(
                         id = downloadUrl,
                         url = downloadUrl,
@@ -605,9 +495,9 @@ internal fun Lightbox(
                 }
                 Spacer(Modifier.weight(1f))
                 // 分享（A40 用户 2026-11-26）：发当前这一张的身份地址；没有地址不出现按钮。
-                val shareShot = shots.getOrNull(pager.currentPage)
+                val shareShot = shots.getOrNull(current)
                 val shareUrl = shareShot?.let { lightboxImageUrl(it) }
-                if (!shareUrl.isNullOrBlank()) {
+                if (!shareUrl.isNullOrBlank() && shareShot != null) {
                     IconButton(onClick = {
                         com.openapi.common.ui.share.ShareKit.shareText(
                             context, shareUrl, subject = shareShot.title,
@@ -616,34 +506,181 @@ internal fun Lightbox(
                         Icon(Icons.AutoMirrored.Filled.Send, "分享", tint = White)
                     }
                 }
-                Text("双指缩放 · 左右滑动", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                Text(
+                    when (mode) {
+                        GalleryDisplayMode.SWIPE -> "双指缩放 · 左右滑动"
+                        GalleryDisplayMode.BOXED -> "左右滑动 · 点按放大"
+                        GalleryDisplayMode.WATERFALL -> "上下滚动 · 点按放大"
+                    },
+                    color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically),
+                )
             }
         }
-        if (chrome) {
-            // 滑动指示：细线在底部，比圆点更克制。图多的时候细线太密，只画前 20 段。
-            val ticks = shots.size.coerceAtMost(20)
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).height(2.dp).fillMaxWidth(0.4f),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+    }
+}
+
+/** 大图滑动：全屏横向 Pager + 双指缩放（原有全屏语义）。 */
+@Composable
+private fun SwipeDetail(
+    shots: List<RemoteEntry>,
+    pager: androidx.compose.foundation.pager.PagerState,
+    zoom: Float,
+    pan: Offset,
+    onZoom: (Float) -> Unit,
+    onPan: (Offset) -> Unit,
+    onToggleChrome: () -> Unit,
+) {
+    HorizontalPager(
+        state = pager,
+        userScrollEnabled = zoom <= 1.01f,
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onToggleChrome() } },
+    ) { page ->
+        val shot = shots[page]
+        Box(Modifier.fillMaxSize().pointerInput(shot.key) {
+            // 用户 2026-12-04「图集页图片不能访问，但应该支持滑动，现在无法滑动」。
+            // 根因：以前这页挂的是**变换手势检测器**——它把任何拖动（含单指）都
+            // 消费掉，外层 HorizontalPager 在 Main pass 收不到事件，翻页整条是死的
+            // （与图片能否访问无关，迁源集起就吞翻页）。改成：单指让给 pager 翻页，
+            // 双指才做缩放；放大后单指平移（那时 pager 的 userScrollEnabled 已关）。
+            awaitEachGesture {
+                awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = false)
+                var spread = 0f
+                var centroid = Offset.Zero
+                var lastCount = 0
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (pressed.size >= 2) {
+                        val a = pressed[0].position
+                        val b = pressed[1].position
+                        val nextSpread = (a - b).getDistance()
+                        val nextCentroid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+                        // lastCount>=2：抬手再落不算新一帧的比例（旧 spread 对新距离
+                        // 会算出荒谬倍率，缩放会跳）。
+                        if (lastCount >= 2 && spread > 0f && nextSpread > 0f) {
+                            onZoom((zoom * (nextSpread / spread)).coerceIn(1f, 4f))
+                            if (zoom > 1.01f) onPan(pan + (nextCentroid - centroid))
+                        }
+                        spread = nextSpread
+                        centroid = nextCentroid
+                        event.changes.forEach { change -> if (!change.isConsumed) change.consume() }
+                    } else if (zoom > 1.01f) {
+                        // 放大态的单指：平移看细节。position-previousPosition 不消费，
+                        // 平移要自己显式 consume；未放大时整条不碰事件，留给 pager。
+                        val change = pressed.first()
+                        val delta = change.position - change.previousPosition
+                        if (delta != Offset.Zero) {
+                            onPan(pan + delta)
+                            change.consume()
+                        }
+                    }
+                    lastCount = pressed.size
+                }
+            }
+        }) {
+            RemoteCover(
+                lightboxImageUrl(shot),
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom; scaleY = zoom
+                        translationX = pan.x; translationY = pan.y
+                    },
+                referer = shot.baseurl,
+            )
+        }
+    }
+}
+
+/** 收纳盒：横向 Pager，当前一张完整、左右露邻张边缘，邻张缩小压暗。 */
+@Composable
+private fun BoxedDetail(
+    shots: List<RemoteEntry>,
+    pager: androidx.compose.foundation.pager.PagerState,
+    onOpen: (Int) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cardHeight = (maxHeight * 0.72f).coerceAtLeast(220.dp)
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = 28.dp),
+            pageSpacing = 10.dp,
+            modifier = Modifier.fillMaxWidth().height(cardHeight).align(Alignment.Center),
+        ) { page ->
+            val shot = shots[page]
+            val rawOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
+            val shrink = (if (rawOffset < 0f) -rawOffset else rawOffset).coerceIn(0f, 1f)
+            Column(
+                Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = 1f - 0.08f * shrink
+                    scaleY = 1f - 0.08f * shrink
+                    alpha = 1f - 0.3f * shrink
+                },
             ) {
-                repeat(ticks) { index ->
-                    val page = (index.toFloat() * shots.size / ticks).toInt().coerceIn(shots.indices)
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().background(
-                            if (page == pager.currentPage) Mint else White.copy(alpha = .28f),
-                        ),
+                Box(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .clip(RoundedCornerShape(18.dp)).background(Lift)
+                        .pressable(RoundedCornerShape(18.dp)) { onOpen(page) },
+                ) {
+                    RemoteCover(lightboxImageUrl(shot), Modifier.matchParentSize(), referer = shot.baseurl)
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33141729), Ink))))
+                    Text(
+                        "${page + 1} / ${shots.size}",
+                        Modifier.align(Alignment.TopEnd).padding(10.dp)
+                            .background(Ink.copy(alpha = .66f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = White, fontSize = 11.sp,
                     )
+                    if (shot.title.isNotBlank()) {
+                        Text(
+                            shot.title,
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
+                            color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
-        val glow by animateFloatAsState(if (zoom > 1f) 1f else 0f, label = "zoomHint")
-        if (glow > 0f && chrome) {
-            Text(
-                "${(zoom * 100).toInt()}%",
-                Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 16.dp)
-                    .background(Ink.copy(alpha = .7f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
-                color = Mint, fontSize = 11.sp,
-            )
+    }
+}
+
+/** 瀑布流：竖向满宽滚动，首项即当前选中项。 */
+@Composable
+private fun WaterfallDetail(
+    shots: List<RemoteEntry>,
+    state: LazyListState,
+    onTap: (Int) -> Unit,
+) {
+    LazyColumn(
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 96.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(shots.size) { index ->
+            val shot = shots[index]
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(Ink)
+                    .pressable(RoundedCornerShape(0.dp)) { onTap(index) },
+            ) {
+                RemoteCover(
+                    lightboxImageUrl(shot),
+                    Modifier.fillMaxWidth().aspectRatio(3f / 4f),
+                    referer = shot.baseurl,
+                )
+                if (shot.title.isNotBlank()) {
+                    Text(
+                        shot.title,
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC141729))))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

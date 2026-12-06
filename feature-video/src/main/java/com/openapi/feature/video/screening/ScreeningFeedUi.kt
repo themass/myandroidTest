@@ -607,7 +607,12 @@ internal fun RemoteCover(url: String?, modifier: Modifier = Modifier, referer: S
         CoverPlaceholder(modifier)
         return
     }
-    val state = remember(url, referer) { CoverLoadState() }
+    // 服务端常给站内相对路径，baseurl 又是 "None"（真机验收 2026-12-06：Glide 抛
+    // 「no scheme」，封面全白）。相对地址按主站补全——www.ok123find.top 是唯一在
+    // 网络安全配置里放行明文的老站点，也是旧页面拼图的同一口径。
+    val safeUrl = if (url.contains("://")) url
+    else com.openapi.core.config.CommonConstants.MAIN_URL + url.trimStart('/')
+    val state = remember(safeUrl, referer) { CoverLoadState() }
     Box(modifier) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
@@ -617,12 +622,12 @@ internal fun RemoteCover(url: String?, modifier: Modifier = Modifier, referer: S
                 val model: Any = referer?.takeIf { it.isNotBlank() }
                     ?.let { ref ->
                         com.bumptech.glide.load.model.GlideUrl(
-                            url,
+                            safeUrl,
                             com.bumptech.glide.load.model.LazyHeaders.Builder()
                                 .addHeader("Referer", ref)
                                 .build(),
                         )
-                    } ?: url
+                    } ?: safeUrl
                 ShapeableImageView(context).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                     // 短交叉淡入而不是硬切：远程图落地时不闪白块。
@@ -643,7 +648,7 @@ internal fun RemoteCover(url: String?, modifier: Modifier = Modifier, referer: S
                                 // 图片站失败（含源站按 SNI 拒 TLS）默认不刷屏：排查时 setprop 后显形，
                                 // 才看得到是哪一条 URL、带没带 Referer。
                                 if (Log.isLoggable(TAG_COVER, Log.DEBUG)) {
-                                    Log.d(TAG_COVER, "cover failed url=$url referer=$referer err=${e?.message}")
+                                    Log.d(TAG_COVER, "cover failed url=$safeUrl referer=$referer err=${e?.message}")
                                 }
                                 // 不拦截：Glide 自己的 .error(纯色底) 继续落静态底。
                                 return false

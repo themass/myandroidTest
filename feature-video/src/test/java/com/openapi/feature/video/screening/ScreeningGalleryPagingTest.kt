@@ -56,7 +56,11 @@ class ScreeningGalleryPagingTest {
         val lightbox = bodyOf(text, "internal fun Lightbox(")
         assertTrue(lightbox.contains("let(onTail)"))
         assertFalse(lightbox.contains("EntryCover("))
-        assertTrue(lightbox.contains("lightboxImageUrl(shot)"))
+        // 三种详情样式各自渲染，原图地址都过 lightboxImageUrl（2026-12-06 样式搬到详情页）。
+        val swipe = bodyOf(text, "private fun SwipeDetail(")
+        assertTrue(swipe.contains("lightboxImageUrl(shot)"))
+        assertTrue(bodyOf(text, "private fun BoxedDetail(").contains("lightboxImageUrl(shot)"))
+        assertTrue(bodyOf(text, "private fun WaterfallDetail(").contains("lightboxImageUrl(shot)"))
         val grid = bodyOf(text, "private fun AlbumContents(")
         assertTrue(grid.contains("EntryCover(shot,"))
         assertFalse(grid.contains("imageItemPage"))
@@ -69,10 +73,10 @@ class ScreeningGalleryPagingTest {
         // HorizontalPager 收不到事件，翻页整条死。守卫：Lightbox 里不能再有
         // detectTransformGestures；手势循环用 awaitEachGesture，且只在双指或放大态消费。
         val text = File("src/main/java/com/openapi/feature/video/screening/ScreeningGallery.kt").readText()
-        val lightbox = bodyOf(text, "internal fun Lightbox(")
-        assertFalse("Lightbox 不能再吞单指拖动", lightbox.contains("detectTransformGestures"))
-        assertTrue("要用 awaitEachGesture 让单指事件穿过", lightbox.contains("awaitEachGesture"))
-        assertTrue("pager 仍要有滚动开关（放大态才关）", lightbox.contains("userScrollEnabled = zoom"))
+        val swipe = bodyOf(text, "private fun SwipeDetail(")
+        assertFalse("大图页不能再吞单指拖动", text.contains("detectTransformGestures"))
+        assertTrue("要用 awaitEachGesture 让单指事件穿过", swipe.contains("awaitEachGesture"))
+        assertTrue("pager 仍要有滚动开关（放大态才关）", swipe.contains("userScrollEnabled = zoom"))
     }
 
     private fun bodyOf(text: String, signature: String): String {
