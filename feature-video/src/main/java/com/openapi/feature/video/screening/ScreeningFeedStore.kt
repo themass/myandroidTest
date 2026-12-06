@@ -175,6 +175,9 @@ internal class ScreeningFeedStore(context: Context) {
                 needsLazyUrl = vo.needLazyUrl == true,
                 dataType = vo.dataType,
                 param = vo.param,
+                // 来源站（items 2）：封面按条目带 Referer，播放沿用同一条口径。
+                // 旧代码把 baseurl 解析进地址后就丢了，源站防盗链时封面只能 403。
+                baseurl = vo.baseurl,
             )
         }
         // 排查「频道点进去取不到数」用：每张卡的原始字段和路由判定都打出来。
@@ -204,6 +207,7 @@ internal class ScreeningFeedStore(context: Context) {
                 imageUrl = RecommendUrl.resolve(vo.baseurl, vo.img),
                 rate = vo.rate,
                 param = vo.param,
+                baseurl = vo.baseurl,
             )
         }
         if (android.util.Log.isLoggable(NET_TAG, android.util.Log.DEBUG)) {

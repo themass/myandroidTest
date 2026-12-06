@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -18,7 +19,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -43,8 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.selected
@@ -294,6 +292,12 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?, on
     )
     val leaveList: () -> Unit = {
         forward = false
+        // 真机排「后退退错层」（items 7/12，华为硬件返回）：逐层判定默认静默，
+        // `adb shell setprop log.tag.ScreeningBack DEBUG` 后每次离页都打一行当前层。
+        if (Log.isLoggable(TAG_BACK, Log.DEBUG)) {
+            Log.d(TAG_BACK, "back step=$backStep playing=${selection != null} channel=${channelPage != null} " +
+                "gallery=$gallery text=$textHub sound=$soundHub")
+        }
         when (backStep) {
             // 播放器离页也走这条出口（边缘滑动手势和 goBack 确认都调它）：右滑=退出播放页。
             // 分级退出（面板→全屏→离页）仍是 ScreeningPlayback 自己 BackHandler 的事，两条不冲突。
@@ -312,36 +316,36 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?, on
     // 不会在切走的一瞬间因为状态已变而渲染成空白。
     val selected = selection
     val current = channelPage
-    // 优先级跟原来一致：播放 > 频道内页 > 图集 > 首页。
+    // 叠放顺序与 screeningBackStep 完全一致：播放 > 图集 > 文字馆 > 声音馆 > 频道内页 > 首页。
+    // 子页可能从首页打开，也可能从频道内页打开——它永远画在打开它的那一层之上，
+    // 返回时也就先退它（items 7/12）。
     val screen: Any = when {
         selected != null -> PlayScreen(selected, current?.title.orEmpty())
-        current != null -> channelStack.last()
         gallery -> GalleryScreen(galleryChannel)
         textHub -> TextScreen(textChannel)
         soundHub -> SoundScreen(soundChannel)
+        current != null -> channelStack.last()
         else -> HomeScreen
     }
     Surface(Modifier.fillMaxSize()) {
         // 动效契约（含系统的减弱动态开关）在这里下发，深层卡片不逐层传参。
         CompositionLocalProvider(LocalScreeningMotion provides motion) {
+        // 下层页必须是「用户刚才在看的那一页」——子页从频道内页打开时垫频道内页，
+        // 从首页打开才垫首页（items 7/12：旧代码把子页下层页写死成 HomeScreen，
+        // 揭层动画垫错页，观感就是「一退退出整个频道」）。
+        val belowChannels: Any = current?.let { channelStack.last() } ?: HomeScreen
         val previousScreen: Any? = when (backStep) {
-            // 播放器也有真实下层（用户 2026-12-03「不要透明背景」）：进片前是哪页就是哪页，
-            // 和下面 CHANNEL_PAGE 用的同一份对象（channelStack.last() / GalleryScreen…）。
+            // 播放器也有真实下层（用户 2026-12-03「不要透明背景」）：进片前是哪页就是哪页。
             // 离页时（onExit 清 selection）backStep 落到下层态、backwards=true，播的是
             // 「当前页右移揭层」——下层全程钉死垫底，滑出去看到的是真页面，不是空底。
-            ScreeningBackStep.PLAYER -> channelStack.lastOrNull() ?: when {
+            ScreeningBackStep.PLAYER -> when {
                 gallery -> GalleryScreen(galleryChannel)
                 textHub -> TextScreen(textChannel)
                 soundHub -> SoundScreen(soundChannel)
-                else -> HomeScreen
+                else -> belowChannels
             }
-            ScreeningBackStep.CHANNEL_PAGE -> channelStack.getOrNull(channelStack.lastIndex - 1) ?: when {
-                gallery -> GalleryScreen(galleryChannel)
-                textHub -> TextScreen(textChannel)
-                soundHub -> SoundScreen(soundChannel)
-                else -> HomeScreen
-            }
-            ScreeningBackStep.GALLERY, ScreeningBackStep.TEXT_HUB, ScreeningBackStep.SOUND_HUB -> HomeScreen
+            ScreeningBackStep.GALLERY, ScreeningBackStep.TEXT_HUB, ScreeningBackStep.SOUND_HUB -> belowChannels
+            ScreeningBackStep.CHANNEL_PAGE -> channelStack.getOrNull(channelStack.lastIndex - 1) ?: HomeScreen
             else -> null
         }
         ScreeningBackTransition(current = screen, previous = previousScreen, onBack = leaveList) { target, back ->
@@ -363,10 +367,14 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?, on
                             })
                     }
                 }
-                is GalleryScreen -> holder.SaveableStateProvider("gallery") {
+                // 状态桶按频道分（items 4「音乐列表默认选择位置不对，不同的频道位置不一样」）：
+                // 三个馆的 hub / 当前曲目 / 滚动位置都是 rememberSaveable，桶 key 固定时
+                // 换频道会把上一个频道的值恢复过来。带频道参数后同频道来回仍恢复，
+                // 不同频道各有一份；没有频道的入口共用 "-" 这一桶。
+                is GalleryScreen -> holder.SaveableStateProvider("gallery-${target.channelParam ?: "-"}") {
                     ScreeningGallery(store, target.channelParam, onExit = back)
                 }
-                is TextScreen -> holder.SaveableStateProvider("text") {
+                is TextScreen -> holder.SaveableStateProvider("text-${target.channelParam ?: "-"}") {
                     ScreeningText(store, target.channelParam,
                         onExit = back,
                         onOpenWeb = { url, title -> openUrl(url, title) },
@@ -383,7 +391,7 @@ private fun ScreeningHome(activity: ComponentActivity, onBack: (() -> Unit)?, on
                         },
                     )
                 }
-                is SoundScreen -> holder.SaveableStateProvider("sound") {
+                is SoundScreen -> holder.SaveableStateProvider("sound-${target.channelParam ?: "-"}") {
                     ScreeningSound(store, target.channelParam, onExit = back)
                 }
                 is LibraryScreen -> holder.SaveableStateProvider("library-${target.id}") {
@@ -716,12 +724,19 @@ private fun ChannelsFeed(
  */
 internal enum class ScreeningBackStep { NONE, PLAYER, CHANNEL_PAGE, GALLERY, TEXT_HUB, SOUND_HUB }
 
+/** 后退路径的调试标签：`adb shell setprop log.tag.ScreeningBack DEBUG` 后每次离页打一行。 */
+private const val TAG_BACK = "ScreeningBack"
+
 /**
  * A24 状态机返回判定（纯函数，JVM 单测见 ScreeningBackNavigationTest）：
- * 优先级与 ScreeningHome 里 `screen` 的 when 分支完全一致
- * （播放 > 频道内页 > 图集 > 文字馆 > 声音馆），一次只清一层。
+ * 优先级与 ScreeningHome 里 `screen` 的 when 分支完全一致，一次只清一层。
  * 根因正是原来只有频道内页这一层挂了出口，图集封面列表级 / 文字·声音馆选择器级
  * 自己深层的 BackHandler 此刻 disabled，返回穿透到系统默认 → 结束任务回桌面。
+ *
+ * 2026-12-06（items 7/12「后退怎么退出频道了」）：子页（图集/文字/声音）排在频道内页
+ * **之上**。从频道内页点开一张图集卡时，图集本来就画在频道内页上面——旧顺序先清频道内页，
+ * 退的就是用户没在看的下面那层，观感等于「退出了整个频道」。现在的顺序是
+ * 播放 > 图集 > 文字馆 > 声音馆 > 频道内页，返回键与 `screen` 的叠放顺序严格一致。
  */
 internal fun screeningBackStep(
     playing: Boolean,
@@ -731,10 +746,10 @@ internal fun screeningBackStep(
     soundHubOpen: Boolean,
 ): ScreeningBackStep = when {
     playing -> ScreeningBackStep.PLAYER
-    channelPageOpen -> ScreeningBackStep.CHANNEL_PAGE
     galleryOpen -> ScreeningBackStep.GALLERY
     textHubOpen -> ScreeningBackStep.TEXT_HUB
     soundHubOpen -> ScreeningBackStep.SOUND_HUB
+    channelPageOpen -> ScreeningBackStep.CHANNEL_PAGE
     else -> ScreeningBackStep.NONE
 }
 
@@ -772,14 +787,12 @@ private fun storedProgress(preferences: android.content.SharedPreferences, entry
  * （用户点名：占位图被撤掉是回归，台账 A28）。 */
 @Composable
 internal fun EntryCover(entry: RemoteEntry, modifier: Modifier = Modifier) {
-    when {
-        !entry.imageUrl.isNullOrBlank() -> RemoteCover(entry.imageUrl, modifier)
-        else -> Image(
-            painter = painterResource(ImagePlaceholderRes),
-            contentDescription = null,
-            modifier = modifier,
-            contentScale = ContentScale.Crop,
-        )
+    val cover = entry.imageUrl
+    if (!cover.isNullOrBlank()) {
+        // 带上条目自己的来源站 Referer（items 2；全局默认 Referer 只在请求没带时补）。
+        RemoteCover(cover, modifier, referer = entry.baseurl)
+    } else {
+        CoverPlaceholder(modifier)
     }
 }
 

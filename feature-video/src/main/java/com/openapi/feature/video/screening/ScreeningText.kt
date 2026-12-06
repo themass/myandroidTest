@@ -67,8 +67,9 @@ internal fun ScreeningText(
     /** 「和角色聊这篇」：标题 + 正文摘录交给陪伴对话，由用户确认后发送。 */
     onChatAboutArticle: ((title: String, excerpt: String) -> Unit)? = null,
 ) {
-    var hub by rememberSaveable { mutableStateOf<String?>(null) }
-    var article by rememberSaveable { mutableStateOf<TextArticleRef?>(null) }
+    // 与声音馆同理（items 4）：馆与正文的归属是频道参数，换频道进来必须从「未选馆」开始。
+    var hub by rememberSaveable(hubChannel) { mutableStateOf<String?>(null) }
+    var article by rememberSaveable(hubChannel) { mutableStateOf<TextArticleRef?>(null) }
     val scope = rememberCoroutineScope()
 
     BlockAncestorBackOverlay(article != null)
@@ -292,8 +293,14 @@ private fun TextArticleReader(
         }
     }
     LaunchedEffect(ref.id) { fetch() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // 用户 2026-12-06「文字详情页 title 重合了」：阅读层是叠在目录页之上的一层，
+    // 但它自己没有底色——目录页的工具条标题从下面透上来，和这里的标题叠成一团。
+    // 阅读层是一整页：根容器必须不透明（深色底 = 放映场的页面色），骨架/错误态也在同一底色上。
+    Column(Modifier.fillMaxSize().safeDrawingPadding().background(Ink)) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回目录") }
             Text(ref.title, Modifier.weight(1f), color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -319,6 +326,8 @@ private fun TextArticleReader(
                 }
             }
         }
+        // 标题行与正文之间一条比底稍亮的分界：滚到顶时能看出工具条的边界（与 FeedListShell 同款）。
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Lift))
         when {
             loading -> ListSkeleton(rows = 4, rowHeight = 120.dp)
             err != null -> FeedError(err, { retryScope.launch { fetch() } })

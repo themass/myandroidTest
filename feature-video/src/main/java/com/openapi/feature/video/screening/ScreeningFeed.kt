@@ -213,6 +213,7 @@ internal fun soundHubEntry(
     imageUrl: String?,
     rate: Float,
     param: String?,
+    baseurl: String? = null,
 ): RemoteEntry? {
     val key = param?.takeIf { it.isNotBlank() } ?: return null
     return RemoteEntry(
@@ -227,6 +228,7 @@ internal fun soundHubEntry(
         needsLazyUrl = false,
         channelParam = null,
         param = key,
+        baseurl = baseurl?.takeIf { it.isNotBlank() },
         isImageCard = false,
     )
 }

@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -559,7 +560,27 @@ internal class CoverLoadState {
 }
 
 /**
- * 服务端封面：Glide 加载远程图，加载中盖扫光，失败/没有地址落到 `img_bg`，不留空洞。
+ * 占位 / 加载失败的统一外观（用户 2026-12-06「默认占位图的样式不对，太大了，丑」）。
+ *
+ * 旧写法把 `img_bg`（756×761 的线稿头像）按 `Crop` 满铺整块卡片：一格 110dp 的缩略图里
+ * 是一张被裁掉五官的巨脸。现在收成「深色底 + 居中 44dp 线稿小标」——位置仍然有东西
+ * （A28 的回归点：不许留空白洞），但不再抢内容。
+ */
+@Composable
+internal fun CoverPlaceholder(modifier: Modifier = Modifier) {
+    Box(modifier.background(Lift), contentAlignment = Alignment.Center) {
+        Image(
+            painter = painterResource(ImagePlaceholderRes),
+            contentDescription = null,
+            modifier = Modifier.size(44.dp),
+            contentScale = ContentScale.Fit,
+            alpha = 0.42f,
+        )
+    }
+}
+
+/**
+ * 服务端封面：Glide 加载远程图，加载中盖扫光，失败/没有地址落到 [CoverPlaceholder]，不留空洞。
  *
  * 用 [AndroidView] 包 Glide，而不是另找一个 Compose 图片库：项目里远程图一律走
  * `Glide.with(view).load(url)`（见 `ChannelCardLoaders`），这样共用同一份磁盘缓存和
@@ -579,29 +600,37 @@ internal class CoverLoadState {
  * 这条以前在 Compose 迁移时漏掉了（台账 A28），现在由 [ImagePlaceholderRes] 一处收口。
  */
 @Composable
-internal fun RemoteCover(url: String?, modifier: Modifier = Modifier) {
+internal fun RemoteCover(url: String?, modifier: Modifier = Modifier, referer: String? = null) {
     val context = LocalContext.current
     if (url.isNullOrBlank()) {
-        // 没有地址：同样画 img_bg，和「有地址但还没加载出来」保持同一种底。
-        // 注意别退回纯色 Box——那正是 A28 的现场：占位图整个不见了。
-        Image(
-            painter = painterResource(ImagePlaceholderRes),
-            contentDescription = null,
-            modifier = modifier,
-            contentScale = ContentScale.Crop,
-        )
+        // 没有地址：同一种失败底，和「有地址但加载失败」一致。
+        CoverPlaceholder(modifier)
         return
     }
-    val state = remember(url) { CoverLoadState() }
+    val state = remember(url, referer) { CoverLoadState() }
     Box(modifier) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
             factory = {
+                // 按条目带来源站 Referer（items 2：`baseurl` 在 page() 映射时被丢掉，
+                // 源站防盗链时封面 403；全局拦截器现在只在请求没有 Referer 时补默认值）。
+                val model: Any = referer?.takeIf { it.isNotBlank() }
+                    ?.let { ref ->
+                        com.bumptech.glide.load.model.GlideUrl(
+                            url,
+                            com.bumptech.glide.load.model.LazyHeaders.Builder()
+                                .addHeader("Referer", ref)
+                                .build(),
+                        )
+                    } ?: url
                 ShapeableImageView(context).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                    // 短交叉淡入而不是硬切：远程图落地时不闪白块
-                    Glide.with(this).load(url).centerCrop()
-                        .placeholder(ImagePlaceholderRes).error(ImagePlaceholderRes)
+                    // 短交叉淡入而不是硬切：远程图落地时不闪白块。
+                    // placeholder/error 用纯色底：线稿小标由下面 Compose 层的 CoverPlaceholder 画，
+                    // 不在 ImageView 里 Crop 满铺（用户 2026-12-06「太大了，丑」）。
+                    Glide.with(this).load(model).centerCrop()
+                        .placeholder(android.graphics.drawable.ColorDrawable(Lift.toArgb()))
+                        .error(android.graphics.drawable.ColorDrawable(Lift.toArgb()))
                         .transition(DrawableTransitionOptions.withCrossFade(180))
                         .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                             override fun onLoadFailed(
@@ -611,7 +640,12 @@ internal fun RemoteCover(url: String?, modifier: Modifier = Modifier) {
                                 isFirstResource: Boolean,
                             ): Boolean {
                                 state.onFailed()
-                                // 不拦截：Glide 自己的 .error(img_bg) 继续落静态底。
+                                // 图片站失败（含源站按 SNI 拒 TLS）默认不刷屏：排查时 setprop 后显形，
+                                // 才看得到是哪一条 URL、带没带 Referer。
+                                if (Log.isLoggable(TAG_COVER, Log.DEBUG)) {
+                                    Log.d(TAG_COVER, "cover failed url=$url referer=$referer err=${e?.message}")
+                                }
+                                // 不拦截：Glide 自己的 .error(纯色底) 继续落静态底。
                                 return false
                             }
 
@@ -636,8 +670,15 @@ internal fun RemoteCover(url: String?, modifier: Modifier = Modifier) {
         if (state.showShimmer) {
             ShimmerPlaceholder(Modifier.matchParentSize())
         }
+        if (state.failed) {
+            // 失败态：深色底 + 44dp 线稿小标（img_bg 仍然在场，A28 的「不许留空白洞」不破）。
+            CoverPlaceholder(Modifier.matchParentSize())
+        }
     }
 }
+
+/** 封面链路的调试标签：`adb shell setprop log.tag.ScreeningCover DEBUG`。 */
+private const val TAG_COVER = "ScreeningCover"
 
 /**
  * 列表加载骨架：几条扫光占位行，替代独立转圈。

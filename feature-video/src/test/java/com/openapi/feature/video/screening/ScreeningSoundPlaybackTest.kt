@@ -58,6 +58,26 @@ class ScreeningSoundPlaybackTest {
         assertNull(manualNextSoundTrackIndex(SoundPlaybackMode.SEQUENTIAL, 3, 4))
     }
 
+    // —— items 6：时间文案与进度（旧实现没有时长、拖动被轮询盖回）——
+
+    @Test
+    fun `时间文案是 m 比 ss 未知时长给占位`() {
+        assertEquals("0:00", formatSoundTime(0))
+        assertEquals("0:07", formatSoundTime(7_999))
+        assertEquals("1:05", formatSoundTime(65_000))
+        assertEquals("12:03", formatSoundTime(723_000))
+        assertEquals("--:--", formatSoundTime(-1))
+    }
+
+    @Test
+    fun `时长未知时进度为零 已知时夹在零到一`() {
+        assertEquals(0f, soundProgressFraction(positionMs = 5_000, durationMs = 0), 0f)
+        assertEquals(0f, soundProgressFraction(positionMs = -3, durationMs = 0), 0f)
+        assertEquals(0.5f, soundProgressFraction(positionMs = 30_000, durationMs = 60_000), 0.0001f)
+        assertEquals(1f, soundProgressFraction(positionMs = 90_000, durationMs = 60_000), 0.0001f)
+        assertEquals(0f, soundProgressFraction(positionMs = -10_000, durationMs = 60_000), 0.0001f)
+    }
+
     @Test
     fun `手动随机下一首排除当前曲目`() {
         var candidates: List<Int>? = null

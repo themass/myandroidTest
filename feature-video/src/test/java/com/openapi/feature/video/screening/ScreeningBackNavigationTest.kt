@@ -2,6 +2,7 @@ package com.openapi.feature.video.screening
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -60,9 +61,9 @@ class ScreeningBackNavigationTest {
     @Test
     fun `播放态也要算出真实下层页 不再给空底`() {
         val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningActivity.kt").readText()
-        // previousScreen 的 when 里 PLAYER 分支要真给页面对象（channelStack.lastOrNull 兜底到各馆）。
-        assertEquals("previousScreen 要有 PLAYER 分支", 1,
-            Regex("""ScreeningBackStep\.PLAYER -> channelStack\.lastOrNull""").findAll(src).count())
+        // previousScreen 的 when 里 PLAYER 分支要真给页面对象（子页优先，否则频道栈顶/首页）。
+        assertTrue("previousScreen 的 PLAYER 分支要算真实下层",
+            Regex("""ScreeningBackStep\.PLAYER -> when \{[\s\S]{0,400}?else -> belowChannels""").containsMatchIn(src))
         // leaveList 要接住 PLAYER：右滑确认=退出播放页（清 selection），不再是 no-op。
         assertEquals("leaveList 要处理 PLAYER", 1,
             Regex("""ScreeningBackStep\.PLAYER -> selection = null""").findAll(src).count())
@@ -73,14 +74,35 @@ class ScreeningBackNavigationTest {
 
     // —— 优先级与 `screen` when 分支一致：一次只退最上面一层 ——
 
+    // —— 2026-12-06（items 7/12）：子页画在打开它的频道内页之上，返回先退子页 ——
+
     @Test
-    fun `频道内页盖在图集之上时先退频道内页`() {
-        assertEquals(ScreeningBackStep.CHANNEL_PAGE, step(channelPageOpen = true, galleryOpen = true))
+    fun `频道内页上打开图集时先退图集 不是退出整个频道`() {
+        assertEquals(ScreeningBackStep.GALLERY, step(channelPageOpen = true, galleryOpen = true))
     }
 
     @Test
-    fun `频道内页盖在文字馆之上时先退频道内页`() {
-        assertEquals(ScreeningBackStep.CHANNEL_PAGE, step(channelPageOpen = true, textHubOpen = true))
+    fun `频道内页上打开文字馆时先退文字馆`() {
+        assertEquals(ScreeningBackStep.TEXT_HUB, step(channelPageOpen = true, textHubOpen = true))
+    }
+
+    @Test
+    fun `频道内页上打开声音馆时先退声音馆`() {
+        assertEquals(ScreeningBackStep.SOUND_HUB, step(channelPageOpen = true, soundHubOpen = true))
+    }
+
+    @Test
+    fun `子页下层页是当前频道内页 从首页打开才垫首页`() {
+        val src = File("src/main/java/com/openapi/feature/video/screening/ScreeningActivity.kt").readText()
+        assertTrue("子页下层页要取频道栈顶",
+            src.contains("val belowChannels: Any = current?.let { channelStack.last() } ?: HomeScreen"))
+        assertTrue("三个子馆的下层页都走 belowChannels",
+            Regex("""ScreeningBackStep\.GALLERY, ScreeningBackStep\.TEXT_HUB, ScreeningBackStep\.SOUND_HUB -> belowChannels""")
+                .containsMatchIn(src))
+        // screen 的叠放顺序：子页必须排在频道内页之前，否则子页被盖住、返回退错层。
+        val gallery = src.indexOf("gallery -> GalleryScreen(galleryChannel)\n        textHub")
+        val channel = src.indexOf("current != null -> channelStack.last()")
+        assertTrue("screen 里图集要排在频道内页之前", gallery in 0 until channel)
     }
 
     @Test

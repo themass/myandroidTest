@@ -2,6 +2,7 @@ package com.openapi.feature.video.screening
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -68,6 +70,9 @@ internal fun ScreeningGallery(
         FeedPager(pagerScope, fetch = { start, _ -> store.albums(channelParam ?: "", start) })
     }
     val selected = album
+    // items 8（2026-12-06「图集详情页，默认选中第一张」）：进册默认第 1 张带选中描边，
+    // 点任意一张即选中并全屏；从全屏回来保留选中态。索引按行号算术，不再 indexOf（重复条目会永远命中第一处）。
+    var selectedShot by remember(selected?.key) { mutableIntStateOf(0) }
     var tailItemUrl by remember(selected) { mutableStateOf<String?>(null) }
     val shots = remember(selected) {
         FeedPager(pagerScope, fetch = { start, keyword ->
@@ -97,7 +102,12 @@ internal fun ScreeningGallery(
         when (page) {
             0 -> AlbumCovers(covers, coverState, onOpen = { album = it }, onExit = onExit)
             1 -> selected?.let { book ->
-                AlbumContents(book, shots, gridScroll, onBack = back, onOpen = { viewing = it })
+                AlbumContents(
+                    book, shots, gridScroll,
+                    selectedIndex = selectedShot,
+                    onBack = back,
+                    onOpen = { index -> selectedShot = index; viewing = index },
+                )
             }
             2 -> if (images.isNotEmpty()) Lightbox(images, viewing, onClose = back) { current ->
                 galleryTailItemUrl(current)?.let { itemUrl ->
@@ -206,7 +216,14 @@ private fun AlbumCovers(pager: FeedPager, state: LazyListState, onOpen: (RemoteE
 }
 
 @Composable
-private fun AlbumContents(book: RemoteEntry, pager: FeedPager, state: LazyListState, onBack: () -> Unit, onOpen: (Int) -> Unit) {
+private fun AlbumContents(
+    book: RemoteEntry,
+    pager: FeedPager,
+    state: LazyListState,
+    selectedIndex: Int,
+    onBack: () -> Unit,
+    onOpen: (Int) -> Unit,
+) {
     val seen = remember { mutableSetOf<String>() }
     feedShouldLoadMore(state, pager)
     val shots = pager.items
@@ -238,36 +255,65 @@ private fun AlbumContents(book: RemoteEntry, pager: FeedPager, state: LazyListSt
         }
         // 空态按搜索态分支（用户 2026-11-26：搜 0 结果仍印列表口径，看不出是「没搜到」）。
         if (!pager.loading && shots.isEmpty()) item { Text(feedEmptyCopy(pager.keyword, "这一册还没有图片，返回换一册。"), Modifier.padding(14.dp), color = Muted) }
-        items(shots.chunked(3)) { row ->
+        itemsIndexed(shots.chunked(3)) { rowIndex, row ->
+            val rowStart = rowIndex * 3
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEachIndexed { column, shot ->
-                    val index = shots.indexOf(shot)
-                    Box(
-                        Modifier.weight(1f).aspectRatio(1f)
-                            .enterFeedItem(seen, shot.key, column)
-                            .pressable(RoundedCornerShape(7.dp)) { onOpen(index) },
-                    ) {
-                        EntryCover(shot, Modifier.matchParentSize())
-                        if (shot.title.isNotBlank()) {
-                            Text(
-                                shot.title,
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
-                                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                                color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                    val index = rowStart + column
+                    val selected = index == selectedIndex
+                    Column(Modifier.weight(1f).enterFeedItem(seen, shot.key, column)) {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(1f)
+                                // items 8：选中描边（默认第一张）。clip 在 border 之前，
+                                // 描边跟着缩略图的圆角走，不会露出直角。
+                                .clip(RoundedCornerShape(7.dp))
+                                .then(
+                                    if (selected) Modifier.border(2.dp, Mint, RoundedCornerShape(7.dp))
+                                    else Modifier,
+                                )
+                                .pressable(RoundedCornerShape(7.dp)) { onOpen(index) },
+                        ) {
+                            EntryCover(shot, Modifier.matchParentSize())
+                            if (shot.title.isNotBlank()) {
+                                Text(
+                                    shot.title,
+                                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3141729))))
+                                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                                    color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
+                        // items 9（用户 2026-12-06「图片下展示图片URL吧」）：每张图下方一行原始地址，
+                        // 用户能判断「是没图 / 是地址坏了 / 是网络到不了那个站」。可长按选中复制。
+                        ShotUrlCaption(lightboxImageUrl(shot))
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
                 // AD3：图集正文列表此前无槽（旧 native 通路早已注释停用，台账 §4.2）。
-                FeedGridAdSlot(shots.indexOf(row.last()))
+                if (row.isNotEmpty()) FeedGridAdSlot(rowStart + row.size - 1)
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(10.dp))
         }
         item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = shots.isEmpty()) }
+    }
+}
+
+/** 缩略图下方的一行原始图片地址（items 9）。可选中复制，方便用户/客服核对源站。 */
+@Composable
+private fun ShotUrlCaption(url: String?) {
+    androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(
+            text = url?.takeIf { it.isNotBlank() } ?: "无图片地址",
+            color = Muted,
+            fontSize = 9.sp,
+            lineHeight = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -349,6 +395,7 @@ internal fun Lightbox(
                             scaleX = zoom; scaleY = zoom
                             translationX = pan.x; translationY = pan.y
                         },
+                    referer = shot.baseurl,
                 )
             }
         }

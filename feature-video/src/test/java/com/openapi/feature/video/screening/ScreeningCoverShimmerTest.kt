@@ -47,7 +47,10 @@ class ScreeningCoverShimmerTest {
         val body = bodyOf(src, "internal fun RemoteCover")
         assertTrue("加载中必须叠 ShimmerPlaceholder", body.contains("ShimmerPlaceholder"))
         assertTrue("Glide 链必须挂 listener 驱动状态", body.contains(".listener("))
-        assertTrue("失败态要留 img_bg 静态底", body.contains("ImagePlaceholderRes"))
+        // 失败底拆成 CoverPlaceholder（深色底 + 44dp 线稿小标），img_bg 在它里面收口。
+        assertTrue("失败态要落到 CoverPlaceholder", body.contains("CoverPlaceholder"))
+        val placeholder = bodyOf(src, "internal fun CoverPlaceholder")
+        assertTrue("失败底必须真的画出 img_bg", placeholder.contains("ImagePlaceholderRes"))
         assertTrue("onRelease 必须 clear，防止复用后回调打进已废弃的 state",
             body.contains("Glide.with(view).clear(view)"))
     }

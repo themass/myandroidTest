@@ -43,9 +43,14 @@ public final class GlideHttpClient {
                     public Response intercept(Chain chain) throws IOException {
                         Request.Builder builder = chain.request().newBuilder()
                                 .header("User-Agent", CoverRequestHeaders.userAgent(appContext));
-                        String referer = com.openapi.common.net.http.NetConfig.defaultReferer();
-                        if (referer != null && !referer.isEmpty()) {
-                            builder.header("Referer", referer);
+                        // 条目自带的 Referer 优先（图集/频道卡按 vo.baseurl 逐条带来源站，
+                        // 源站防盗链只认它）；请求没带时才补 App 的默认站点。
+                        String existingReferer = chain.request().header("Referer");
+                        if (existingReferer == null || existingReferer.isEmpty()) {
+                            String referer = com.openapi.common.net.http.NetConfig.defaultReferer();
+                            if (referer != null && !referer.isEmpty()) {
+                                builder.header("Referer", referer);
+                            }
                         }
                         return chain.proceed(builder.build());
                     }

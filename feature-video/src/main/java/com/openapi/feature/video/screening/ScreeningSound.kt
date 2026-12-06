@@ -26,7 +26,9 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,9 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaController
@@ -76,7 +80,9 @@ internal fun ScreeningSound(
     hubChannel: String?,
     onExit: () -> Unit,
 ) {
-    var hub by rememberSaveable { mutableStateOf<String?>(null) }
+    // 频道参数是这套状态的归属（items 4）：换一张声音卡进来必须是新频道的
+    // 「未选馆、未选曲」，不能恢复上一个频道的选择——所以 key 跟着 hubChannel 走。
+    var hub by rememberSaveable(hubChannel) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
 
@@ -100,7 +106,7 @@ internal fun ScreeningSound(
     // remember 的 key 按实例比永远相等——派生表第一次算完再也不重算，列表空屏。
     // 读取 items 本身就在快照里，Compose 按内容自动重算这一行。
     val tracks = tracksPager.items.mapIndexedNotNull { i, e -> e.soundTrackRef(i) }
-    var currentIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var currentIndex by rememberSaveable(hubChannel) { mutableIntStateOf(-1) }
     val soundPreferences = remember(context) {
         context.getSharedPreferences("screening_sound", android.content.Context.MODE_PRIVATE)
     }
@@ -246,6 +252,23 @@ internal fun soundPlaybackMode(savedName: String?): SoundPlaybackMode =
     SoundPlaybackMode.entries.firstOrNull { it.name == savedName } ?: SoundPlaybackMode.LIST
 
 internal fun clampSoundPlaybackSpeed(speed: Float): Float = speed.coerceIn(0.25f, 3f)
+
+/**
+ * 播放时间文案（items 6「没有时长」）：`m:ss`；未知时长（服务端还没给 duration）
+ * 一律 `--:--`，不拿 0:00 冒充。
+ */
+internal fun formatSoundTime(ms: Long): String {
+    if (ms < 0L) return "--:--"
+    val totalSeconds = ms / 1000L
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+/**
+ * 进度条取值（items 6「快进速度也不对」）：时长未知时不画任何进度（滑条同时禁用），
+ * 已知时夹在 0..1——拖动中的位置由调用方给（scrubMs），不让 200ms 轮询把它盖回去。
+ */
+internal fun soundProgressFraction(positionMs: Long, durationMs: Long): Float =
+    if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
 internal const val SOUND_SWITCH_DEFAULT_ENABLED = true
 
@@ -412,6 +435,13 @@ private fun SoundTrackHub(
 ) {
     var playbackEnded by remember(player) { mutableStateOf(false) }
     var pendingManualNextFromCount by remember(player) { mutableIntStateOf(-1) }
+    /**
+     * 控制器还没连上时点的那一首（items 3）：旧写法 `playAt` 直接 return，点行毫无反应。
+     * 现在先记下来，控制器一就绪自动开播——连接慢的那几秒不再吃掉用户的点击。
+     */
+    var pendingPlayIndex by remember { mutableIntStateOf(-1) }
+    /** 播放器报错（地址/网络/解码）：在播放条副标题里说清楚，不再静默。 */
+    var playbackError by remember(player) { mutableStateOf<String?>(null) }
     var speedDialogOpen by rememberSaveable { mutableStateOf(false) }
     var networkDialogOpen by rememberSaveable { mutableStateOf(false) }
     var networkOverride by remember { mutableStateOf(false) }
@@ -555,17 +585,37 @@ private fun SoundTrackHub(
     LaunchedEffect(player, playbackSpeed) {
         player?.setPlaybackParameters(PlaybackParameters(playbackSpeed, 1f))
     }
-    fun playAt(index: Int) {
+    fun startTrack(active: Player, index: Int) {
         val track = tracks.getOrNull(index) ?: return
-        // 没连上播放器：不改选中、不静默——状态带就在列表顶上，用户点行时看得见它。
-        val active = player ?: return
         pendingNetworkTrack = -1
         playbackEnded = false
         pendingManualNextFromCount = -1
-        onSelect(index)
+        playbackError = null
         active.setMediaItem(screeningAudioMediaItem(track.title, track.subtitle, track.fileUrl))
         active.prepare()
         active.play()
+    }
+    fun playAt(index: Int) {
+        if (tracks.getOrNull(index) == null) return
+        // 选中态先落：用户点的是哪一首，列表上就亮哪一行（连接慢也不改变这个事实）。
+        onSelect(index)
+        val active = player
+        if (active == null) {
+            // 没连上：进待播队列，控制器就绪那一刻自动开播（items 3）。
+            pendingPlayIndex = index
+            return
+        }
+        pendingPlayIndex = -1
+        startTrack(active, index)
+    }
+    // 控制器就绪后补播用户刚才点的那一首。tracks.size 参与 key：曲目列表分页到位后
+    // 待播索引可能才落进有效范围（点的是刚翻出来的最后一首）。
+    LaunchedEffect(player, pendingPlayIndex, tracks.size) {
+        val active = player ?: return@LaunchedEffect
+        val index = pendingPlayIndex
+        if (index < 0 || tracks.getOrNull(index) == null) return@LaunchedEffect
+        pendingPlayIndex = -1
+        startTrack(active, index)
     }
     fun playNextManually() {
         playbackEnded = false
@@ -580,7 +630,12 @@ private fun SoundTrackHub(
         previousSoundTrackIndex(currentIndex, tracks.size)?.let(::playAt)
     }
     fun togglePlayback() {
-        val active = player ?: return
+        val active = player
+        if (active == null) {
+            // 连接中按播放键：把当前选中的那首排进待播队列（没有选中就什么都不做）。
+            if (currentIndex >= 0) pendingPlayIndex = currentIndex
+            return
+        }
         if (active.isPlaying) active.pause() else active.play()
     }
     val latestPlayAt by rememberUpdatedState<(Int) -> Unit>({ index -> playAt(index) })
@@ -589,6 +644,12 @@ private fun SoundTrackHub(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) playbackEnded = true
+                if (playbackState == Player.STATE_READY) playbackError = null
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // items 3：地址/网络/解码失败必须在播放条上说清楚，不能只是一片安静。
+                playbackError = "播放失败：${error.message ?: "音源不可用"}"
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -622,16 +683,30 @@ private fun SoundTrackHub(
     }
     feedShouldLoadMore(state, pager)
     var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(1L) }
+    // 0 = 时长未知。Media3 的 C.TIME_UNSET 是负数、未 prepare 时也可能是 0——都归成 0，
+    // 旧写法用 1L 兜底，一拖就 seek 到 ~0（items 6「快进速度不对」）。
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableLongStateOf(0L) }
     val playing = player?.isPlaying == true
     LaunchedEffect(player) {
         while (isActive) {
             val active = player ?: break
             positionMs = active.currentPosition.coerceAtLeast(0L)
-            durationMs = active.duration.coerceAtLeast(1L)
+            durationMs = active.duration.takeIf { it > 0L } ?: 0L
             delay(200)
         }
     }
+    LaunchedEffect(current?.fileUrl) {
+        // 换曲：拖动/错误态都归零，新曲从 0:00 起算。
+        scrubbing = false
+        scrubMs = 0L
+        playbackError = null
+    }
+    val knownDuration = durationMs > 0L
+    // 拖动中滑条跟手指走（scrubMs），松手才 seek——200ms 轮询在拖动期间不参与。
+    val shownPositionMs = if (scrubbing) scrubMs else positionMs
+    val progressFraction = soundProgressFraction(shownPositionMs, durationMs)
     var isFavorite by remember(current?.fileUrl) { mutableStateOf(false) }
     LaunchedEffect(current?.fileUrl) {
         val fileUrl = current?.fileUrl ?: return@LaunchedEffect
@@ -704,20 +779,25 @@ private fun SoundTrackHub(
             item { FeedEndRow(pager.loading, pager.hasMore, pager::loadMore, empty = tracks.isEmpty()) }
         }
         if (current != null) {
-            // 播放条在壳之外（壳的安全区够不到它）：自己垫导航条，同旧写法——
-            // 以前整页 Column 带 safeDrawingPadding，撤掉包装时这份底部安全区不能丢。
-            Column(Modifier.fillMaxWidth().safeDrawingPadding().background(Lift).padding(14.dp)) {
-                Text(current.title, color = White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Slider(
-                    value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                    onValueChange = { fraction -> withPlayer { it.seekTo((durationMs * fraction).toLong()) } },
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onPlaybackModeChange(playbackMode.nextMode()) }) {
-                        Text(playbackMode.label, color = Mint, fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { speedDialogOpen = true }) {
-                        Text("${playbackSpeed}×", color = Mint, fontSize = 12.sp)
+            // 业界通用三层播放条（items 5/6）：
+            // ① 身份 + 次级动作（收藏/分享/字幕，48dp 触控靶）；
+            // ② 当前时间 — 进度条 — 总时长；
+            // ③ 模式 / 上一首 / 播放（56dp 主键）/ 下一首 / 倍速。
+            // 旧写法 8 个控件挤一行 SpaceEvenly，最右的「下一首」直接被裁掉，IconButton 与
+            // TextButton 混排大小不一。播放条在列表壳之外，自己垫导航条（同旧写法）。
+            Column(Modifier.fillMaxWidth().safeDrawingPadding().background(Lift).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(current.title, color = White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val status = playbackError ?: listOfNotNull(
+                            current.subtitle.takeIf { it.isNotBlank() },
+                            if (pendingPlayIndex >= 0) "播放器连上后自动播放" else null,
+                        ).joinToString(" · ").takeIf { it.isNotBlank() }
+                        if (status != null) {
+                            Text(status, color = if (playbackError != null) Peach else Muted, fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     IconButton(onClick = { toggleFavorite() }) {
                         Icon(
@@ -736,16 +816,59 @@ private fun SoundTrackHub(
                         }
                     }
                     TextButton(onClick = { subtitlesVisible = !subtitlesVisible }) {
-                        Text(if (subtitlesVisible) "字幕中" else "字幕", color = if (subtitlesVisible) Mint else White, fontSize = 12.sp)
+                        Text(if (subtitlesVisible) "字幕中" else "字幕",
+                            color = if (subtitlesVisible) Mint else White, fontSize = 12.sp)
                     }
-                    IconButton(onClick = { playPreviousManually() }) {
-                        Icon(Icons.Default.SkipPrevious, "上一首", tint = White)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatSoundTime(shownPositionMs), color = Muted, fontSize = 11.sp,
+                        textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
+                    Slider(
+                        value = progressFraction,
+                        onValueChange = { fraction ->
+                            // 拖动只改本地值；时长为 0（未知）时滑条本身是禁用的，这里不会进来。
+                            scrubbing = true
+                            scrubMs = (durationMs * fraction).toLong()
+                        },
+                        onValueChangeFinished = {
+                            val target = scrubMs
+                            scrubbing = false
+                            withPlayer { it.seekTo(target) }
+                        },
+                        enabled = knownDuration && player != null,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    Text(if (knownDuration) formatSoundTime(durationMs) else "--:--", color = Muted,
+                        fontSize = 11.sp, modifier = Modifier.width(42.dp))
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { onPlaybackModeChange(playbackMode.nextMode()) }) {
+                        Text(playbackMode.label, color = Mint, fontSize = 12.sp)
                     }
-                    IconButton(onClick = { togglePlayback() }) {
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放", tint = Mint, modifier = Modifier.size(36.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { playPreviousManually() }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.SkipPrevious, "上一首", tint = White)
+                        }
+                        FilledIconButton(
+                            onClick = { togglePlayback() },
+                            modifier = Modifier.padding(horizontal = 10.dp).size(56.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Mint, contentColor = Ink),
+                        ) {
+                            Icon(
+                                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                "播放", modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        IconButton(onClick = { playNextManually() }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.SkipNext, "下一首", tint = White)
+                        }
                     }
-                    IconButton(onClick = { playNextManually() }) {
-                        Icon(Icons.Default.SkipNext, "下一首", tint = White)
+                    TextButton(onClick = { speedDialogOpen = true }) {
+                        Text("${playbackSpeed}×", color = Mint, fontSize = 12.sp)
                     }
                 }
             }
