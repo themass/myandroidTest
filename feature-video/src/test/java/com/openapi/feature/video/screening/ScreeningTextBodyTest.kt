@@ -61,7 +61,7 @@ class ScreeningTextBodyTest {
 
     @Test
     fun `大图护栏：超长图限高、禁止页面缩放抢手势`() {
-        val wrapped = articleBodyHtml("<img src=\"x\">")
+        val wrapped = articleBodyHtml("<img src=\"https://cdn.x/x.jpg\">")
         // 长截图/连图不加高上限会把整页撑成巨幅滚动面（大量图卡顿、内存峰值高的根源之一）。
         assertTrue("缺最大高度", wrapped.contains("max-height"))
         // 缩放关死（旧口径）：正文页的横向手势留给「右滑关闭文章页」，不给 pinch-zoom 抢。
@@ -70,8 +70,11 @@ class ScreeningTextBodyTest {
 
     @Test
     fun `连图懒加载：img 一律补 loading=lazy，已有的不重复补`() {
-        val wrapped = articleBodyHtml("<img src=\"a\"><IMG loading=\"eager\" src=\"b\"><img src=\"c\" loading=\"lazy\">")
-        assertTrue("没补懒加载", wrapped.contains("<img loading=\"lazy\" src=\"a\">"))
+        val wrapped = articleBodyHtml(
+            "<img src=\"https://cdn.x/a.jpg\"><IMG loading=\"eager\" src=\"https://cdn.x/b.jpg\">" +
+                "<img src=\"https://cdn.x/c.jpg\" loading=\"lazy\">"
+        )
+        assertTrue("没补懒加载", wrapped.contains("<img loading=\"lazy\" src=\"https://cdn.x/a.jpg\">"))
         assertTrue("改了已有 loading", wrapped.contains("loading=\"eager\""))
         assertTrue("重复补 loading", !wrapped.contains("loading=\"lazy\" loading="))
     }

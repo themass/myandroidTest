@@ -407,7 +407,8 @@ internal fun articleBodyHtml(body: String): String =
         "</head><body>" + lazyLoadImages(normalizeBodyImages(body)) + "</body></html>"
 
 /**
- * 正文图片地址归一化（A40「文章页图片经常没有」用户 2026-11-26，两条根因都在 HTML 里）：
+ * 正文图片地址归一化（A40「文章页图片经常没有」用户 2026-11-26；2026-12-07 用户再问
+ * 「文章详情页的 webview 为什么没有正确展示图片」，第三条根因补在这里）：
  *
  * ① **懒加载**：Discuz 帖子的图把真地址藏在 `data-src`，`src` 是占位
  *   （`static/image/common/blank.gif` 一类）。旧文章页靠论坛自带的懒加载 JS 把
@@ -417,14 +418,22 @@ internal fun articleBodyHtml(body: String): String =
  *   Chromium 发起请求前就被系统掐掉（logcat 里连失败响应都没有）。非白名单域一律
  *   升级 https；白名单只有 `www.ok123find.top`（还没配 https，配置文件里单独放行明文），
  *   对它的地址升级反而会握手失败——所以那一条必须不动。
+ * ③ **Discuz 附件**：老论坛帖的图不是 `<img src>`，而是
+ *   `<img src="images/common/none.gif" file="https://cdn…/x.jpg">`——真地址在 `file`
+ *   属性里，src 只是占位（生产库 906/5253 篇正文是这种写法）。旧页开着论坛脚本才换图，
+ *   原生正文页没有那段脚本，满篇只剩占位——这正是「图片没有正确展示」的主因。
  *
- * 只动 `<img>` 标签：正文文字与普通链接里的 URL 原样保留。
+ * 占位图（none/attachimg/表情）处理完之后如果 `src` 还是相对路径，在正文站点根
+ * （[TEXT_BODY_BASE_URL]）下必然 404，留着只会画破图图标：整条 `<img>` 删掉，
+ * 文字与链接原样保留。
  */
 internal fun normalizeBodyImages(body: String): String =
     IMG_TAG.replace(body) { match ->
         var tag = match.value
-        // ① data-src 顶替 src（没有 src 属性时补一个）。
-        val real = DATA_SRC_ATTR.find(tag)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+        // ① 真址顶替占位 src：data-src（懒加载）优先，其次是 Discuz 附件的 file 属性。
+        val real = listOf(DATA_SRC_ATTR, FILE_ATTR).firstNotNullOfOrNull { rx ->
+            rx.find(tag)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+        }
         if (real != null) {
             tag = if (SRC_ATTR.containsMatchIn(tag)) {
                 tag.replace(SRC_ATTR) { """src="$real"""" }
@@ -435,10 +444,13 @@ internal fun normalizeBodyImages(body: String): String =
             }
         }
         // ② 值以 http:// 开头的图片地址升级 https（白名单域除外）。
-        HTTP_VALUE.replace(tag) { m ->
+        tag = HTTP_VALUE.replace(tag) { m ->
             val url = m.groupValues[1]
             if (cleartextAllowedHost(url)) m.value else "\"https://" + url.substring("http://".length) + "\""
         }
+        // ③ 仍是相对地址的图（占位图/表情）解析不到真站点，删掉而不是画破图。
+        val src = SRC_ATTR.find(tag)?.groupValues?.get(1)?.trim()
+        if (src != null && src.isNotEmpty() && !ABSOLUTE_IMG_SRC.containsMatchIn(src)) "" else tag
     }
 
 /** 放行明文的域：与 `app/src/main/res/xml/network_security_config.xml` 的 domain-config 逐字对齐（includeSubdomains=false，所以精确匹配）。 */
@@ -462,8 +474,17 @@ private val LOADING_ATTR = Regex("(?i)\\bloading\\s*=")
 /** 懒加载真址：`data-src="…"`。 */
 private val DATA_SRC_ATTR = Regex("""(?i)\bdata-src\s*=\s*"([^"]*)"""")
 
+/**
+ * Discuz 附件的真址：`file="https://…"`（src 只是占位）。lookbehind 排除 `-`/字母，
+ * `zoomfile`、`data-file` 这类别的属性不会被当成附件地址。
+ */
+private val FILE_ATTR = Regex("""(?i)(?<![\w-])file\s*=\s*"([^"]*)"""")
+
 /** 真正的 src——lookbehind 排除 `data-src`（`-` 也算词边界，不加就会误伤）。 */
-private val SRC_ATTR = Regex("""(?i)(?<!data-)\bsrc\s*=\s*"[^"]*"""")
+private val SRC_ATTR = Regex("""(?i)(?<!data-)\bsrc\s*=\s*"([^"]*)"""")
+
+/** 能直接请求的图片地址：带 scheme，或协议相对的 `//host/…`。 */
+private val ABSOLUTE_IMG_SRC = Regex("""^\s*(?:[a-zA-Z][\w+.-]*:|//)""")
 
 /** 属性值里的明文 URL。 */
 private val HTTP_VALUE = Regex(""""(http://[^"]*)"""")

@@ -35,6 +35,69 @@ class ScreeningArticleImagesTest {
         assertTrue(normalizeBodyImages(tag) == tag)
     }
 
+    // ---- ③ Discuz 附件：真地址在 file 属性（2026-12-07 用户再问「没正确展示图片」）----
+
+    @Test
+    fun `Discuz 附件的真地址在 file 属性里，顶替占位 src`() {
+        // 生产库 906/5253 篇正文是这种写法：src 是 images/common/none.gif 占位，
+        // 真图在 file="https://…"（老论坛附件）。
+        val out = normalizeBodyImages(
+            """<img src="images/common/none.gif" file="https://cdn.x/a.jpg" width="700" alt="lun1.jpg" />"""
+        )
+        assertTrue("src 必须换成 file 里的真地址：$out", out.contains("""src="https://cdn.x/a.jpg""""))
+        assertFalse("占位地址不能留：$out", out.contains("none.gif"))
+        assertTrue("其余属性原样保留：$out", out.contains("""width="700""""))
+        assertTrue("alt 原样保留：$out", out.contains("""alt="lun1.jpg""""))
+    }
+
+    @Test
+    fun `file 是明文时顶替后一并升级 https`() {
+        val out = normalizeBodyImages("""<img src="images/common/none.gif" file="http://cdn.x/f.jpg">""")
+        assertTrue(out.contains("""src="https://cdn.x/f.jpg""""))
+    }
+
+    @Test
+    fun `data-src 优先于 file`() {
+        val out = normalizeBodyImages(
+            """<img src="x.gif" data-src="https://cdn.x/lazy.jpg" file="https://cdn.x/file.jpg">"""
+        )
+        assertTrue(out.contains("""src="https://cdn.x/lazy.jpg""""))
+    }
+
+    @Test
+    fun `zoomfile 和 data-file 不会被当成附件真址`() {
+        val zoom = """<img src="https://cdn.x/keep.jpg" zoomfile="https://cdn.x/z.jpg">"""
+        assertTrue("zoomfile 不该顶替 src：$zoom", normalizeBodyImages(zoom) == zoom)
+        val dataFile = """<img src="https://cdn.x/keep.jpg" data-file="https://cdn.x/other.jpg">"""
+        assertTrue("data-file 不该顶替 src：$dataFile", normalizeBodyImages(dataFile) == dataFile)
+    }
+
+    @Test
+    fun `解析不到的相对占位图和表情不再画破图`() {
+        // 正文站点根下 images/… 是 404（301→https 后 404）：留着就是破图图标。
+        val body = """<p>正文</p><img src="images/default/attachimg.gif" border="0" />""" +
+            """<img src="images/smilies/default/sweat.gif"><img src="/static/common/blank.gif">"""
+        val out = normalizeBodyImages(body)
+        assertFalse("附件占位图标应删掉：$out", out.contains("attachimg.gif"))
+        assertFalse("表情相对地址应删掉：$out", out.contains("smilies"))
+        assertFalse("根相对占位应删掉：$out", out.contains("blank.gif"))
+        assertTrue("正文文字保留：$out", out.contains("正文"))
+    }
+
+    @Test
+    fun `真实文章片段（生产库形态）端到端出图`() {
+        val body = """<div class="t_msgfontfix"><span><img src="images/default/attachimg.gif" border="0" /></span>""" +
+            """<img src="images/common/none.gif" file="https://1202078774.rsc.cdn77.org/attachments//x.jpg" """ +
+            """width="700" id="aimg_1" alt="lun1.jpg" /></div>"""
+        val page = articleBodyHtml(body)
+        assertTrue(
+            "整页要带附件真地址：$page",
+            page.contains("""src="https://1202078774.rsc.cdn77.org/attachments//x.jpg""""),
+        )
+        assertFalse("占位地址不能留", page.contains("none.gif"))
+        assertFalse("占位图标不能留", page.contains("attachimg.gif"))
+    }
+
     @Test
     fun `图片明文 http 升级为 https（全局禁明文，不升级就是丢图）`() {
         val out = normalizeBodyImages("""<img src="http://img.x/c.jpg">""")
