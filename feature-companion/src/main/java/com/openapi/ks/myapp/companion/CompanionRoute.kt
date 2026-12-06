@@ -482,6 +482,40 @@ fun CompanionRoute(
 
     // 通话覆盖层：只在需要时组合，挂上去后旧界面不再接收点击。
     if (inCall) {
+        // 首屏 15 秒演示（docs/design/2026-12-06-first-call-15s-demo.md）：同一设备同一角色
+        // 只演一次。决策全在纯逻辑 FirstCallDemoPolicy 里；这里只负责喂时间、把动作接到
+        // 既有通道（gesture 总线 / 字幕上方的单行提示 / 记「已看过」），不新造总线、不改原 UI。
+        val demoPrefs = remember(context) { FirstCallDemoPrefs(context) }
+        val demoPolicy = remember(characterId) { FirstCallDemoPolicy() }
+        // t0 = 接通且她的第一句字幕出现；null = 没在演（尚未开始或已结束）。
+        var demoStartedAt by remember(characterId) { mutableStateOf<Long?>(null) }
+        var demoHintVisible by remember(characterId) { mutableStateOf(false) }
+
+        fun applyDemoActions(actions: List<FirstCallDemoAction>) {
+            actions.forEach { action ->
+                when (action) {
+                    FirstCallDemoAction.Wave -> chatViewModel.emitStageGesture("wave")
+                    FirstCallDemoAction.ShowHint -> demoHintVisible = true
+                    FirstCallDemoAction.HideHint -> demoHintVisible = false
+                    FirstCallDemoAction.Finish -> {
+                        demoHintVisible = false
+                        demoStartedAt = null
+                        demoPrefs.markSeen(characterId)
+                    }
+                }
+            }
+        }
+
+        /** 用户自己动了（说话/按控件/开面板/点她）：演示立刻让路；没在演时是空操作。 */
+        fun endFirstCallDemo() = applyDemoActions(demoPolicy.onUserInteraction())
+
+        /** 演示期间点她：既有触摸反应照常，额外给一次 pat_head（既有 FX 通道），演示到此结束。 */
+        fun onDemoAvatarTapped() {
+            if (demoStartedAt == null) return
+            chatViewModel.emitStageGesture("pat_head")
+            endFirstCallDemo()
+        }
+
         val transcript = remember(uiState.messages) {
             uiState.messages.filter { it.role == MessageRole.ASSISTANT }.map { it.text }.filter { it.isNotBlank() }
         }
@@ -546,6 +580,8 @@ fun CompanionRoute(
         // 权限被拒（false → false）没有开过相机，不该白白静默。
         fun setFaceCamera(on: Boolean) {
             if (on == faceCameraOn) return
+            // 开/关相机是「用户已经自己动手」的明确表态，首屏演示到此让路。
+            endFirstCallDemo()
             faceCameraOn = on
             faceCamPrefs.enabled = on
             chatViewModel.onCameraPreviewChanged(on)
@@ -600,6 +636,9 @@ fun CompanionRoute(
         // §3.3 入口纪律：同一时刻只允许一个型 A/B 在场——规则不是一张互斥表，而是**每个入口
         // 一行**关掉其余（工具盒「盒展开」不算型 A/B，可与它们共存）。
         fun closeOtherPopups() {
+            // 打开任何面板/composer/托盘都是用户在主动表态：首屏演示立刻收掉，
+            // 不能和真实操作抢画面（设计稿 §3）。
+            endFirstCallDemo()
             fxPanelOpen = false
             actionTrayOpen = false
             pictureSheetOpen = false
@@ -750,6 +789,48 @@ fun CompanionRoute(
             CompanionConnection.IDLE, CompanionConnection.CONNECTING -> CallConnection.CONNECTING
         }
 
+        // 演示 t0：接通 + 她的第一句字幕出现（不抢在她开口前弹提示，否则看起来像教程）。
+        // 重连不重放：demoStartedAt 一旦有过就不归零，重连期间也不清空它。
+        val firstDemoCaption = transcript.firstOrNull()
+        LaunchedEffect(inCall, callConnection, firstDemoCaption) {
+            if (!inCall || callConnection != CallConnection.CONNECTED) return@LaunchedEffect
+            if (firstDemoCaption == null || demoStartedAt != null) return@LaunchedEffect
+            if (demoPrefs.seen(characterId)) return@LaunchedEffect
+            demoStartedAt = android.os.SystemClock.elapsedRealtime()
+        }
+
+        // 演示推进：100ms 一拍，按「时刻 → 该有的状态」推导（跳帧不补演，见 FirstCallDemoPolicy）。
+        // 取消信号全部取既有状态，不额外拦触摸：用户说话（selfLevel 持续越过阈值）、发文字
+        // （出现新的用户消息）、静音、开/关相机、断线。面板/composer/动作托盘由入口统一
+        // 走 closeOtherPopups → endFirstCallDemo，点她走 onDemoAvatarTapped。
+        LaunchedEffect(demoStartedAt) {
+            val startedAt = demoStartedAt ?: return@LaunchedEffect
+            val startUserMessages = uiState.messages.count { it.role == MessageRole.USER }
+            val startMuted = uiState.isMuted
+            val startCamera = faceCameraOn
+            var speechMs = 0L
+            while (true) {
+                delay(DEMO_TICK_MS)
+                val now = android.os.SystemClock.elapsedRealtime()
+                // 麦克风电平可能被环境声顶起来一帧，要求持续 400ms 才算「你真的开口了」。
+                speechMs = if (selfLevel > DEMO_SPEECH_LEVEL) speechMs + DEMO_TICK_MS else 0L
+                val cancelled = uiState.connection != CompanionConnection.CONNECTED ||
+                    uiState.messages.count { it.role == MessageRole.USER } > startUserMessages ||
+                    uiState.isMuted != startMuted ||
+                    faceCameraOn != startCamera ||
+                    speechMs >= DEMO_SPEECH_HOLD_MS
+                applyDemoActions(
+                    demoPolicy.onTick(
+                        nowMs = now - startedAt,
+                        cancelled = cancelled,
+                        reducedMotion = reducedMotion,
+                        alreadyShown = demoPrefs.seen(characterId),
+                    ),
+                )
+                if (demoPolicy.isFinished) break
+            }
+        }
+
         val currentPreview by rememberUpdatedState(preview)
         val mouthFlow = chatViewModel.mouthLevel
         val aiMouthLevel: () -> Float = {
@@ -869,11 +950,15 @@ fun CompanionRoute(
                 }
             },
             onSendText = { text ->
+                endFirstCallDemo()
                 chatViewModel.onInputChange(text)
                 chatViewModel.send()
             },
             // 举手键（C7）：她在说=打断（带 heard 前缀回传），空闲=催她主动说话。
-            onRaiseHand = { chatViewModel.raiseHand() },
+            onRaiseHand = {
+                endFirstCallDemo()
+                chatViewModel.raiseHand()
+            },
             // 稿 03 的 FX 面板正式入口：只要特效能画在某个舞台上（数字人引擎或分层立绘）就给。
             // 不挂 DhLabGate（2026-11-29 生产口径）。
             onFxPanel = if (callStage != null || layeredPack != null) {
@@ -892,6 +977,8 @@ fun CompanionRoute(
                 }
             },
             onComposerOpening = { closeOtherPopups() },
+            // 首屏演示的单行提示（策略决定时机，本页只画）；null = 不在演示窗口内。
+            demoHint = if (demoHintVisible) "点她一下试试" else null,
             avatarContent = avatarSlot,
             // 数字人引擎舞台 = 主角模式（人物铺满整块舞台）；「原来的形象」分层立绘
             // 与圆形头像保持原有分栏布局不变。
@@ -1009,7 +1096,10 @@ fun CompanionRoute(
                                 pack = pack,
                                 modifier = Modifier.fillMaxSize(),
                                 mouthLevel = { aiMouthLevel() },
-                                onTapped = chatViewModel::onAvatarTapped,
+                                onTapped = { region ->
+                                    chatViewModel.onAvatarTapped(region)
+                                    onDemoAvatarTapped()
+                                },
                             )
                             // 分层立绘以前只有 FX 入口、没有绘制层：面板行可点、舞台永远没反应。
                             // 与数字人同一条 gestureSeq 订阅与叠加层，不另起总线。
@@ -1041,7 +1131,10 @@ fun CompanionRoute(
                             modifier = Modifier.fillMaxSize(),
                             engineId = chosen,
                             // 点她一下：本地立刻有反馈（舞台脉冲），区域上报给 agent 决定回不回。
-                            onTapped = chatViewModel::onAvatarTapped,
+                            onTapped = { region ->
+                                chatViewModel.onAvatarTapped(region)
+                                onDemoAvatarTapped()
+                            },
                             // 长按她：动作托盘弹出；选了可点动作 = 把文案当用户的话发出去。
                             // 长按她：动作托盘（型 B）弹出；选了可点动作 = 把文案当用户的话发出去。
                             // 托盘只剩聊天类动作——换装/换形象在工具盒「关于她」段（§4.3）。
@@ -1183,6 +1276,13 @@ fun CompanionRoute(
 
 /** 录音权限申请回来后要接着做的事。申请前不知道回调对应哪件事，所以先记下来。 */
 private enum class PendingMicAction { NONE, START_CALL, UNMUTE }
+
+/** 首屏演示的推进节拍；规则（何时挥手/提示/结束）全在 [FirstCallDemoPolicy] 里。 */
+private const val DEMO_TICK_MS = 100L
+
+/** 你的麦克风电平越过这个值并持续 [DEMO_SPEECH_HOLD_MS] = 你真的开口了，演示让路。 */
+private const val DEMO_SPEECH_LEVEL = 0.10f
+private const val DEMO_SPEECH_HOLD_MS = 400L
 
 /** 返回键二次确认窗口，与通话页挂断按钮保持一致的三秒。 */
 private const val CALL_BACK_CONFIRM_WINDOW_MS = 3_000L

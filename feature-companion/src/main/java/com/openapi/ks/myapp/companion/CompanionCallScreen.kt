@@ -518,6 +518,12 @@ fun CompanionCallScreen(
      * 弹出物的状态在调用方，收口只能在调用方那一行做。
      */
     onComposerOpening: (() -> Unit)? = null,
+    /**
+     * 首屏 15 秒演示的单行提示（设计稿 `docs/design/2026-12-06-first-call-15s-demo.md`）。
+     * null = 不显示。**时机不在这里判断**：何时出现/重播/结束由调用方的
+     * [FirstCallDemoPolicy] 决定，本页只负责把它画在字幕阅读带上方。
+     */
+    demoHint: String? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
 
@@ -695,6 +701,7 @@ fun CompanionCallScreen(
             characterHero = characterHero,
             reducedMotion = reducedMotion,
             captionsVisible = captionsVisible,
+            hint = demoHint,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -1289,6 +1296,7 @@ private fun VoiceStage(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
     captionsVisible: Boolean = true,
+    hint: String? = null,
 ) {
     // 让位态（§2.3）：字幕/波形在 stage 变换进行中退让，只动 alpha/衬底（判据见
     // CaptionStageYield，CaptionStageYieldTest 钉死）。快照 feed 由 fullBleed 分支
@@ -1401,6 +1409,7 @@ private fun VoiceStage(
                     speakerCaptions = state.speakerCaptions,
                     streaming = state.isAgentSpeaking,
                     stageYield = stageYield,
+                    hint = hint,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -1430,6 +1439,7 @@ private fun VoiceStage(
                     captions = state.captions,
                     speakerCaptions = state.speakerCaptions,
                     streaming = state.isAgentSpeaking,
+                    hint = hint,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -1455,6 +1465,7 @@ private fun VoiceStage(
                     captions = state.captions,
                     speakerCaptions = state.speakerCaptions,
                     streaming = state.isAgentSpeaking,
+                    hint = hint,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -1700,6 +1711,11 @@ private fun CaptionStack(
      * 位置与 followTail/滚动完全不参与（§2.3-3「让位不改滚动状态」）。
      */
     stageYield: StageYield = StageYield.NORMAL,
+    /**
+     * 首屏演示的单行提示（设计稿 2026-12-06 §2）：坐在字幕阅读带的最上方，不压
+     * 最新一句、不接点击（她本人才是触摸目标）。null = 没有提示，布局与原来一致。
+     */
+    hint: String? = null,
 ) {
     // 带原始下标的非空句：下标当 key，追加新句时已有项的 key 不变。
     val visible = remember(captions, speakerCaptions) {
@@ -1759,12 +1775,28 @@ private fun CaptionStack(
     // 顶部 22dp 渐隐：列表到头时第一行被容器裁掉半截字（真机 2026-12-01 走查），
     // 与其让半行硬切，不如让它淡出——阅读带的上边缘仍是「舞台雾」，不是刀口。
     Box(modifier = modifier) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
-        ) {
+        Column(Modifier.fillMaxSize()) {
+            // 提示占自己的一行，不从字幕上叠过去：阅读带里多一行不会让最新一句被
+            // 半透明糊住。AnimatedVisibility 收起后不占位，常态布局与没有提示时相同。
+            AnimatedVisibility(
+                visible = hint != null,
+                modifier = Modifier.fillMaxWidth(),
+                enter = fadeIn(tween(CAPTION_FADE_MS)),
+                exit = fadeOut(tween(CAPTION_FADE_MS)),
+            ) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    FirstCallHint(
+                        text = hint.orEmpty(),
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
+            ) {
             itemsIndexed(visible, key = { _, item -> item.first }) { index, (_, line) ->
                 val fromNewest = visible.lastIndex - index
                 CaptionLine(
@@ -1775,6 +1807,7 @@ private fun CaptionStack(
                     // 只有最新一句带流式光标，且必须真的在说话。
                     showCursor = line.streaming && fromNewest <= 0,
                 )
+            }
             }
         }
         Box(
@@ -1816,6 +1849,27 @@ private fun CaptionLine(
         textAlign = TextAlign.Center,
         // 不再截断：一句说完的完整回复要能整段读完，太长由外层滚动承接。
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * 首屏演示的一行提示。刻意不可点：触摸目标必须是她本人（[CaptionStack] 的 `hint`
+ * 只是文字），否则用户会养成「点提示」的习惯，而真实通话里提示不在了。
+ */
+@Composable
+private fun FirstCallHint(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = CallColors.TextPrimary.copy(alpha = 0.92f),
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        maxLines = 1,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(CallColors.Chip.copy(alpha = 0.9f))
+            .border(1.dp, CallColors.ChipBorder, RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     )
 }
 

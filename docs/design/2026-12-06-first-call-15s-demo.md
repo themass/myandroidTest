@@ -1,7 +1,8 @@
 # 通话首屏 15 秒演示设计
 
 日期：2026-12-06
-状态：设计稿；代码未写（下一步 `FirstCallDemoPolicy` + 接线，按纯决策层 TDD）。
+状态：已实现（策略 `FirstCallDemoPolicy` + 接线 `CompanionRoute`/`CompanionCallScreen`，
+单测 `FirstCallDemoPolicyTest`；真机验收未做——设备未连接）。
 对应质量线：Q4「看得见、玩得到」。
 
 ## 1. 要解决什么
@@ -58,6 +59,17 @@ class FirstCallDemoPolicy(
 状态：未开始 / 进行中（发出过哪些动作）/ 已结束。`onTick` 幂等：同一次 tick 不重复发同一动作。
 `alreadyShown` 为真时直接 Finish（不弹任何东西）。持久化按 `characterId` 存一个布尔，与
 `CompanionFaceCameraPrefs` 同一存储方式。
+
+实现补充（决策都落在策略里，UI 只画）：
+
+- 提示有两个窗口：1.5–5.5s 与 8.0s 到 15s；按「时刻 → 该不该显示」推导，跳帧不会出现
+  「先显示再立刻收起」的顺序。
+- 一次 tick 直接跨过 15s（后台回来、主线程卡顿）只发 Finish，不补演挥手和提示。
+- 取消信号取既有状态，不额外拦触摸：用户说话（`selfLevel` 持续 400ms 越过 0.10）、
+  出现新的用户消息、静音、相机开关、断线；打开面板/composer/动作托盘统一走
+  `closeOtherPopups()`；点她走既有的 `onTapped`，演示期间额外补一次 `pat_head`。
+- 提示画在字幕阅读带的最上方（`CaptionStack` 的 `hint` 参数），不可点、不压最新一句；
+  字幕关了（`captionsVisible=false`）提示也随之不出现。
 
 ## 5. 验收（真机）
 
